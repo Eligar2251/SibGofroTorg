@@ -36,9 +36,7 @@ import {
   Calculator,
   Scissors,
   Package,
-  Lightbulb,
   Upload,
-  Target,
   User,
   Clock,
 } from "lucide-react";
@@ -111,7 +109,6 @@ import {
 import type { TransportDeal, TransportRow, DriverOption } from "@/components/admin/TransportManager";
 import type { WpTransportQueueDoc } from "@/lib/wastepaper-account-shared";
 import type { ReceiptTransportQueueDoc } from "@/lib/warehouse-shared";
-import type { SupplyPlan } from "@/lib/supply-plans-shared";
 import type { PurchasePlan } from "@/lib/purchase-plans-shared";
 import type { WarehouseAssembly } from "@/lib/warehouse-assembly";
 import {
@@ -166,18 +163,6 @@ const WarehouseReports = dynamic(
 );
 const TransportManager = dynamic(
   () => import("@/components/admin/TransportManager").then((m) => m.TransportManager),
-  { ssr: false, loading: tabLoading }
-);
-const SupplyPlanning = dynamic(
-  () => import("@/components/admin/SupplyPlanning").then((m) => m.SupplyPlanning),
-  { ssr: false, loading: tabLoading }
-);
-const PurchasePlanning = dynamic(
-  () => import("@/components/admin/PurchasePlanning").then((m) => m.PurchasePlanning),
-  { ssr: false, loading: tabLoading }
-);
-const SalesPlan = dynamic(
-  () => import("@/components/admin/SalesPlan").then((m) => m.SalesPlan),
   { ssr: false, loading: tabLoading }
 );
 const ClientsManager = dynamic(
@@ -332,25 +317,23 @@ const paymentTypeLabels: Record<string, string> = {
   monthly: "Ежемесячные платежи",
 };
 
-type TabKey = "stock" | "assembly" | "receipts" | "plans" | "purchases" | "deals" | "plan" | "bank" | "salaries" | "counterparties" | "clients" | "deliveries" | "reports";
+type TabKey = "stock" | "assembly" | "receipts" | "deals" | "bank" | "salaries" | "counterparties" | "clients" | "deliveries" | "reports";
 
 /**
  * Вкладки склада. Список постоянный: иконки и подписи не зависят от
  * данных, поэтому держим его на уровне модуля. Раньше он создавался
  * внутри компонента, и `mobileNav` ссылался на него, не указывая в
  * зависимостях useMemo (правило react-hooks/exhaustive-deps).
+ *
+ * Вкладки «Планы поставок», «Закупки» и «План» убраны из интерфейса
+ * (2026-11-24): данные планов в базе остались, но управлять ими из
+ * админки больше нельзя — см. README, раздел «Убранные разделы».
  */
 const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
   { key: "stock", label: "Склад", icon: <Boxes size={13} /> },
   { key: "assembly", label: "Комплектация", icon: <Scissors size={13} /> },
   { key: "receipts", label: "Поставки", icon: <Truck size={13} /> },
-  { key: "plans", label: "Планы поставок", icon: <Lightbulb size={13} /> },
-  { key: "purchases", label: "Закупки", icon: <Wallet size={13} /> },
   { key: "deals", label: "Заказы", icon: <ClipboardList size={13} /> },
-  // Бывшие вкладки «Прогноз» и «План» объединены в одну: план на
-  // произвольный период (один и несколько месяцев) с прибылью
-  // по каждому контрагенту и товару (средний чек × заказы периода).
-  { key: "plan", label: "План", icon: <Target size={13} /> },
   { key: "deliveries", label: "Доставки", icon: <Truck size={13} /> },
   { key: "bank", label: "Банк", icon: <Wallet size={13} /> },
   { key: "salaries", label: "Зарплаты", icon: <Banknote size={13} /> },
@@ -433,10 +416,8 @@ interface WarehouseManagerProps {
   drivers?: DriverOption[];
   cashCollections?: CashCollection[];
   consignmentManual?: ConsignmentManualSale[];
-  supplyPlans?: SupplyPlan[];
   purchasePlans?: PurchasePlan[];
   assemblies?: WarehouseAssembly[];
-  initialPlanProductId?: string | null;
   companyPhone?: string;
   companyAddress?: string;
   /** Скидки ценовых уровней контрагентов (из настроек админки). */
@@ -475,10 +456,8 @@ export function WarehouseManager({
   drivers = [],
   cashCollections = [],
   consignmentManual = [],
-  supplyPlans = [],
   purchasePlans = [],
   assemblies = [],
-  initialPlanProductId,
   companyPhone,
   companyAddress,
   tierDiscounts = { special: 5, exclusive: 10 },
@@ -1794,28 +1773,12 @@ export function WarehouseManager({
         badge: unpaidReceipts,
       },
       {
-        key: "plans",
-        label: "Планы поставок",
-        icon: tabIcon("plans"),
-        stat: supplyPlans.length > 0 ? `${supplyPlans.length} план.` : undefined,
-      },
-      {
-        key: "purchases",
-        label: "Закупки",
-        icon: tabIcon("purchases"),
-        stat:
-          activePurchasePlans.length > 0
-            ? `активных: ${activePurchasePlans.length}`
-            : undefined,
-      },
-      {
         key: "deals",
         label: "Заказы",
         icon: tabIcon("deals"),
         stat: `${activeDeals.length} активных`,
         badge: unpaidDeals,
       },
-      { key: "plan", label: "План", icon: tabIcon("plan") },
       {
         key: "deliveries",
         label: "Доставки",
@@ -1871,11 +1834,9 @@ export function WarehouseManager({
     payments,
     salaries,
     counterpartiesWithDebt,
-    activePurchasePlans,
     stock,
     zeroStock,
     assemblies.length,
-    supplyPlans,
     bankSummary,
     counterpartyRows,
     clients,
@@ -2424,7 +2385,7 @@ export function WarehouseManager({
                   />
                 </>
               )}
-              {activeTab === "plan" && (
+              {activeTab === "deals" && (
                 <Link
                   href={`/${adminPath}/warehouse/import`}
                   className="admin-btn admin-btn--ghost"
@@ -2728,16 +2689,6 @@ export function WarehouseManager({
                                 )}
                               </span>
                             </div>
-                            <div>
-                              <Link
-                                href={`/${adminPath}/warehouse?tab=plans&planProduct=${encodeURIComponent(p.id)}`}
-                                prefetch={false}
-                                className="admin-btn admin-btn--primary admin-btn--sm"
-                                style={{ whiteSpace: "nowrap", display: "inline-flex", alignItems: "center" }}
-                              >
-                                <Lightbulb size={12} style={{ marginRight: 6 }} /> Запланировать поставку
-                              </Link>
-                            </div>
                           </div>
                         ))}
                       </div>
@@ -2757,16 +2708,6 @@ export function WarehouseManager({
                                 Артикул: {p.sku || "—"} · Остаток: <b style={{ color: "var(--adm-rust)" }}>{p.stockQty} шт.</b> (минимальный лимит: {p.stockWarnQty} шт.)
                               </span>
                             </div>
-                            <div>
-                              <Link
-                                href={`/${adminPath}/warehouse?tab=plans&planProduct=${encodeURIComponent(p.id)}`}
-                                prefetch={false}
-                                className="admin-btn admin-btn--primary admin-btn--sm"
-                                style={{ whiteSpace: "nowrap", display: "inline-flex", alignItems: "center" }}
-                              >
-                                <Lightbulb size={12} style={{ marginRight: 6 }} /> Запланировать поставку
-                              </Link>
-                            </div>
                           </div>
                         ))}
                       </div>
@@ -2785,16 +2726,6 @@ export function WarehouseManager({
                               <span style={{ fontSize: 11, color: "var(--adm-ink-soft)", display: "block", marginTop: 4 }}>
                                 Артикул: {p.sku || "—"} · <b style={{ color: "var(--adm-pine)" }}>Заказывали {orderCount} раз</b>
                               </span>
-                            </div>
-                            <div>
-                              <Link
-                                href={`/${adminPath}/warehouse?tab=plans&planProduct=${encodeURIComponent(p.id)}`}
-                                prefetch={false}
-                                className="admin-btn admin-btn--primary admin-btn--sm"
-                                style={{ whiteSpace: "nowrap", display: "inline-flex", alignItems: "center" }}
-                              >
-                                <Lightbulb size={12} style={{ marginRight: 6 }} /> Запланировать поставку
-                              </Link>
                             </div>
                           </div>
                         ))}
@@ -2914,17 +2845,6 @@ export function WarehouseManager({
 
           {suppliesSub === "suppliers" && (
             <div style={{ display: "grid", gap: 16 }}>
-              <div className="admin-card supply-planning-link-card">
-                <div>
-                  <span><Lightbulb size={16} /> Планирование закупок</span>
-                  <strong>Закупки теперь собираются в отдельных планах поставок</strong>
-                  <p>Можно создать несколько поставок, назначить поставщика каждой позиции, оценить бюджет и переносить товары между планами.</p>
-                </div>
-                <Link href={`/${adminPath}/warehouse?tab=plans`} className="admin-btn admin-btn--primary" prefetch={false}>
-                  <Lightbulb size={14} /> Открыть планирование
-                </Link>
-              </div>
-
               <div className="admin-card">
                 {!selectedSupplier ? (
                   supplierCards.length > 0 ? (
@@ -2996,13 +2916,6 @@ export function WarehouseManager({
                                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                                       {!inPrice && <button type="button" className="admin-btn admin-btn--primary admin-btn--sm" onClick={() => setSupplierPriceDrafts((prev) => ({ ...prev, [product.id]: "0" }))}>В прайс</button>}
                                       {inPrice && <button type="button" className="admin-btn admin-btn--ghost admin-btn--sm" onClick={() => setSupplierPriceDrafts((prev) => { const next = { ...prev }; delete next[product.id]; return next; })}>Убрать</button>}
-                                      <Link
-                                        href={`/${adminPath}/warehouse?tab=plans&planProduct=${encodeURIComponent(product.id)}&planSupplier=${encodeURIComponent(selectedSupplier!.supplier.id)}`}
-                                        className="admin-btn admin-btn--ghost admin-btn--sm"
-                                        prefetch={false}
-                                      >
-                                        <Lightbulb size={12} /> В план
-                                      </Link>
                                     </div>
                                   </td>
                                 </tr>
@@ -3032,24 +2945,6 @@ export function WarehouseManager({
           companyAddress={companyAddress}
           focusTransportId={focusTransportId}
           products={pickerProducts}
-        />
-      )}
-
-      {/* ============ ВКЛАДКА: ПЛАНЫ ПОСТАВОК ============ */}
-      {activeTab === "plans" && (
-        <SupplyPlanning
-          initialPlans={supplyPlans}
-          products={pickerProducts}
-          initialProductId={initialPlanProductId}
-        />
-      )}
-
-      {/* ============ ВКЛАДКА: НАКОПИТЕЛЬНЫЕ ЗАКУПКИ ============ */}
-      {activeTab === "purchases" && (
-        <PurchasePlanning
-          initialPlans={purchasePlans}
-          products={pickerProducts}
-          employees={employees.map((e) => ({ id: e.id, name: e.name }))}
         />
       )}
 
@@ -3766,25 +3661,6 @@ export function WarehouseManager({
               </div>
             )}
           </div>
-        </>
-      )}
-
-      {/* ============ ВКЛАДКА: ПЛАН (прогноз + план + прибыль) ============ */}
-      {activeTab === "plan" && (
-        <>
-          {isMobile && (
-            <div className="wh-mobile-import">
-              <Link
-                href={`/${adminPath}/warehouse/import`}
-                className="admin-btn admin-btn--ghost admin-btn--sm"
-                prefetch={false}
-                title="Массовая загрузка старых проведённых заказов контрагентов"
-              >
-                <Upload size={14} /> Загрузить историю
-              </Link>
-            </div>
-          )}
-          <SalesPlan deals={deals} stock={stock} adminPath={adminPath} />
         </>
       )}
 

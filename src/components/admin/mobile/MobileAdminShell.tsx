@@ -35,7 +35,6 @@ import type { AdminRole } from "@/lib/admin-rbac";
 import { RealtimeStatusIndicator } from "@/components/admin/RealtimeStatusIndicator";
 import { AdminNotifications } from "@/components/admin/AdminNotifications";
 import { AdminRequestAlerts } from "@/components/admin/AdminRequestAlerts";
-import { AdminSupplyPlans } from "@/components/admin/AdminSupplyPlans";
 import { MobileTabBar, type MobileNavItem } from "./MobileTabBar";
 import styles from "./MobileAdminShell.module.css";
 
@@ -106,13 +105,12 @@ export function MobileAdminShell({
           (позиционируется своими стилями, как и раньше). */}
       {role && <RealtimeStatusIndicator />}
 
-      {/* Три кружка шапки: планы · новые заявки · уведомления.
+      {/* Два кружка шапки: новые заявки · уведомления.
           Каждый — самодостаточный fixed-компонент; легаси-слой ставит
           их в правый край шапки по переменным ниже. Макулатурщику и
           юристу они не положены — как и раньше. */}
       {role && role !== "lawyer" && role !== "wastepaper" && (
         <div className={styles.circles}>
-          <AdminSupplyPlans adminPath={adminPath} />
           <AdminRequestAlerts adminPath={adminPath} />
           <AdminNotifications adminPath={adminPath} />
         </div>
