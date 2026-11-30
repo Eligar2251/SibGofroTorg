@@ -10,7 +10,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getCuttableStockBreakdown as getCuttableBreakdown } from "@/lib/types";
 
@@ -140,6 +140,17 @@ function formatStock(p: PickerProduct): string {
   return Number.isInteger(n) ? `${n}` : `${n}`;
 }
 
+/**
+ * Submit внутри пикера не должен доходить до формы документа (заказа,
+ * поставки, маршрутного листа): пикер стоит внутри неё, и всплывший
+ * submit сохранял документ — страница «перезагружалась», а только что
+ * созданная позиция терялась. Гасим событие прямо здесь.
+ */
+function swallowSubmit(e: FormEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+}
+
 export function ProductPicker({
   products,
   onPick,
@@ -183,6 +194,9 @@ export function ProductPicker({
   const [error, setError] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  /** Страховка от двойного создания: Enter в поле названия и клик по
+   *  кнопке могут прийти почти одновременно, а state обновится не сразу. */
+  const busyRef = useRef(false);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -220,7 +234,7 @@ export function ProductPicker({
   }
 
   async function submitCreate() {
-    if (busy) return;
+    if (busyRef.current) return;
     const name = draftName.replace(/\s+/g, " ").trim();
     const price = parseNum(draftPrice);
     const rawQty = parseNum(draftQty);
@@ -230,6 +244,7 @@ export function ProductPicker({
       return;
     }
     rememberServiceDefault(draftService);
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -245,12 +260,13 @@ export function ProductPicker({
     } catch (err: any) {
       setError(err?.message ? String(err.message) : "Не удалось создать позицию");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <div className="wh-picker" ref={wrapRef}>
+    <div className="wh-picker" ref={wrapRef} onSubmit={swallowSubmit}>
       <div className="wh-picker__input-wrap">
         <Search size={13} className="wh-picker__icon" />
         <input
@@ -264,9 +280,16 @@ export function ProductPicker({
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && onCreateItem && query.trim() && results.length === 0) {
-              e.preventDefault();
-              if (!creating) openCreate(query.trim());
+            if (e.key !== "Enter") return;
+            // Enter в поле поиска — это НЕ отправка формы документа
+            // (заказа/поставки): пикер стоит внутри неё, и необработанный
+            // Enter сохранял документ (или перезагружал страницу) вместо
+            // выбора позиции. Если совпадений нет — открываем создание
+            // новой позиции с уже подставленным названием.
+            e.preventDefault();
+            const trimmed = query.trim();
+            if (allowCreate && trimmed && results.length === 0 && !creating) {
+              openCreate(trimmed);
             }
           }}
         />
@@ -344,13 +367,12 @@ export function ProductPicker({
           {allowCreate && (
             <div className="wh-picker__create">
               {creating ? (
-                <form
-                  className="wh-picker__create-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void submitCreate();
-                  }}
-                >
+                /* Без вложенной <form>: пикер стоит внутри формы документа
+                   (заказ, поставка, маршрутный лист). Вложенная форма
+                   отдавала submit наружу — документ сохранялся (страница
+                   «перезагружалась»), а только что созданная позиция
+                   терялась. Поэтому это обычный блок, а кнопка — type="button". */
+                <div className="wh-picker__create-form">
                   <div className="wh-picker__create-row">
                     <input
                       ref={nameRef}
@@ -358,6 +380,11 @@ export function ProductPicker({
                       value={draftName}
                       placeholder="Название позиции"
                       onChange={(e) => setDraftName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter") return;
+                        e.preventDefault();
+                        void submitCreate();
+                      }}
                     />
                   </div>
                   <div className="wh-picker__create-row">
@@ -371,6 +398,11 @@ export function ProductPicker({
                         value={draftPrice}
                         placeholder="0"
                         onChange={(e) => setDraftPrice(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter") return;
+                          e.preventDefault();
+                          void submitCreate();
+                        }}
                       />
                     </label>
                     <label className="wh-picker__create-field">
@@ -382,6 +414,11 @@ export function ProductPicker({
                         step="any"
                         value={draftQty}
                         onChange={(e) => setDraftQty(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter") return;
+                          e.preventDefault();
+                          void submitCreate();
+                        }}
                       />
                     </label>
                   </div>
@@ -396,9 +433,10 @@ export function ProductPicker({
                   {error && <div className="wh-picker__create-error">{error}</div>}
                   <div className="wh-picker__create-actions">
                     <button
-                      type="submit"
+                      type="button"
                       className="admin-btn admin-btn--sm admin-btn--primary"
                       disabled={busy}
+                      onClick={() => void submitCreate()}
                     >
                       {busy ? "Создаём..." : "Создать и добавить"}
                     </button>
@@ -414,7 +452,7 @@ export function ProductPicker({
                       Карточка создастся черновиком: размеры и артикул дозаполните позже
                     </span>
                   </div>
-                </form>
+                </div>
               ) : (
                 <button
                   type="button"

@@ -37,7 +37,6 @@ import { getSettings } from "@/lib/supabase-queries";
 import { verifySession } from "@/lib/auth";
 import { getMoneyAdjustments } from "@/lib/money-accounts";
 import { redactMoneyAdjustments } from "@/lib/money-accounts-shared";
-import { getSupplyPlans } from "@/lib/supply-plans";
 import { getPurchasePlans } from "@/lib/purchase-plans";
 import { getWarehouseAssemblies } from "@/lib/warehouse-assembly-store";
 import type { PickerProduct } from "@/components/admin/ProductPicker";
@@ -115,8 +114,6 @@ export default async function AdminWarehousePage({
     deal?: string;
     payment?: string;
     transport?: string;
-    planProduct?: string;
-    planSupplier?: string;
     action?: string;
   }>;
 }) {
@@ -131,18 +128,36 @@ export default async function AdminWarehousePage({
     await getMoneyAdjustments().catch(() => []),
     session?.role ?? null
   );
-  // Старые ссылки `tab=suppliers` теперь ведут в отдельное планирование,
-  // а `tab=forecast` — в объединённую вкладку «План» (прогноз и план
-  // слились: план на период с прибылью по контрагентам).
-  const initialTab: any =
-    sp.tab === "suppliers" ? "plans" : sp.tab === "forecast" ? "plan" : sp.tab || "stock";
+  // Вкладки «Планы поставок», «Закупки» и «План» убраны из интерфейса
+  // (2026-11-24). Старые ссылки на них (и на ещё более старые
+  // `tab=suppliers` / `tab=forecast`) открываем «Склад» — иначе страница
+  // осталась бы пустой: вкладки в интерфейсе больше нет.
+  const REMOVED_TABS = ["plans", "purchases", "plan", "suppliers", "forecast"];
+  const WAREHOUSE_TABS = [
+    "stock",
+    "assembly",
+    "receipts",
+    "deals",
+    "deliveries",
+    "bank",
+    "salaries",
+    "counterparties",
+    "clients",
+    "reports",
+  ];
+  const requestedTab = String(sp.tab || "stock");
+  const initialTab: any = REMOVED_TABS.includes(requestedTab)
+    ? "stock"
+    : WAREHOUSE_TABS.includes(requestedTab)
+      ? requestedTab
+      : "stock";
   const initialSub: any = sp.sub || "stock";
 
   // Экономия квоты Firestore: вкладки учёта грузятся лениво по URL.
   // Раньше при открытии «Склад» читались сразу поставки, заказы, банк,
   // зарплаты, клиенты и контрагенты. Теперь каждая верхняя вкладка тянет
   // только необходимые ей коллекции.
-  const needStock = ["stock", "assembly", "deals", "plan", "plans", "purchases", "supplies", "receipts", "deliveries", "reports"].includes(initialTab) || !!sp.product;
+  const needStock = ["stock", "assembly", "deals", "supplies", "receipts", "deliveries", "reports"].includes(initialTab) || !!sp.product;
   const needAssemblies = initialTab === "assembly" || initialTab === "stock" || !!sp.assembly;
   // На вкладке заказов поступления нужны для пометки «в поставке»: связь
   // хранится на приходном ордере в linked_deal_ids.
@@ -154,7 +169,7 @@ export default async function AdminWarehousePage({
   // "receipts" обязателен: на вкладке «Поставки» работает реестр
   // «Товар на реализации», который считает продажи по заказам учёта.
   // Без заказов реестр всегда показывал нули.
-  const needDeals = ["deals", "forecast", "plan", "bank", "counterparties", "supplies", "receipts", "deliveries", "reports"].includes(initialTab) || !!sp.deal;
+  const needDeals = ["deals", "bank", "counterparties", "supplies", "receipts", "deliveries", "reports"].includes(initialTab) || !!sp.deal;
   // Платежи нужны и на актуальной вкладке `receipts`: по ним карточки
   // активных и архивных поступлений получают пометки «Оплачен/Оплачено».
   // Старый ключ `supplies` оставляем для совместимости со ссылками.
@@ -186,7 +201,6 @@ export default async function AdminWarehousePage({
     transportsData,
     cashCollections,
     consignmentManual,
-    supplyPlans,
     purchasePlans,
     assemblies,
     wpIntakes,
@@ -208,7 +222,6 @@ export default async function AdminWarehousePage({
       : Promise.resolve([]),
     needCashCollections ? getCashCollections() : Promise.resolve([]),
     needConsignmentManual ? getConsignmentManualSales() : Promise.resolve([]),
-    initialTab === "plans" ? getSupplyPlans() : Promise.resolve([]),
     initialTab === "purchases" ? getPurchasePlans() : Promise.resolve([]),
     needAssemblies ? getWarehouseAssemblies().catch(() => []) : Promise.resolve([]),
     // Очередь макулатуры для тех же рейсов — только вкладке перевозок.
@@ -415,10 +428,8 @@ export default async function AdminWarehousePage({
       drivers={drivers}
       cashCollections={cashCollections}
       consignmentManual={consignmentManual}
-      supplyPlans={supplyPlans}
       purchasePlans={purchasePlans}
       assemblies={assemblies}
-      initialPlanProductId={sp.planProduct || null}
       companyPhone={settings.phone || undefined}
       companyAddress={settings.address || undefined}
       tierDiscounts={tierDiscounts}

@@ -19,7 +19,6 @@ import { MobileAdminShell } from "./mobile/MobileAdminShell";
 import { AdminBottomNav } from "./mobile/AdminBottomNav";
 import { AdminNotifications } from "./AdminNotifications";
 import { AdminRequestAlerts } from "./AdminRequestAlerts";
-import { AdminSupplyPlans } from "./AdminSupplyPlans";
 import { RealtimeStatusIndicator } from "./RealtimeStatusIndicator";
 import { AdminDbQuickBadge } from "./AdminDbQuickBadge";
 import { PcScheduledFullBackupRunner } from "./PcScheduledFullBackup";
@@ -395,11 +394,11 @@ export function AdminShell({
         {role && <RealtimeStatusIndicator />}
         {role === "owner" && <PcScheduledFullBackupRunner username={username} adminPath={adminPath} />}
 
-        {/* Три кружка справа сверху: планы поставок · новые заявки ·
-            срочные уведомления. Макулатурщику и юристу недоступны. */}
+        {/* Два кружка справа сверху: новые заявки · срочные
+            уведомления. Макулатурщику и юристу недоступны.
+            (Кружок «Планы поставок» убран вместе с вкладкой.) */}
         {role && role !== "lawyer" && role !== "wastepaper" && (
           <>
-            <AdminSupplyPlans adminPath={adminPath} />
             <AdminRequestAlerts adminPath={adminPath} />
             <AdminNotifications adminPath={adminPath} />
           </>

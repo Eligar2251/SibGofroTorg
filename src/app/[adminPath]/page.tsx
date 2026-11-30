@@ -33,8 +33,6 @@ import {
   getTransports,
 } from "@/lib/warehouse";
 import { getMoneyAdjustments } from "@/lib/money-accounts";
-import { getSupplyPlans } from "@/lib/supply-plans";
-import { supplyPlansItemsCount } from "@/lib/supply-plans-shared";
 import { getWpFinanceData } from "@/lib/wastepaper-account";
 import {
   getWpBalance,
@@ -176,7 +174,7 @@ export default async function AdminDashboard() {
   if (session.role === "wastepaper") redirect(`/${ADMIN_PATH}/wastepaper-account`);
   const isLawyer = session.role === "lawyer";
 
-  const [payments, accountTransfers, salaries, deals, receipts, cashCollections, transports, supplyPlans, newSiteRequests] =
+  const [payments, accountTransfers, salaries, deals, receipts, cashCollections, transports, newSiteRequests] =
     await Promise.all([
       safeLoad(getPayments(), []),
       safeLoad(getAccountTransfers(), []),
@@ -185,7 +183,6 @@ export default async function AdminDashboard() {
       safeLoad(isLawyer ? Promise.resolve([]) : getReceipts(), []),
       safeLoad(getCashCollections(), []),
       safeLoad(getTransports(), []),
-      safeLoad(isLawyer ? Promise.resolve([]) : getSupplyPlans(), []),
       safeLoad(isLawyer ? Promise.resolve(0) : countByStatus("orders", "new"), 0),
     ]);
 
@@ -229,8 +226,6 @@ export default async function AdminDashboard() {
     (receipt) => receipt.status === "posted" && (receiptPaidMap.get(receipt.id) || 0) + 0.009 < receipt.total,
   );
   const openReceipts = receipts.filter((receipt) => receipt.status === "draft");
-  const activeSupplyPlans = supplyPlans.filter((plan) => plan.status === "active");
-  const plannedSupplyItems = supplyPlansItemsCount(activeSupplyPlans);
   const recentDeals = [...deals]
     .filter((deal) => !deal.isArchive)
     .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
@@ -485,10 +480,6 @@ export default async function AdminDashboard() {
               <b>{newSiteRequests}</b>
             </Link>
           </div>
-          <div className="dash-control-card__queue-foot">
-            Активные планы поставок: <b>{activeSupplyPlans.length}</b>
-            <span> · {plannedSupplyItems} позиций</span>
-          </div>
         </article>
       </section>
 
@@ -562,17 +553,6 @@ export default async function AdminDashboard() {
                 })}
               </div>
             ) : <div className="dash-control-empty">Поступлений пока нет</div>}
-            {activeSupplyPlans.length > 0 && (
-              <div className="dash-control-plans">
-                <div className="dash-control-plans__head"><span>Планы закупки</span><Link href={`/${ADMIN_PATH}/warehouse?tab=plans`} prefetch={false}>Открыть →</Link></div>
-                {activeSupplyPlans.slice(0, 2).map((plan) => (
-                  <Link key={plan.id} href={`/${ADMIN_PATH}/warehouse?tab=plans`} className="dash-control-plan" prefetch={false}>
-                    <span><strong>{plan.name}</strong><small>{plan.items.length} поз. · {plan.items.slice(0, 2).map((item) => item.productName).join(", ") || "без позиций"}</small></span>
-                    <small>{formatDate(plan.plannedDate)}</small>
-                  </Link>
-                ))}
-              </div>
-            )}
           </article>
 
           <article className="dash-control-panel dash-control-panel--delivery">
