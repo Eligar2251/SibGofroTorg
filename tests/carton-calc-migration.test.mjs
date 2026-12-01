@@ -8,6 +8,12 @@
 //   • перенос из settings есть и разбирает старые ключи;
 //   • файл включён в сборку полной миграции.
 //
+// ВАЖНО: эти проверки смотрят только текст файла. Синтаксис тела
+// DO-блока по тексту не проверить — для внешнего разборщика тело
+// PL/pgSQL это просто строка. Поэтому выполнение миграции проверяет
+// отдельный тест tests/carton-calc-sql.test.mjs на настоящем
+// PostgreSQL (PGlite).
+//
 // Запуск: npm run test:carton-calc
 // =========================================================
 
@@ -251,5 +257,49 @@ test("миграция калькулятора не конфликтует с �
   assert.ok(
     !text.includes("carton_calc_"),
     "миграция резки не должна трогать таблицы калькулятора",
+  );
+});
+
+
+/* ── перенос не должен терять данные ────────────────────────────── */
+
+test("перенос листа забирает закупку, цену и марку по умолчанию", () => {
+  // Без этих колонок старая база переезжала бы с пустыми ценами —
+  // человек потерял бы то, что набивал руками.
+  const block = sql.slice(sql.indexOf("INSERT INTO carton_calc_sheets"));
+  const insert = block.slice(0, block.indexOf(";"));
+  assert.ok(
+    insert.includes("purchase_price"),
+    "закупочная цена листа должна переноситься",
+  );
+  assert.ok(insert.includes("price"), "цена листа должна переноситься");
+  assert.ok(
+    insert.includes("board_name"),
+    "марка картона по умолчанию должна переноситься",
+  );
+  assert.ok(
+    insert.includes("item->>'purchasePrice'"),
+    "нужно читать поле purchasePrice из старого JSON",
+  );
+  assert.ok(
+    insert.includes("item->>'price'"),
+    "нужно читать поле price из старого JSON",
+  );
+  assert.ok(
+    insert.includes("item->>'boardName'"),
+    "нужно читать поле boardName из старого JSON",
+  );
+});
+
+test("перенос марки забирает закупочную цену", () => {
+  const block = sql.slice(sql.indexOf("INSERT INTO carton_calc_boards"));
+  const insert = block.slice(0, block.indexOf(";"));
+  assert.ok(
+    insert.includes("purchase_per_m2"),
+    "закупочная цена марки должна переноситься",
+  );
+  assert.ok(
+    insert.includes("item->>'purchasePerM2'"),
+    "нужно читать поле purchasePerM2 из старого JSON",
   );
 });

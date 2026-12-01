@@ -3424,42 +3424,29 @@ BEGIN
 
   -- В таблицах уже есть строки. Значит, база либо уже перенесена, либо
   -- её заполнили вручную. В любом случае повторный перенос только
-  -- продублировал бы записи.
+  -- продублировал бы записи. Метку всё равно ставим, чтобы следующий
+  -- запуск тоже ничего не делал.
   IF EXISTS (SELECT 1 FROM carton_calc_boards)
      OR EXISTS (SELECT 1 FROM carton_calc_dies)
      OR EXISTS (SELECT 1 FROM carton_calc_sheets) THEN
+    RAISE NOTICE 'Калькулятор картона: таблицы не пусты — перенос пропущен';
     INSERT INTO settings (key, value, updated_at)
       VALUES ('carton_calc_migrated_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
       ON CONFLICT (key) DO NOTHING;
-    RAISE NOTICE 'Калькулятор картона: таблицы не пусты — перенос пропущен';
     RETURN;
   END IF;
 
   SELECT value INTO raw FROM settings WHERE key = 'carton_calc_database';
-  IF raw IS NULL OR raw = '' THEN
-    -- Переносить нечего, но метку ставим: пустой перенос — тоже перенос.
-    INSERT INTO settings (key, value, updated_at)
-      VALUES ('carton_calc_migrated_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
-      ON CONFLICT (key) DO NOTHING;
-    RETURN;
-  END IF;
 
+  -- Разбираем старый JSON. Если он битый или его нет — просто
+  -- переносим пустоту: лучше пустые таблицы, чем сорванная миграция.
   BEGIN
     doc := raw::jsonb;
   EXCEPTION WHEN OTHERS THEN
-    -- битый JSON — переносить нечего, таблицы останутся пустыми
-    INSERT INTO settings (key, value, updated_at)
-      VALUES ('carton_calc_migrated_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
-      ON CONFLICT (key) DO NOTHING;
-    RETURN;
-  END IF;
+    doc := NULL;
+  END;
 
-  IF jsonb_typeof(doc) <> 'object' THEN
-    INSERT INTO settings (key, value, updated_at)
-      VALUES ('carton_calc_migrated_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
-      ON CONFLICT (key) DO NOTHING;
-    RETURN;
-  END IF;
+  IF doc IS NOT NULL AND jsonb_typeof(doc) = 'object' THEN
 
   -- марки картона
   IF jsonb_typeof(doc->'boards') = 'array' THEN
@@ -3509,7 +3496,7 @@ BEGIN
   -- форматы листа
   IF jsonb_typeof(doc->'formats') = 'array' THEN
     FOR item IN SELECT * FROM jsonb_array_elements(doc->'formats') LOOP
-      -- старая запись: {id,name,w,l}
+      -- старая запись: {id,name,w,l,areaM2,purchasePrice,price,boardName}
       w := CASE WHEN item->>'w' ~ '^-?[0-9]+(\.[0-9]+)?$'
                 THEN (item->>'w')::numeric ELSE 0 END;
       l := CASE WHEN item->>'l' ~ '^-?[0-9]+(\.[0-9]+)?$'
@@ -3518,17 +3505,24 @@ BEGIN
         CONTINUE;
       END IF;
       INSERT INTO carton_calc_sheets
-        (name, w_mm, l_mm, area_m2, sort_order, is_active)
+        (name, w_mm, l_mm, area_m2, purchase_price, price, board_name, sort_order, is_active)
       VALUES (
         COALESCE(NULLIF(item->>'name',''), w::text || '×' || l::text),
         w,
         l,
         (w * l) / 1000000.0,
+        CASE WHEN item->>'purchasePrice' ~ '^-?[0-9]+(\.[0-9]+)?$'
+             THEN (item->>'purchasePrice')::numeric ELSE NULL END,
+        CASE WHEN item->>'price' ~ '^-?[0-9]+(\.[0-9]+)?$'
+             THEN (item->>'price')::numeric ELSE NULL END,
+        NULLIF(item->>'boardName',''),
         0,
         TRUE
       );
     END LOOP;
   END IF;
+
+  END IF;  -- конец «если старый JSON разобран»
 
   -- Метка: перенос выполнен, повторный запуск ничего не добавит.
   INSERT INTO settings (key, value, updated_at)
