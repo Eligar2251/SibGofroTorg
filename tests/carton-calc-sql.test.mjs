@@ -141,10 +141,17 @@ const LEGACY = {
 };
 
 /** Чистая база со старой записью калькулятора (или без неё). */
-async function freshDb({ legacy = LEGACY, raw = null, oldSchema = false } = {}) {
+async function freshDb({
+  legacy = LEGACY,
+  raw = null,
+  oldSchema = false,
+  base = BASE_SCHEMA,
+  extra = "",
+} = {}) {
   const db = await PGlite.create({ extensions: { pgcrypto } });
-  await db.exec(BASE_SCHEMA);
+  await db.exec(base);
   if (oldSchema) await db.exec(OLD_SCHEMA);
+  if (extra) await db.exec(extra);
   if (raw !== null) {
     await db.query(
       "INSERT INTO settings (key, value) VALUES ('carton_calc_database', $1)",
@@ -385,6 +392,92 @@ test("RLS включён, а политик для anon нет", { timeout: 6000
       "SELECT COUNT(*)::int n FROM pg_policies WHERE tablename LIKE 'carton_calc_%'",
     );
     assert.equal(policies.rows[0].n, 0, "клиентских политик нет — пишем через service_role");
+  } finally {
+    await db.close();
+  }
+});
+
+
+/* ── «враждебная» старая база ──────────────────────────────────────
+   На боевой базе миграция падала целиком: любая ошибка в скрипте
+   откатывала его, и таблицы не появлялись. Ниже — проверки на базы,
+   где раньше всё ломалось.
+   ────────────────────────────────────────────────────────────────── */
+
+/** База без функции update_updated_at_column(): триггеры её зовут. */
+const BASE_WITHOUT_TRIGGER_FN = `
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+`;
+
+/** Настройки без updated_at и без первичного ключа — как на старой базе. */
+const BASE_ODD_SETTINGS = `
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT,
+  value TEXT
+);
+`;
+
+test("миграция работает на базе без функции триггера", { timeout: 60000 }, async () => {
+  const db = await freshDb({ base: BASE_WITHOUT_TRIGGER_FN });
+  try {
+    await applyMigration(db);
+    const t = await db.query(
+      "SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'carton_calc_%'",
+    );
+    assert.equal(t.rows[0].n, 2, "таблицы созданы, несмотря на отсутствие функции");
+    const fn = await db.query(
+      "SELECT COUNT(*)::int n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='update_updated_at_column'",
+    );
+    assert.equal(fn.rows[0].n, 1, "функция создана миграцией");
+  } finally {
+    await db.close();
+  }
+});
+
+test("миграция работает на базе с нестандартной таблицей settings", { timeout: 60000 }, async () => {
+  const db = await freshDb({ base: BASE_ODD_SETTINGS });
+  try {
+    await applyMigration(db);
+    assert.deepEqual(await counts(db), [2, 3], "данные перенесены");
+  } finally {
+    await db.close();
+  }
+});
+
+test("миграция работает на базе вовсе без таблицы settings", { timeout: 60000 }, async () => {
+  const db = await freshDb({ base: "", legacy: null });
+  try {
+    await applyMigration(db);
+    const t = await db.query(
+      "SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'carton_calc_%'",
+    );
+    assert.equal(t.rows[0].n, 2, "таблицы созданы даже без settings");
+    assert.deepEqual(await counts(db), [0, 0], "переносить нечего — таблицы пустые");
+  } finally {
+    await db.close();
+  }
+});
+
+test("устаревшая таблица марок убирается, даже если на неё ссылается чужой ключ", { timeout: 60000 }, async () => {
+  const db = await freshDb({
+    base: BASE_ODD_SETTINGS,
+    oldSchema: true,
+    extra: `
+      CREATE TABLE IF NOT EXISTS carton_calc_old_refs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        board_id UUID REFERENCES carton_calc_boards(id)
+      );
+    `,
+  });
+  try {
+    await applyMigration(db);
+    const t = await db.query("SELECT to_regclass('public.carton_calc_boards') AS t");
+    assert.equal(t.rows[0].t, null, "таблица марок убрана вместе с зависимостями");
+    assert.deepEqual(await counts(db), [2, 3], "данные перенесены");
   } finally {
     await db.close();
   }

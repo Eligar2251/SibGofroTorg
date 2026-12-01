@@ -65,8 +65,8 @@ test("отдельной таблицы марок картона больше �
     "таблица марок картона не должна создаваться",
   );
   assert.ok(
-    sql.includes("DROP TABLE IF EXISTS carton_calc_boards;"),
-    "старую таблицу марок надо убрать",
+    sql.includes("DROP TABLE IF EXISTS carton_calc_boards CASCADE;"),
+    "старую таблицу марок надо убрать (CASCADE — чтобы не споткнуться о внешние ключи)",
   );
 });
 
@@ -197,11 +197,42 @@ test("перенос не выполняется, если таблицы уже
 });
 
 test("метка переноса ставится через ON CONFLICT — без ошибки на повторе", () => {
-  const inserts = sql.match(/INSERT INTO settings \(key, value, updated_at\)/g) || [];
+  const inserts = sql.match(/INSERT INTO settings \(key, value\)/g) || [];
   assert.ok(inserts.length >= 1, "метка должна ставиться в settings");
+  // ON CONFLICT без цели работает, даже если на settings.key нет
+  // уникального индекса: старая база могла остаться без первичного ключа.
   assert.ok(
-    sql.includes("ON CONFLICT (key) DO NOTHING"),
+    sql.includes("ON CONFLICT DO NOTHING"),
     "повторная вставка метки не должна падать",
+  );
+  assert.ok(
+    !/ON CONFLICT \(key\)/.test(sql),
+    "ON CONFLICT (key) требует уникального индекса на settings.key",
+  );
+  // Метку пишем только key и value: колонки updated_at в старой базе
+  // может не быть, и из-за неё весь скрипт откатывался бы.
+  assert.ok(
+    !sql.includes("INSERT INTO settings (key, value, updated_at)"),
+    "updated_at у метки писать нельзя — такой колонки может не быть",
+  );
+});
+
+test("миграция не падает на старой базе", () => {
+  // Функция триггера могла не появиться в базе, собранной из старой
+  // схемы: ошибка на CREATE TRIGGER откатывала весь скрипт, и таблицы
+  // не появлялись вовсе.
+  assert.ok(
+    sql.includes("update_updated_at_column"),
+    "миграция должна создавать функцию триггера, если её нет",
+  );
+  assert.ok(
+    /CREATE FUNCTION public\.update_updated_at_column\(\)/.test(sql),
+    "функция триггера создаётся на месте",
+  );
+  // Ошибка в метке переноса не должна ронять всю миграцию.
+  assert.ok(
+    sql.includes("EXCEPTION WHEN OTHERS THEN"),
+    "вставка метки должна быть защищена от ошибки",
   );
 });
 

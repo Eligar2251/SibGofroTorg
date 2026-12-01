@@ -757,6 +757,12 @@ export interface Employee {
   position?: string | null;
   phone?: string | null;
   comment?: string | null;
+  /**
+   * Номер строки в таблице зарплат: меньше — выше. Задаётся
+   * пользователем перетаскиванием строки; пока миграция не применена,
+   * остаётся пустым и порядок держится по дате создания.
+   */
+  sortOrder?: number | null;
   createdAt?: string | null;
 }
 
