@@ -15,6 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  blankDatabase,
   emptyDatabase,
   parseDatabase,
   parseDatabaseStrict,
@@ -137,6 +138,27 @@ test("база переживает круг: JSON → разбор → JSON →
   assert.equal(restored.formats[0].price, 250);
   assert.equal(restored.formats[0].boardName, "Т32 BC");
   assert.deepEqual(restored, db);
+});
+
+/* ── пустая база: человек заводит всё с нуля ─────────────────── */
+
+test("пустая база пуста: ни листов, ни штанцформ", () => {
+  const db = blankDatabase();
+  assert.equal(db.dies.length, 0, "штанцформ нет");
+  assert.equal(db.formats.length, 0, "листов нет");
+});
+
+test("пустой список в базе остаётся пустым — стартовый набор не возвращается", () => {
+  const db = parseDatabaseStrict({ version: 1, dies: [], formats: [] });
+  assert.equal(db.dies.length, 0, "штанцформы не подставились");
+  assert.equal(db.formats.length, 0, "листы не подставились");
+});
+
+test("пустая база переживает круг: JSON → разбор → JSON → разбор", () => {
+  const db = blankDatabase();
+  const restored = parseDatabaseStrict(serializeDatabase(db));
+  assert.equal(restored.formats.length, 0);
+  assert.equal(restored.dies.length, 0);
 });
 
 /* ── деньги: всё считается от цены за лист ──────────────────── */

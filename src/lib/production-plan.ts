@@ -44,12 +44,17 @@ export interface ProductionPlanSpent {
   quantity: number;
 }
 
+/** Откуда план: из комплектации или составлен руками. */
+export type ProductionPlanSource = "assembly" | "manual";
+
 /** Готовый план на изготовление. */
 export interface ProductionPlan {
-  /** Номер комплектации-источника (КМП-…). */
-  assemblyNumber: number;
-  /** Дата комплектации-источника. */
-  assemblyDate: string;
+  /** Откуда план: «assembly» — из комплектации, «manual» — без неё. */
+  source: ProductionPlanSource;
+  /** Номер комплектации-источника (КМП-…). У ручного плана — null. */
+  assemblyNumber: number | null;
+  /** Дата комплектации-источника. У ручного плана — null. */
+  assemblyDate: string | null;
   /** Дата плана. По умолчанию — дата комплектации. */
   planDate: string;
   /** Позиции к изготовлению. */
@@ -168,6 +173,7 @@ export function buildProductionPlan(
   }));
 
   return {
+    source: "assembly",
     assemblyNumber: assembly.number,
     assemblyDate: assembly.date,
     planDate: normalizePlanDate(options.planDate ?? assembly.date),
@@ -177,5 +183,120 @@ export function buildProductionPlan(
     totalSheets,
     comment: assembly.comment ?? null,
     createdBy: assembly.createdBy ?? null,
+  };
+}
+
+/* ──────────────── план без комплектации ──────────────── */
+
+/** Позиция ручного плана: то, что человек ввёл сам. */
+export interface ManualPlanItem {
+  /** Наименование позиции (что изготовить). */
+  name: string;
+  /** Артикул, если есть. */
+  sku?: string | null;
+  /** Сколько единиц изготовить. */
+  quantity: number;
+  /**
+   * Листов на позицию. Если не задано (null) — считаются
+   * автоматически: сырьё делится между позициями пропорционально
+   * количеству, как и в плане по комплектации.
+   */
+  sheets?: number | null;
+}
+
+/** Сырьё ручного плана: что расходуется. */
+export interface ManualPlanSpentItem {
+  name: string;
+  sku?: string | null;
+  quantity: number;
+}
+
+/** Настройки сборки ручного плана. */
+export interface ManualPlanOptions {
+  /** Дата плана. По умолчанию — сегодня. */
+  planDate?: string | null;
+  /** Сырьё: листы и материалы, которые расходуются. */
+  spent?: ManualPlanSpentItem[];
+  /** Комментарий к плану — печатается под таблицей. */
+  comment?: string | null;
+  /** Кто выдал план. */
+  createdBy?: string | null;
+}
+
+/**
+ * Собирает план на изготовление БЕЗ комплектации.
+ *
+ * Нужен, когда работник зовут изготовить то, что не проходило через
+ * склад: человек вводит позиции руками, а листы считаются по тому же
+ * правилу, что и в плане по комплектации (сырьё делится между
+ * позициями пропорционально количеству).
+ *
+ * Если для позиции листы заданы вручную — берутся как есть, а
+ * оставшееся сырьё делится между остальными позициями.
+ */
+export function buildManualProductionPlan(
+  items: ManualPlanItem[],
+  options: ManualPlanOptions = {},
+): ProductionPlan {
+  const clean = (items ?? []).filter(
+    (item) => String(item?.name ?? "").trim() && (Number(item?.quantity) || 0) > 0,
+  );
+
+  const spent: ProductionPlanSpent[] = (options.spent ?? [])
+    .filter((item) => (Number(item?.quantity) || 0) > 0)
+    .map((item) => ({
+      name: String(item.name).trim(),
+      sku: item.sku ?? null,
+      quantity: roundQty(Number(item.quantity) || 0),
+    }));
+
+  const spentTotal = roundQty(spent.reduce((s, item) => s + item.quantity, 0));
+
+  // Листы, заданные руками, — как есть. Остаток сырья делим между
+  // позициями, где листы не заданы.
+  const explicit: (number | null)[] = clean.map((item) => {
+    if (item.sheets == null) return null;
+    const n = Number(item.sheets);
+    return Number.isFinite(n) && n >= 0 ? roundQty(n) : null;
+  });
+  const explicitTotal = roundQty(
+    explicit.reduce<number>((s, value) => s + (value ?? 0), 0),
+  );
+  const rest = roundQty(Math.max(0, spentTotal - explicitTotal));
+  const autoIndexes = explicit
+    .map((value, index) => (value == null ? index : -1))
+    .filter((index) => index >= 0);
+  const autoShares = distributeSheets(
+    rest,
+    autoIndexes.map((index) => Number(clean[index]?.quantity) || 0),
+  );
+
+  const rows: ProductionPlanRow[] = clean.map((item, index) => ({
+    index: index + 1,
+    name: String(item.name).trim(),
+    sku: item.sku ?? null,
+    quantity: roundQty(Number(item.quantity) || 0),
+    sheetsSpent:
+      explicit[index] ?? (autoShares[autoIndexes.indexOf(index)] ?? 0),
+  }));
+
+  const totalQuantity = roundQty(
+    rows.reduce((s, row) => s + row.quantity, 0),
+  );
+  const totalSheets = roundQty(
+    rows.reduce((s, row) => s + row.sheetsSpent, 0),
+  );
+
+  return {
+    source: "manual",
+    assemblyNumber: null,
+    assemblyDate: null,
+    planDate: normalizePlanDate(options.planDate ?? null),
+    rows,
+    spent,
+    totalQuantity,
+    totalSheets,
+    comment: options.comment?.trim() || null,
+    createdBy: options.createdBy ?? null,
   };
 }

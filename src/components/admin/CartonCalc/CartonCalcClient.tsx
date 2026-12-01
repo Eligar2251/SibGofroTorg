@@ -37,10 +37,10 @@ import {
 } from "lucide-react";
 import {
   batchBreakdown,
+  blankDatabase,
   boxPrice,
   createDieId,
   createFormatId,
-  emptyDatabase,
   findSheetFits,
   formatAreaM2,
   formatInt,
@@ -55,7 +55,7 @@ import {
   mixDieMaterial,
   nestDies,
   optimizeMix,
-  parseDatabase,
+  parseDatabaseStrict,
   parseDatabaseWithReport,
   parseNumber,
   serializeDatabase,
@@ -118,7 +118,10 @@ function readLocalDatabase(): CartonCalcDatabase | null {
   try {
     const raw = window.localStorage.getItem(LS_KEY);
     if (!raw) return null;
-    return parseDatabase(raw);
+    // allowEmpty: пустая база — это решение человека, а не отсутствие
+    // данных. Иначе удалённые листы снова «оживали» бы из локальной
+    // копии при следующем открытии.
+    return parseDatabaseStrict(raw);
   } catch {
     return null;
   }
@@ -219,7 +222,9 @@ type Tab = "calc" | "fit" | "base" | "data";
 
 export function CartonCalcClient() {
   const [tab, setTab] = useState<Tab>("calc");
-  const [db, setDb] = useState<CartonCalcDatabase>(() => emptyDatabase());
+  // С нуля: человек сам заводит листы и штанцформы. Стартовый набор
+  // не подставляем — иначе после сохранения он появлялся бы снова.
+  const [db, setDb] = useState<CartonCalcDatabase>(() => blankDatabase());
   const [calc, setCalc] = useState<CalcState>(DEFAULT_CALC);
   const [hydrated, setHydrated] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -246,7 +251,7 @@ export function CartonCalcClient() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(adminErrorText(body, "Не удалось загрузить базу"));
         if (cancelled) return;
-        const server = parseDatabase(body?.database);
+        const server = parseDatabaseStrict(body?.database);
         setDb(server);
         writeLocalDatabase(server);
         if (body?.storage === "tables" || body?.storage === "settings") {
@@ -284,6 +289,15 @@ export function CartonCalcClient() {
     writeLocalCalc(calc);
   }, [calc, hydrated]);
 
+  // Лист, которого больше нет в базе, из расчёта убираем: иначе в
+  // выпадающем списке остаётся несуществующий пункт, а расчёт
+  // считается по старому листу.
+  useEffect(() => {
+    if (!calc.formatId) return;
+    if (db.formats.some((f) => f.id === calc.formatId)) return;
+    setCalc((prev) => ({ ...prev, formatId: "" }));
+  }, [db.formats, calc.formatId]);
+
   const saveToServer = useCallback(async () => {
     setSaving(true);
     setNotice(null);
@@ -295,7 +309,7 @@ export function CartonCalcClient() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(adminErrorText(body, "Не удалось сохранить базу"));
-      const saved = parseDatabase(body?.database);
+      const saved = parseDatabaseStrict(body?.database);
       setDb(saved);
       writeLocalDatabase(saved);
 
@@ -638,6 +652,23 @@ export function CartonCalcClient() {
       formats: prev.formats.filter((f) => f.id !== id),
     }));
   }, []);
+
+  // Очистить базу целиком: человек завёл листы и штанцформы сам,
+  // а стартовые значения (или те, что остались от прежней версии)
+  // мешают — от них можно избавиться одним действием.
+  const clearBase = useCallback(() => {
+    const count = db.dies.length + db.formats.length;
+    if (!count) return;
+    const ok = window.confirm(
+      `Удалить все листы и штанцформы (${count} шт.)? База станет пустой — заведёте своё с нуля.`,
+    );
+    if (!ok) return;
+    setDb((prev) => ({ ...prev, dies: [], formats: [] }));
+    setNotice({
+      kind: "warn",
+      text: "База очищена. Нажмите «Сохранить на сервере», чтобы изменения записались в базу.",
+    });
+  }, [db.dies.length, db.formats.length]);
 
   // ── Строки расчёта ───────────────────────────────────────
   const addRow = useCallback(
@@ -1336,6 +1367,24 @@ export function CartonCalcClient() {
 
       {tab === "base" ? (
         <div className="cc-grid">
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              display: "flex",
+              justifyContent: "flex-end",
+            }}
+          >
+            <button
+              type="button"
+              className="admin-btn admin-btn--ghost admin-btn--sm"
+              onClick={clearBase}
+              disabled={!db.dies.length && !db.formats.length}
+              title="Удалить все листы и штанцформы — база станет пустой"
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              Очистить базу
+            </button>
+          </div>
           <section className="admin-card">
             <div className="admin-card__head">
               <h2 className="admin-card__title">Штанцформы</h2>
@@ -1350,7 +1399,11 @@ export function CartonCalcClient() {
             </div>
             <div className="admin-card__pad cc-base">
               {db.dies.length === 0 ? (
-                <p className="admin-muted">База пуста.</p>
+                <p className="admin-muted">
+                  Штанцформ пока нет. База заводится с нуля — стартовые
+                  значения не подставляются. Нажмите «Добавить» и впишите
+                  свои размеры заготовок.
+                </p>
               ) : (
                 <table className="admin-table cc-table">
                   <thead>
@@ -1438,7 +1491,11 @@ export function CartonCalcClient() {
             </div>
             <div className="admin-card__pad cc-base">
               {db.formats.length === 0 ? (
-                <p className="admin-muted">Список пуст.</p>
+                <p className="admin-muted">
+                  Листов пока нет. База заводится с нуля — стартовые
+                  значения не подставляются. Нажмите «Добавить» и впишите
+                  свои листы: название, марка картона, габарит и цена.
+                </p>
               ) : (
                 <table className="admin-table cc-table">
                   <thead>
@@ -1583,7 +1640,7 @@ export function CartonCalcClient() {
                     void adminFetch("/api/admin/carton-calc")
                       .then((res) => res.json())
                       .then((body) => {
-                        const server = parseDatabase(body?.database);
+                        const server = parseDatabaseStrict(body?.database);
                         setDb(server);
                         writeLocalDatabase(server);
                         setNotice({ kind: "ok", text: "База перезагружена с сервера" });

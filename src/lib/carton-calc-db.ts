@@ -41,6 +41,7 @@
 import { getAdminDb } from "./supabase";
 import {
   CARTON_CALC_DB_KEY,
+  blankDatabase,
   parseDatabase,
   serializeDatabase,
   type CartonCalcDatabase,
@@ -472,18 +473,21 @@ export async function getCartonCalcDatabaseWithSource(): Promise<{
       .maybeSingle();
     if (error) {
       console.warn("[carton-calc] чтение базы:", error.message || error);
-      return { database: parseDatabase(null), source: "empty" };
+      return { database: blankDatabase(), source: "empty" };
     }
     const raw = (data as { value?: unknown } | null)?.value;
-    if (raw == null) return { database: parseDatabase(null), source: "empty" };
-    const legacy = parseDatabase(raw);
+    if (raw == null) return { database: blankDatabase(), source: "empty" };
+    // allowEmpty: пустой список — это осознанное решение человека
+    // («база пуста»), а не отсутствие данных. Подставлять стартовый
+    // набор здесь нельзя: после сохранения чужие строки вернулись бы.
+    const legacy = parseDatabase(raw, { allowEmpty: true });
     if (!hasContent(legacy)) {
-      return { database: parseDatabase(null), source: "empty" };
+      return { database: blankDatabase(), source: "empty" };
     }
     return { database: legacy, source: "settings" };
   } catch (error) {
     console.warn("[carton-calc] чтение базы:", error);
-    return { database: parseDatabase(null), source: "empty" };
+    return { database: blankDatabase(), source: "empty" };
   }
 }
 

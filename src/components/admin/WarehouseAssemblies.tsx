@@ -32,6 +32,7 @@ import {
 } from "@/components/admin/ProductPicker";
 import { ModalPortal } from "@/components/admin/ModalPortal";
 import { ProductionPlanSheet } from "@/components/admin/ProductionPlanSheet";
+import { ProductionPlanEditor } from "@/components/admin/ProductionPlanEditor";
 import { useEscapeClose } from "@/hooks/use-escape-close";
 import { buildProductionPlan } from "@/lib/production-plan";
 import {
@@ -1451,6 +1452,8 @@ export function WarehouseAssemblies({
   const [successNote, setSuccessNote] = useState<string>("");
   /** Комплектация, по которой печатаем план на изготовление. */
   const [planDoc, setPlanDoc] = useState<WarehouseAssembly | null>(null);
+  /** План без комплектации — позиции вводятся руками. */
+  const [standalonePlan, setStandalonePlan] = useState(false);
 
   useEffect(() => {
     setDocs(initialAssemblies);
@@ -1632,26 +1635,36 @@ export function WarehouseAssemblies({
           </p>
         </div>
 
-        <button
-          type="button"
-          className={`admin-btn ${
-            showCreateForm ? "admin-btn--ghost" : "admin-btn--primary"
-          }`}
-          onClick={() => {
-            setRepeatSeed(null);
-            setShowCreateForm((v) => !v);
-          }}
-        >
-          {showCreateForm ? (
-            <>
-              <X size={15} /> Скрыть форму
-            </>
-          ) : (
-            <>
-              <Plus size={15} /> Новая комплектация
-            </>
-          )}
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost"
+            onClick={() => setStandalonePlan(true)}
+            title="План на изготовление без комплектации — позиции вводятся вручную"
+          >
+            <Printer size={15} /> План без комплектации
+          </button>
+          <button
+            type="button"
+            className={`admin-btn ${
+              showCreateForm ? "admin-btn--ghost" : "admin-btn--primary"
+            }`}
+            onClick={() => {
+              setRepeatSeed(null);
+              setShowCreateForm((v) => !v);
+            }}
+          >
+            {showCreateForm ? (
+              <>
+                <X size={15} /> Скрыть форму
+              </>
+            ) : (
+              <>
+                <Plus size={15} /> Новая комплектация
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {successNote && (
@@ -1744,6 +1757,13 @@ export function WarehouseAssemblies({
             plan={buildProductionPlan(planDoc)}
             onDone={() => setPlanDoc(null)}
           />
+        </ModalPortal>
+      )}
+
+      {/* План без комплектации: позиции и сырьё вводятся руками. */}
+      {standalonePlan && (
+        <ModalPortal>
+          <ProductionPlanEditor onDone={() => setStandalonePlan(false)} />
         </ModalPortal>
       )}
 

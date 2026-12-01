@@ -15,11 +15,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildManualProductionPlan,
   buildProductionPlan,
   distributeSheets,
   formatPlanDate,
   normalizePlanDate,
 } from "../src/lib/production-plan.ts";
+import {
+  DEFAULT_PRODUCTION_PLAN_SETTINGS,
+  normalizeProductionPlanSettings,
+} from "../src/lib/production-plan-settings.ts";
 
 /** Комплектация: 250 листов → 1000 коробок. */
 const ASSEMBLY = {
@@ -174,4 +179,106 @@ test("дата нормализуется к YYYY-MM-DD", () => {
 test("дата печатается по-русски", () => {
   assert.equal(formatPlanDate("2026-11-24"), "24.11.2026");
   assert.equal(formatPlanDate(""), "—");
+});
+
+/* ── план без комплектации ───────────────────────────────────── */
+
+test("план без комплектации: позиции и сырьё вводятся руками", () => {
+  const plan = buildManualProductionPlan(
+    [
+      { name: "Коробка 600×400×400", sku: "KB-600", quantity: 1000 },
+      { name: "Крышка", sku: "KP-600", quantity: 500 },
+    ],
+    {
+      planDate: "2026-11-24",
+      spent: [{ name: "Гофролист Т-24 2000×1200", quantity: 250 }],
+      comment: "Без комплектации",
+    },
+  );
+
+  assert.equal(plan.source, "manual", "план сделан без комплектации");
+  assert.equal(plan.assemblyNumber, null, "комплектации нет");
+  assert.equal(plan.assemblyDate, null);
+  assert.equal(plan.planDate, "2026-11-24");
+  assert.equal(plan.rows.length, 2);
+  assert.equal(plan.totalQuantity, 1500, "всего изготовить");
+  assert.equal(plan.totalSheets, 250, "всего листов");
+  assert.equal(plan.spent.length, 1, "сырьё показано");
+  assert.equal(plan.comment, "Без комплектации");
+});
+
+test("план без комплектации: листы делятся пропорционально количеству", () => {
+  const plan = buildManualProductionPlan(
+    [
+      { name: "Коробка", quantity: 1000 },
+      { name: "Крышка", quantity: 500 },
+    ],
+    { spent: [{ name: "Лист", quantity: 300 }] },
+  );
+
+  assert.deepEqual(
+    plan.rows.map((row) => row.sheetsSpent),
+    [200, 100],
+  );
+  assert.equal(plan.totalSheets, 300, "сумма долей равна сырью");
+});
+
+test("план без комплектации: свои листы у позиции не пересчитываются", () => {
+  const plan = buildManualProductionPlan(
+    [
+      { name: "Коробка", quantity: 1000, sheets: 120 },
+      { name: "Крышка", quantity: 500 },
+    ],
+    { spent: [{ name: "Лист", quantity: 300 }] },
+  );
+
+  assert.equal(plan.rows[0].sheetsSpent, 120, "заданное число сохранено");
+  assert.equal(plan.rows[1].sheetsSpent, 180, "остаток сырья — второй позиции");
+  assert.equal(plan.totalSheets, 300);
+});
+
+test("план без комплектации: пустые позиции не попадают в бланк", () => {
+  const plan = buildManualProductionPlan(
+    [
+      { name: "", quantity: 100 },
+      { name: "Коробка", quantity: 0 },
+      { name: "Крышка", quantity: 10 },
+    ],
+    { spent: [] },
+  );
+
+  assert.equal(plan.rows.length, 1);
+  assert.equal(plan.rows[0].name, "Крышка");
+});
+
+/* ── настройки бланка ────────────────────────────────────────── */
+
+test("настройки бланка: мусор заменяется значениями по умолчанию", () => {
+  const settings = normalizeProductionPlanSettings({ fontScale: "ерунда" });
+  assert.equal(settings.fontScale, DEFAULT_PRODUCTION_PLAN_SETTINGS.fontScale);
+  assert.equal(settings.title, DEFAULT_PRODUCTION_PLAN_SETTINGS.title);
+  assert.equal(settings.showSpent, true);
+});
+
+test("настройки бланка: размер шрифта округляется к доступному", () => {
+  assert.equal(normalizeProductionPlanSettings({ fontScale: 1.02 }).fontScale, 1);
+  assert.equal(normalizeProductionPlanSettings({ fontScale: 1.3 }).fontScale, 1.15);
+  assert.equal(normalizeProductionPlanSettings({ fontScale: 0.1 }).fontScale, 0.9);
+});
+
+test("настройки бланка: галочки и заголовок сохраняются", () => {
+  const settings = normalizeProductionPlanSettings({
+    fontScale: 1.15,
+    showSpent: false,
+    showHint: false,
+    showSignatures: false,
+    showCompany: false,
+    title: "Задание цеху",
+  });
+  assert.equal(settings.fontScale, 1.15);
+  assert.equal(settings.showSpent, false);
+  assert.equal(settings.showHint, false);
+  assert.equal(settings.showSignatures, false);
+  assert.equal(settings.showCompany, false);
+  assert.equal(settings.title, "Задание цеху");
 });
