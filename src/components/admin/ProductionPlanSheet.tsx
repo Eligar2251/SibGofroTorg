@@ -2,16 +2,28 @@
 // FILE: src/components/admin/ProductionPlanSheet.tsx
 // План на изготовление — печатная таблица для цехового работника.
 //
-// Печатается по проведённой комплектации (КМП-…):
+// Печатается по проведённой комплектации (КМП-…) или без неё:
 //   • дата плана;
 //   • позиции — что изготовить;
 //   • сколько единиц на изготовление;
-//   • сколько листов потрачено (считается автоматически по комплектации);
+//   • сколько листов потрачено (считается автоматически по комплектации
+//     или по сырью, если комплектации не было);
 //   • последняя колонка пустая — работник рукой ставит галочку и пишет
 //     реальное количество, если что-то пошло не так.
 //
 // План — бумага для цеха: он не меняет складские остатки и ничего не
 // подтверждает. Поэтому «факт» остаётся рукописным.
+//
+// ОФОРМЛЕНИЕ
+// Бланк печатают в цеху: текст должен быть тёмным, крупным и жирным.
+// Раньше он был тонким и блёклым, а в тёмной теме админки наследовал
+// светлый цвет интерфейса. Поэтому здесь заданы свои цвета и свой шрифт,
+// а тема админки не может перекрасить бланк.
+//
+// НАСТРОЙКИ
+// Размер шрифта и состав бланка (сырьё, подсказка, подписи, реквизиты,
+// заголовок) настраиваются прямо в бланке и сохраняются в браузере:
+// настроил один раз — дальше печатаешь так же.
 // =========================================================
 
 "use client";
@@ -24,6 +36,13 @@ import {
   normalizePlanDate,
   type ProductionPlan,
 } from "@/lib/production-plan";
+import {
+  DEFAULT_PRODUCTION_PLAN_SETTINGS,
+  PLAN_FONT_SCALES,
+  loadProductionPlanSettings,
+  saveProductionPlanSettings,
+  type ProductionPlanSettings,
+} from "@/lib/production-plan-settings";
 
 /** Число с разделителем разрядов: 1 234,5 */
 function fmtQty(v: number): string {
@@ -41,13 +60,25 @@ export function ProductionPlanSheet({
 }) {
   const [printing, setPrinting] = useState(false);
   const [planDate, setPlanDate] = useState(plan.planDate);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settings, setSettings] = useState<ProductionPlanSettings>(
+    () => loadProductionPlanSettings(),
+  );
   const triggered = useRef(false);
+
+  // Настройки сохраняются сразу: человек настроил бланк — и он такой
+  // же при следующей печати.
+  useEffect(() => {
+    saveProductionPlanSettings(settings);
+  }, [settings]);
 
   useEffect(() => {
     if (triggered.current) return;
     triggered.current = true;
     const prev = document.title;
-    document.title = `План на изготовление КМП-${plan.assemblyNumber}`;
+    document.title = plan.assemblyNumber
+      ? `План на изготовление КМП-${plan.assemblyNumber}`
+      : "План на изготовление";
     function onAfter() {
       document.title = prev;
       onDone?.();
@@ -66,51 +97,182 @@ export function ProductionPlanSheet({
 
   const phone = SITE_PHONE;
   const address = SITE_ADDRESS;
+  const title = settings.title || DEFAULT_PRODUCTION_PLAN_SETTINGS.title;
+  const isManual = plan.source === "manual";
 
   return (
     <div className="pln-print-root">
       <style>{PRODUCTION_PLAN_CSS}</style>
 
       {!printing && (
-        <div className="pln-print-close">
-          <label className="pln-print-date">
-            Дата плана
-            <input
-              type="date"
-              value={planDate}
-              onChange={(e) => setPlanDate(normalizePlanDate(e.target.value))}
-            />
-          </label>
-          <button type="button" className="pln-print-btn" onClick={doPrint}>
-            🖨 Печать
-          </button>
-          <button type="button" onClick={() => onDone?.()}>
-            ✕ Закрыть
-          </button>
-        </div>
+        <>
+          <div className="pln-print-close">
+            <label className="pln-print-date">
+              Дата плана
+              <input
+                type="date"
+                value={planDate}
+                onChange={(e) => setPlanDate(normalizePlanDate(e.target.value))}
+              />
+            </label>
+            <div className="pln-scale" role="group" aria-label="Размер шрифта">
+              {PLAN_FONT_SCALES.map((scale, index) => (
+                <button
+                  key={scale}
+                  type="button"
+                  className={
+                    settings.fontScale === scale ? "is-active" : undefined
+                  }
+                  onClick={() =>
+                    setSettings((prev) => ({ ...prev, fontScale: scale }))
+                  }
+                  title={
+                    index === 0
+                      ? "Мелкий шрифт"
+                      : index === PLAN_FONT_SCALES.length - 1
+                        ? "Крупный шрифт"
+                        : "Обычный шрифт"
+                  }
+                >
+                  {index === 0 ? "А−" : index === PLAN_FONT_SCALES.length - 1 ? "А+" : "А"}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className={showSettings ? "is-active" : undefined}
+              onClick={() => setShowSettings((v) => !v)}
+            >
+              ⚙ Настройка
+            </button>
+            <button type="button" className="pln-print-btn" onClick={doPrint}>
+              🖨 Печать
+            </button>
+            <button type="button" onClick={() => onDone?.()}>
+              ✕ Закрыть
+            </button>
+          </div>
+
+          {showSettings && (
+            <div className="pln-settings">
+              <label className="pln-settings__field">
+                <span>Заголовок бланка</span>
+                <input
+                  type="text"
+                  value={settings.title}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      title: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="pln-settings__check">
+                <input
+                  type="checkbox"
+                  checked={settings.showSpent}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      showSpent: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Показывать сырьё</span>
+              </label>
+              <label className="pln-settings__check">
+                <input
+                  type="checkbox"
+                  checked={settings.showHint}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      showHint: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Показывать подсказку про последнюю колонку</span>
+              </label>
+              <label className="pln-settings__check">
+                <input
+                  type="checkbox"
+                  checked={settings.showSignatures}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      showSignatures: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Показывать подписи</span>
+              </label>
+              <label className="pln-settings__check">
+                <input
+                  type="checkbox"
+                  checked={settings.showCompany}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      showCompany: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Показывать реквизиты (адрес и телефон)</span>
+              </label>
+              <p className="pln-settings__note">
+                Настройки сохраняются в этом браузере и применяются к
+                следующим планам.
+              </p>
+            </div>
+          )}
+        </>
       )}
 
-      <div className="pln-sheet">
+      <div
+        className="pln-sheet"
+        style={{ ["--pln-scale" as string]: settings.fontScale }}
+      >
         <header className="pln-head">
           <div className="pln-head__brand">
             {SITE_NAME}
-            <div className="pln-head__sub">{address}</div>
-            <div className="pln-head__sub">Тел.: {phone}</div>
+            {settings.showCompany ? (
+              <>
+                <div className="pln-head__sub">{address}</div>
+                <div className="pln-head__sub">Тел.: {phone}</div>
+              </>
+            ) : null}
           </div>
           <div className="pln-head__meta">
-            <div className="pln-head__title">План на изготовление</div>
-            <div>Дата плана: {formatPlanDate(planDate)}</div>
-            <div>Комплектация: КМП-{plan.assemblyNumber}</div>
+            <div className="pln-head__title">{title}</div>
             <div>
-              Позиций: {plan.rows.length} · листов: {fmtQty(plan.totalSheets)}
+              <b>Дата плана:</b> {formatPlanDate(planDate)}
+            </div>
+            <div>
+              {isManual ? (
+                <>
+                  <b>Источник:</b> без комплектации
+                </>
+              ) : (
+                <>
+                  <b>Комплектация:</b> КМП-{plan.assemblyNumber}
+                  {plan.assemblyDate
+                    ? ` от ${formatPlanDate(plan.assemblyDate)}`
+                    : ""}
+                </>
+              )}
+            </div>
+            <div>
+              <b>Позиций:</b> {plan.rows.length} · <b>листов:</b>{" "}
+              {fmtQty(plan.totalSheets)}
             </div>
             {plan.createdBy ? <div>План выдал: {plan.createdBy}</div> : null}
           </div>
         </header>
 
-        {plan.spent.length ? (
+        {settings.showSpent && plan.spent.length ? (
           <div className="pln-spent">
-            <b>Сырьё (списано комплектацией):</b>{" "}
+            <b>Сырьё (расходуется по плану):</b>{" "}
             {plan.spent
               .map((s) => `${s.name} — ${fmtQty(s.quantity)} шт.`)
               .join("; ")}
@@ -137,7 +299,7 @@ export function ProductionPlanSheet({
               <tr key={row.index}>
                 <td className="pln-col-n">{row.index}</td>
                 <td className="pln-col-name">
-                  {row.name}
+                  <span className="pln-col-name__text">{row.name}</span>
                   {row.sku ? (
                     <span className="pln-col-sku"> · {row.sku}</span>
                   ) : null}
@@ -168,29 +330,37 @@ export function ProductionPlanSheet({
           </tfoot>
         </table>
 
-        <div className="pln-hint">
-          Последняя колонка — для руки: поставьте галочку и напишите
-          фактическое количество, если оно отличается от плана.
-        </div>
+        {settings.showHint ? (
+          <div className="pln-hint">
+            Последняя колонка — для руки: поставьте галочку и напишите
+            фактическое количество, если оно отличается от плана.
+          </div>
+        ) : null}
 
         {plan.comment ? (
           <div className="pln-note">Комментарий: {plan.comment}</div>
         ) : null}
 
-        <div className="pln-sign">
-          <div className="pln-sign__cell">
-            Изготовил: ______________________ / ______________________
-            <span className="pln-sign__hint">подпись / расшифровка</span>
+        {settings.showSignatures ? (
+          <div className="pln-sign">
+            <div className="pln-sign__cell">
+              <span className="pln-sign__label">Изготовил</span>
+              <span className="pln-sign__line" />
+              <span className="pln-sign__hint">подпись / расшифровка</span>
+            </div>
+            <div className="pln-sign__cell">
+              <span className="pln-sign__label">Принял</span>
+              <span className="pln-sign__line" />
+              <span className="pln-sign__hint">подпись / расшифровка</span>
+            </div>
           </div>
-          <div className="pln-sign__cell">
-            Принял: ______________________ / ______________________
-            <span className="pln-sign__hint">подпись / расшифровка</span>
-          </div>
-        </div>
+        ) : null}
 
-        <footer className="pln-foot">
-          {SITE_NAME} · {address} · {phone}
-        </footer>
+        {settings.showCompany ? (
+          <footer className="pln-foot">
+            {SITE_NAME} · {address} · {phone}
+          </footer>
+        ) : null}
       </div>
     </div>
   );
@@ -198,14 +368,23 @@ export function ProductionPlanSheet({
 
 const PRODUCTION_PLAN_CSS = `
 @media screen {
-  .pln-print-root { position: fixed; inset: 0; z-index: 99999; background: #f5f3ee; overflow: auto; padding: 24px; }
-  .pln-sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 10mm; box-shadow: 0 2px 20px rgba(0,0,0,0.12); border-radius: 4px; }
-  .pln-print-close { position: fixed; top: 12px; right: 12px; z-index: 100000; display: flex; gap: 8px; align-items: center; }
-  .pln-print-close button { padding: 8px 16px; background: #1a1a18; color: #fff; border: none; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: system-ui, sans-serif; }
-  .pln-print-close .pln-print-btn { background: #2d6a4f; }
+  .pln-print-root { position: fixed; inset: 0; z-index: 99999; background: #eceae4; overflow: auto; padding: 24px; }
+  .pln-sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 10mm; box-shadow: 0 2px 20px rgba(0,0,0,0.14); border-radius: 4px; }
+  .pln-print-close { position: fixed; top: 12px; right: 12px; z-index: 100000; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 24px); }
+  .pln-print-close button { padding: 8px 14px; background: #1a1a18; color: #fff; border: none; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: system-ui, sans-serif; }
   .pln-print-close button:hover { opacity: 0.9; }
-  .pln-print-date { display: flex; align-items: center; gap: 6px; background: #fff; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 600; color: #23231f; }
-  .pln-print-date input { border: 1px solid #cfc9bd; border-radius: 4px; padding: 4px 6px; font-size: 13px; font-family: system-ui, sans-serif; }
+  .pln-print-close .pln-print-btn { background: #2d6a4f; }
+  .pln-print-close button.is-active { background: #2d6a4f; }
+  .pln-print-date { display: flex; align-items: center; gap: 6px; background: #fff; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 600; color: #23231f; box-shadow: 0 1px 6px rgba(0,0,0,0.1); }
+  .pln-print-date input { border: 1px solid #cfc9bd; border-radius: 4px; padding: 4px 6px; font-size: 13px; font-family: system-ui, sans-serif; color: #23231f; }
+  .pln-scale { display: flex; background: #fff; border-radius: 6px; overflow: hidden; box-shadow: 0 1px 6px rgba(0,0,0,0.1); }
+  .pln-scale button { background: #fff; color: #23231f; border-radius: 0; padding: 8px 12px; font-weight: 700; }
+  .pln-scale button.is-active { background: #2d6a4f; color: #fff; }
+  .pln-settings { position: fixed; top: 58px; right: 12px; z-index: 100000; width: 320px; max-width: calc(100vw - 24px); background: #fff; border: 1px solid #d8d2c6; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.18); padding: 14px; display: flex; flex-direction: column; gap: 10px; color: #23231f; font-family: system-ui, sans-serif; }
+  .pln-settings__field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; }
+  .pln-settings__field input { border: 1px solid #cfc9bd; border-radius: 6px; padding: 7px 9px; font-size: 13px; font-family: system-ui, sans-serif; }
+  .pln-settings__check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .pln-settings__note { margin: 0; font-size: 11.5px; color: #6f6a61; line-height: 1.4; }
 }
 
 @media print {
@@ -243,41 +422,57 @@ const PRODUCTION_PLAN_CSS = `
     z-index: auto !important;
   }
   .pln-sheet { padding: 0 !important; max-width: none !important; margin: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
-  .pln-print-close { display: none !important; }
+  .pln-print-close, .pln-settings { display: none !important; }
   .pln-table thead { display: table-header-group; }
   .pln-table tfoot { display: table-footer-group; }
   .pln-table tr { break-inside: avoid; }
   .pln-sign { break-inside: avoid; }
 }
 
-.pln-sheet { font-family: Arial, Helvetica, sans-serif; color: #23231f; }
+/* ── сам бланк ─────────────────────────────────────────────────
+   Свои цвета и свой шрифт: тема админки (в том числе тёмная) не
+   должна перекрашивать бумагу — иначе текст получается блёклым. */
+.pln-sheet {
+  font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: calc(12px * var(--pln-scale, 1));
+  line-height: 1.35;
+  color: #16160f;
+}
+.pln-sheet :where(*) { color: inherit; }
 
-.pln-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10mm; padding-bottom: 3mm; border-bottom: 1.5px solid #23231f; }
-.pln-head__brand { font-size: 15px; font-weight: 700; line-height: 1.3; }
-.pln-head__sub { font-size: 9.5px; font-weight: 400; color: #6f6a61; }
-.pln-head__meta { text-align: right; font-size: 10px; color: #4a463f; line-height: 1.5; }
-.pln-head__title { font-size: 15px; font-weight: 700; color: #23231f; margin-bottom: 1mm; }
+.pln-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8mm; padding-bottom: 3mm; border-bottom: 2px solid #16160f; }
+.pln-head__brand { font-size: calc(16px * var(--pln-scale, 1)); font-weight: 800; line-height: 1.25; }
+.pln-head__sub { font-size: calc(10.5px * var(--pln-scale, 1)); font-weight: 500; color: #3f3b33; }
+.pln-head__meta { text-align: right; font-size: calc(11px * var(--pln-scale, 1)); color: #23211b; line-height: 1.55; }
+.pln-head__title { font-size: calc(17px * var(--pln-scale, 1)); font-weight: 800; color: #16160f; margin-bottom: 1.5mm; text-transform: uppercase; letter-spacing: 0.02em; }
+.pln-head__meta b { font-weight: 700; }
 
-.pln-spent { margin-top: 3mm; padding: 2mm 3mm; background: #f7f6f2; border: 1px solid #e2ddd2; border-radius: 1.5mm; font-size: 10.5px; }
+.pln-spent { margin-top: 3mm; padding: 2.5mm 3mm; background: #f2efe6; border: 1px solid #cdc7b8; border-radius: 1.5mm; font-size: calc(11.5px * var(--pln-scale, 1)); font-weight: 500; }
+.pln-spent b { font-weight: 800; }
 
 .pln-table { width: 100%; border-collapse: collapse; margin-top: 4mm; }
-.pln-table th, .pln-table td { border: 1px solid #8d877b; padding: 1.6mm 2mm; font-size: 10.5px; vertical-align: top; }
-.pln-table th { background: #efede7; font-weight: 700; text-align: left; }
-.pln-col-n { width: 9mm; text-align: center; }
+.pln-table th, .pln-table td { border: 1px solid #6f6a5c; padding: 2mm 2.2mm; font-size: calc(11.5px * var(--pln-scale, 1)); vertical-align: top; }
+.pln-table th { background: #e6e1d4; font-weight: 800; text-align: left; text-transform: uppercase; letter-spacing: 0.02em; }
+.pln-col-n { width: 9mm; text-align: center; font-weight: 600; }
 .pln-col-name { width: auto; }
-.pln-col-num { width: 30mm; text-align: right; white-space: nowrap; }
-.pln-col-fact { width: 46mm; }
-.pln-col-fact__hint { display: block; font-weight: 400; font-size: 8.5px; color: #6f6a61; margin-top: 0.6mm; }
-.pln-col-sku { color: #6f6a61; font-size: 9.5px; }
-.pln-table tbody td { height: 11mm; }
-.pln-col-fact { background: #fdfcf7; }
+.pln-col-name__text { font-weight: 600; }
+.pln-col-num { width: 31mm; text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pln-col-fact { width: 44mm; background: #fbfaf5; }
+.pln-col-fact__hint { display: block; font-weight: 500; font-size: calc(9.5px * var(--pln-scale, 1)); color: #4b463c; margin-top: 0.8mm; text-transform: none; letter-spacing: 0; }
+.pln-col-sku { color: #4b463c; font-weight: 500; font-size: calc(10.5px * var(--pln-scale, 1)); }
+.pln-table tbody tr:nth-child(even) td { background: #faf9f4; }
+.pln-table tbody tr:nth-child(even) td.pln-col-fact { background: #f7f5ee; }
+.pln-table tbody td { height: 12mm; }
+.pln-table tfoot td { background: #e6e1d4; font-weight: 800; font-size: calc(12px * var(--pln-scale, 1)); }
 
-.pln-hint { margin-top: 2.5mm; font-size: 9.5px; color: #6f6a61; }
-.pln-note { margin-top: 2mm; padding: 2mm 3mm; background: #fdf8ec; border: 1px solid #eeddb4; border-radius: 1.5mm; font-size: 10.5px; }
+.pln-hint { margin-top: 3mm; font-size: calc(10.5px * var(--pln-scale, 1)); color: #3f3b33; font-weight: 500; }
+.pln-note { margin-top: 2.5mm; padding: 2.5mm 3mm; background: #fdf6e6; border: 1px solid #e2cf9f; border-radius: 1.5mm; font-size: calc(11.5px * var(--pln-scale, 1)); font-weight: 500; }
 
-.pln-sign { display: flex; gap: 8mm; margin-top: 8mm; }
-.pln-sign__cell { flex: 1; font-size: 10.5px; padding-top: 1mm; }
-.pln-sign__hint { display: block; font-size: 8.5px; color: #6f6a61; margin-top: 0.8mm; }
+.pln-sign { display: flex; gap: 10mm; margin-top: 10mm; }
+.pln-sign__cell { flex: 1; display: flex; flex-direction: column; gap: 1mm; font-size: calc(11.5px * var(--pln-scale, 1)); }
+.pln-sign__label { font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; font-size: calc(10.5px * var(--pln-scale, 1)); }
+.pln-sign__line { display: block; height: 7mm; border-bottom: 1px solid #16160f; }
+.pln-sign__hint { font-size: calc(9.5px * var(--pln-scale, 1)); color: #4b463c; font-weight: 500; }
 
-.pln-foot { margin-top: 6mm; padding-top: 2mm; border-top: 1px solid #d8d3c8; font-size: 9px; color: #6f6a61; text-align: center; }
+.pln-foot { margin-top: 7mm; padding-top: 2mm; border-top: 1px solid #c8c2b4; font-size: calc(9.5px * var(--pln-scale, 1)); color: #4b463c; font-weight: 500; text-align: center; }
 `;

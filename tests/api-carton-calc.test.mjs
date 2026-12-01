@@ -315,3 +315,52 @@ test("удаление идёт по конкретным id устаревши�
     "удаляется ровно та строка, которой больше нет",
   );
 });
+
+test("пустая база остаётся пустой: стартовый набор не подставляется", async () => {
+  readyTables();
+
+  const res = await PUT(putRequest({ version: 1, dies: [], formats: [] }));
+  const body = await res.json();
+
+  assert.equal(res.status, 200, "сохранение пустой базы не должно падать");
+  assert.equal(body.success, true);
+  assert.equal(body.database.formats.length, 0, "в ответе нет листов");
+  assert.equal(body.database.dies.length, 0, "в ответе нет штанцформ");
+
+  const getRes = await GET();
+  const getBody = await getRes.json();
+  assert.equal(getBody.database.formats.length, 0, "после чтения листов не появилось");
+  assert.equal(getBody.database.dies.length, 0, "после чтения штанцформ не появилось");
+  assert.equal(getBody.storage, "tables", "пустая база живёт в таблицах");
+  assert.equal(STUB_DB.carton_calc_sheets.rows.length, 0, "в таблице листов пусто");
+  assert.equal(STUB_DB.carton_calc_dies.rows.length, 0, "в таблице штанцформ пусто");
+});
+
+test("удалённые листы не возвращаются после сохранения пустой базы", async () => {
+  readyTables([
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      client_id: "f-1",
+      name: "2050×1200",
+      board_name: "Т32 BC",
+      w_mm: 2050,
+      l_mm: 1200,
+      area_m2: 2.46,
+      price: 420,
+      price_per_m2: 170.73,
+      sort_order: 0,
+      is_active: true,
+    },
+  ]);
+
+  await PUT(putRequest({ version: 1, dies: [], formats: [] }));
+  assert.equal(STUB_DB.carton_calc_sheets.rows.length, 0, "старый лист удалён");
+
+  const getRes = await GET();
+  const getBody = await getRes.json();
+  assert.equal(
+    getBody.database.formats.length,
+    0,
+    "после сохранения пустой базы старые листы не появляются",
+  );
+});

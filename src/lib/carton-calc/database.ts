@@ -64,6 +64,21 @@ export function emptyDatabase(): CartonCalcDatabase {
   };
 }
 
+/**
+ * Пустая база: ни листов, ни штанцформ.
+ *
+ * Это то, с чего человек начинает: базу он завёл сам, с нуля.
+ * Стартовый набор (emptyDatabase) подставляться не должен — иначе
+ * после первого сохранения чужие строки снова появляются в базе.
+ */
+export function blankDatabase(): CartonCalcDatabase {
+  return {
+    version: CARTON_CALC_DB_VERSION,
+    dies: [],
+    formats: [],
+  };
+}
+
 const num = (value: unknown, fallback = 0): number => {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
