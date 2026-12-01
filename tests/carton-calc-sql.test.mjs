@@ -482,3 +482,145 @@ test("устаревшая таблица марок убирается, даж�
     await db.close();
   }
 });
+
+/* ── файл СТАРОЙ программы калькулятора ──────────────────────────
+   В старом файле листы лежат в «entries», а если их нет — в
+   «priceLists[].entries». Раньше миграция такой файл понимала как
+   пустую базу: листы молча терялись. Теперь они переезжают.
+   ──────────────────────────────────────────────────────────────── */
+
+/** Старый файл программы калькулятора: листы в «entries». */
+const LEGACY_V2_ENTRIES = {
+  app: "carton-calc",
+  version: 2,
+  entries: [
+    { id: "e-1", name: "2050×1200", boardName: "Т32 BC", w: 2050, l: 1200, price: 420 },
+    { id: "e-2", name: "1000×1200", boardName: "Т22 B", w: 1000, l: 1200, price: 180 },
+  ],
+  calcs: [{ name: "Коробка", qty: 100 }],
+};
+
+/** Старый файл программы калькулятора: листы внутри прайсов. */
+const LEGACY_V2_PRICE_LISTS = {
+  app: "carton-calc",
+  version: 2,
+  priceLists: [
+    {
+      id: "p-1",
+      name: "Т32 BC",
+      entries: [{ id: "pe-1", name: "2050×1200", w: 2050, l: 1200, price: 420 }],
+    },
+    {
+      id: "p-2",
+      name: "Т22 B",
+      entries: [{ id: "pe-2", name: "1000×1200", w: 1000, l: 1200, price: 180 }],
+    },
+  ],
+};
+
+test("файл старой программы: листы из entries переезжают в таблицы", { timeout: 60000 }, async () => {
+  const db = await freshDb({ legacy: LEGACY_V2_ENTRIES });
+  try {
+    await applyMigration(db);
+    assert.deepEqual(await counts(db), [0, 2], "оба листа из старого файла на месте");
+    const s = await sheetsByName(db);
+    assert.equal(s["2050×1200"].price, "420.00", "цена листа сохранена");
+    assert.equal(s["2050×1200"].board_name, "Т32 BC", "марка сохранена");
+    assert.equal(s["2050×1200"].area_m2, "2.460000", "площадь посчитана");
+    assert.equal(s["1000×1200"].price, "180.00");
+  } finally {
+    await db.close();
+  }
+});
+
+test("файл старой программы: прайсы переезжают как листы с маркой прайса", { timeout: 60000 }, async () => {
+  const db = await freshDb({ legacy: LEGACY_V2_PRICE_LISTS });
+  try {
+    await applyMigration(db);
+    assert.deepEqual(await counts(db), [0, 2], "записи прайсов не потеряны");
+    const s = await sheetsByName(db);
+    assert.equal(s["2050×1200"].board_name, "Т32 BC", "марка — название прайса");
+    assert.equal(s["2050×1200"].price, "420.00");
+    assert.equal(s["1000×1200"].board_name, "Т22 B");
+  } finally {
+    await db.close();
+  }
+});
+
+test("перенесённые строки помнят свой идентификатор (client_id)", { timeout: 60000 }, async () => {
+  const db = await freshDb({ legacy: LEGACY });
+  try {
+    await applyMigration(db);
+    const rows = (await db.query("SELECT client_id FROM carton_calc_sheets")).rows;
+    assert.ok(
+      rows.some((r) => r.client_id === "f-1"),
+      "идентификатор листа сохранён — приложение узнает свою строку",
+    );
+    const dies = (await db.query("SELECT client_id FROM carton_calc_dies")).rows;
+    assert.ok(
+      dies.some((r) => r.client_id === "d-1"),
+      "идентификатор штанцформы сохранён",
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+/* ── старая таблица с текстовым id ────────────────────────────────
+   Колонка id в базе — UUID. На совсем старых базах она была строкой.
+   Миграция приводит её к UUID: иначе вставка падала бы с «invalid
+   input syntax for type uuid».
+   ──────────────────────────────────────────────────────────────── */
+
+const OLD_TEXT_ID_SCHEMA = `
+CREATE TABLE IF NOT EXISTS carton_calc_dies (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  a_mm NUMERIC(10,2) NOT NULL,
+  b_mm NUMERIC(10,2) NOT NULL,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS carton_calc_sheets (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  board_name TEXT,
+  w_mm NUMERIC(10,2) NOT NULL,
+  l_mm NUMERIC(10,2) NOT NULL,
+  area_m2 NUMERIC(12,6) NOT NULL DEFAULT 0,
+  price NUMERIC(14,2),
+  price_per_m2 NUMERIC(12,4) NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
+test("миграция приводит текстовый id к UUID и не теряет строки", { timeout: 60000 }, async () => {
+  const db = await freshDb({ oldSchema: false, legacy: null });
+  try {
+    await db.exec(OLD_TEXT_ID_SCHEMA);
+    await db.exec(
+      "INSERT INTO carton_calc_dies (id, name, a_mm, b_mm) VALUES ('d-1', 'Коробка 300×200', 300, 200)",
+    );
+    await db.exec(
+      "INSERT INTO carton_calc_sheets (id, name, w_mm, l_mm, price) VALUES ('f-1', '2050×1200', 2050, 1200, 420)",
+    );
+    await applyMigration(db);
+
+    const dies = await db.query("SELECT id, name FROM carton_calc_dies");
+    assert.equal(dies.rows.length, 1, "штанцформа на месте");
+    assert.equal(dies.rows[0].name, "Коробка 300×200", "данные не потеряны");
+    assert.match(
+      String(dies.rows[0].id),
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      "id теперь UUID",
+    );
+    const sheets = await db.query("SELECT id, name, price FROM carton_calc_sheets");
+    assert.equal(sheets.rows.length, 1, "лист на месте");
+    assert.equal(Number(sheets.rows[0].price), 420, "цена не потеряна");
+  } finally {
+    await db.close();
+  }
+});

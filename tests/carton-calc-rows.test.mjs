@@ -17,6 +17,7 @@ import {
   dieToRow,
   formatFromRow,
   formatToRow,
+  stableUuid,
 } from "../src/lib/carton-calc-db.ts";
 
 const TOL = 1e-9;
@@ -213,4 +214,69 @@ test("лист выдерживает круг запись → строка →
     price_per_m2: row.price_per_m2,
   });
   assert.deepEqual(back, original);
+});
+
+/* ── идентификатор строки в приложении (client_id) ──────────────
+   В базе id — UUID, а в приложении у строки свой идентификатор
+   («f-2050x1200»). Рядом с id живёт client_id — по нему строка
+   узнаётся при следующей записи и не плодится.
+   ─────────────────────────────────────────────────────────────── */
+
+test("идентификатор приложения пишется в client_id", () => {
+  const row = formatToRow(
+    { id: "f-t22b", name: "2050×1200", boardName: "Т22 B", w: 2050, l: 1200, price: 420 },
+    0,
+    NOW,
+  );
+  assert.equal(row.client_id, "f-t22b", "идентификатор строки сохранён");
+  assert.equal(row.id, undefined, "в колонку id не-UUID не идёт");
+});
+
+test("при чтении берётся идентификатор приложения, а не UUID базы", () => {
+  const format = formatFromRow({
+    id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+    client_id: "f-2050x1200",
+    name: "2050×1200",
+    board_name: "Т32 BC",
+    w_mm: 2050,
+    l_mm: 1200,
+    area_m2: "2.460000",
+    price: "420",
+    price_per_m2: "170.7317",
+  });
+  assert.equal(format.id, "f-2050x1200", "идентификатор приложения стабильнее UUID");
+});
+
+test("без client_id работает UUID базы", () => {
+  const die = dieFromRow({
+    id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+    name: "Крышка",
+    a_mm: 500,
+    b_mm: 300,
+    note: null,
+  });
+  assert.equal(die.id, "3f2504e0-4f89-41d3-9a0c-0305e82c3301");
+});
+
+/* ── устойчивый UUID ─────────────────────────────────────────────
+   Строке в приложении («f-2050x1200») нужен UUID в базе. Он должен
+   быть ОДИН И ТОТ ЖЕ при каждой записи: иначе каждое сохранение
+   создавало бы новую строку, а старые оставались бы в базе.
+   ─────────────────────────────────────────────────────────────── */
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+test("устойчивый UUID выглядит как UUID", () => {
+  const id = stableUuid("f-2050x1200");
+  assert.match(id, UUID_RE, "должен быть UUID");
+});
+
+test("устойчивый UUID не меняется от записи к записи", () => {
+  assert.equal(stableUuid("f-2050x1200"), stableUuid("f-2050x1200"));
+});
+
+test("разные строки получают разные UUID", () => {
+  assert.notEqual(stableUuid("f-1"), stableUuid("f-2"));
+  assert.notEqual(stableUuid("d-1"), stableUuid("f-1"));
 });

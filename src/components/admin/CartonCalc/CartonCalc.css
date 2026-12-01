@@ -53,6 +53,13 @@
   color: var(--adm-ui-danger, #b91c1c);
 }
 
+/* Подсказка: данные в порядке, но есть что доделать (миграция и т.п.). */
+.cc-notice--warn {
+  border-color: var(--adm-ui-warning-line, #fde68a);
+  background: var(--adm-ui-warning-bg, #fffbeb);
+  color: var(--adm-ui-warning, #92400e);
+}
+
 .cc-notice__close {
   margin-left: auto;
   border: 0;

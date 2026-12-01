@@ -22,6 +22,25 @@ export const STUB_UPDATES: Array<{ table: string; values: Record<string, unknown
 export const STUB_INSERTS: Array<{ table: string; values: Record<string, unknown> }> = [];
 
 /**
+ * Журнал удалений: какие строки и с каким фильтром удаляли.
+ * Нужен, чтобы проверить порядок «сначала записали, потом удалили
+ * устаревшие» — при обратном порядке есть окно, когда база пуста.
+ */
+export const STUB_DELETES: Array<{
+  table: string;
+  filters: Array<{ column: string; operator: string; value: unknown }>;
+}> = [];
+
+/**
+ * Общая лента запросов в порядке выполнения. По ней видно, что шло
+ * раньше: например, что строки записаны ДО удаления устаревших.
+ */
+export const STUB_OPS: Array<{
+  op: "select" | "insert" | "upsert" | "update" | "delete";
+  table: string;
+}> = [];
+
+/**
  * Колонки, на которых «база» должна отвечать ошибкой PGRST204
  * («column does not exist»). Нужно, чтобы проверить работу с базой без
  * миграций: обработчик обязан повторить запись без отсутствующей колонки.
@@ -40,6 +59,8 @@ export function resetStubDb(data: Record<string, Record<string, unknown>[]>) {
   }
   STUB_UPDATES.length = 0;
   STUB_INSERTS.length = 0;
+  STUB_DELETES.length = 0;
+  STUB_OPS.length = 0;
   STUB_FAIL_ON_COLUMNS.length = 0;
   STUB_MISSING_TABLES.length = 0;
 }
@@ -105,10 +126,15 @@ class StubQuery implements PromiseLike<StubResult> {
     return this;
   }
 
-  /** Колонка из STUB_FAIL_ON_COLUMNS → PGRST204, как у PostgREST. */
+  /**
+   * Колонка из STUB_FAIL_ON_COLUMNS → PGRST204, как у PostgREST.
+   * Смотрим и в значения обновления, и в записываемые строки.
+   */
   private missingColumn(): StubDbError | null {
     for (const column of STUB_FAIL_ON_COLUMNS) {
-      if (column in this.values) {
+      const inValues = column in this.values;
+      const inRows = this.inserted.some((row) => column in row);
+      if (inValues || inRows) {
         return {
           code: "PGRST204",
           message: `Could not find the '${column}' column of '${this.table}' in the schema cache`,
@@ -118,17 +144,26 @@ class StubQuery implements PromiseLike<StubResult> {
     return null;
   }
 
+  private filters: Array<{
+    column: string;
+    operator: string;
+    value: unknown;
+  }> = [];
+
   eq(column: string, value: unknown): this {
+    this.filters.push({ column, operator: "eq", value });
     this.predicates.push((row) => row[column] === value);
     return this;
   }
 
   neq(column: string, value: unknown): this {
+    this.filters.push({ column, operator: "neq", value });
     this.predicates.push((row) => row[column] !== value);
     return this;
   }
 
   in(column: string, values: unknown[]): this {
+    this.filters.push({ column, operator: "in", value: values });
     const set = new Set(values);
     this.predicates.push((row) => set.has(row[column]));
     return this;
@@ -164,8 +199,19 @@ class StubQuery implements PromiseLike<StubResult> {
   }
 
   not(column: string, operator: string, value: unknown): this {
+    this.filters.push({ column, operator: `not.${operator}`, value });
     if (operator === "is") {
       this.predicates.push((row) => (row[column] ?? null) !== (value ?? null));
+    } else if (operator === "in") {
+      // PostgREST: not.in.(a,b,c) — значение приходит списком в скобках.
+      const list = String(value)
+        .replace(/^\(/, "")
+        .replace(/\)$/, "")
+        .split(",")
+        .map((v) => v.trim().replace(/^"|"$/g, ""))
+        .filter(Boolean);
+      const set = new Set(list);
+      this.predicates.push((row) => !set.has(String(row[column] ?? "")));
     } else {
       this.predicates.push((row) => row[column] !== value);
     }
@@ -193,6 +239,9 @@ class StubQuery implements PromiseLike<StubResult> {
   }
 
   private run(): StubResult {
+    if (this.mode !== "select") {
+      STUB_OPS.push({ op: this.mode, table: this.table });
+    }
     if (STUB_MISSING_TABLES.includes(this.table)) {
       return {
         data: null,
@@ -201,6 +250,10 @@ class StubQuery implements PromiseLike<StubResult> {
           message: `Could not find the table 'public.${this.table}' in the schema cache`,
         },
       };
+    }
+    if (this.mode === "insert" || this.mode === "upsert") {
+      const missing = this.missingColumn();
+      if (missing) return { data: null, error: missing };
     }
     if (this.mode === "insert") {
       const table = (STUB_DB[this.table] ||= { rows: [] });
@@ -237,6 +290,10 @@ class StubQuery implements PromiseLike<StubResult> {
     if (this.mode === "delete") {
       const table = STUB_DB[this.table];
       const matched = this.matches();
+      STUB_DELETES.push({
+        table: this.table,
+        filters: this.filters.map((f) => ({ ...f })),
+      });
       if (table) {
         table.rows = table.rows.filter((row) => !this.predicates.every((p) => p(row)));
       }

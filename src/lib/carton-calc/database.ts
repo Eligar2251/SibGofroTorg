@@ -17,6 +17,11 @@
 // =========================================================
 
 import type { CartonDie, SheetFormat } from "./types";
+import {
+  importLegacyDatabase,
+  looksLikeLegacy,
+  type LegacyCalcState,
+} from "./legacy";
 
 /** Ключ в settings, где лежит вся база калькулятора. */
 export const CARTON_CALC_DB_KEY = "carton_calc_database";
@@ -112,34 +117,151 @@ export function parseFormat(raw: unknown, index = 0): SheetFormat | null {
   };
 }
 
+/* ─────────────────── форматы файлов импорта ─────────────────── */
+
+/**
+ * Формат файла.
+ *
+ *  · «current» — наш формат: {version, dies, formats};
+ *  · «legacy-v2» — файл старой программы калькулятора:
+ *    {app: "carton-calc", version: 2, entries, priceLists, calcs, fields}.
+ *    В нём справочника штанцформ нет, а листы лежат в «entries»
+ *    (у старой программы это были цены на лист по маркам картона);
+ *  · «unknown» — разобрать не удалось.
+ */
+export type CartonCalcFileFormat = "current" | "legacy-v2" | "unknown";
+
+export interface CartonCalcImportReport {
+  format: CartonCalcFileFormat;
+  /** Сколько листов взято из файла. */
+  formats: number;
+  /** Сколько штанцформ взято из файла. */
+  dies: number;
+  /** Что в файле было, но в этом калькуляторе нет. */
+  ignored: string[];
+  /** Поля расчёта из старой программы (для восстановления формы). */
+  calcFields: Record<string, unknown> | null;
+  /** Состояние расчёта из старой программы — если файл старый. */
+  calcState: LegacyCalcState | null;
+  /** Что удалось перенести и что не удалось. */
+  notes: string[];
+  /** Прайсы и сохранённые расчёты из старого файла — как есть. */
+  priceLists: unknown[];
+  calcs: unknown[];
+}
+
+/** Формат файла по его содержимому. */
+function detectFormat(obj: Record<string, unknown>): CartonCalcFileFormat {
+  if (Array.isArray(obj.dies) || Array.isArray(obj.formats)) return "current";
+  if (looksLikeLegacy(obj)) return "legacy-v2";
+  return "unknown";
+}
+
 /**
  * Разбор базы из недоверенного источника (JSON-импорт, ответ сервера).
  * Мусор отбрасывается, недостающее добирается дефолтами.
  *
+ * Поддерживаются два формата: наш ({version, dies, formats}) и файл
+ * старой программы калькулятора ({app: "carton-calc", entries, …}).
+ *
  * allowEmpty: не заменять пустые списки дефолтами. Нужно, когда база
  * пришла с сервера и человек осознанно удалил всё — тогда пустая база
  * должна остаться пустой, а не превратиться в дефолтную.
+ *
+ * fallback: база, из которой берётся недостающее. Импорт в интерфейсе
+ * передаёт сюда текущую базу: в файле старой программы штанцформ нет,
+ * и подставлять дефолтные — значит затереть те, что человек навёл
+ * сам. Без fallback подставляются значения по умолчанию.
  */
 export function parseDatabase(
   raw: unknown,
-  options: { allowEmpty?: boolean } = {},
+  options: { allowEmpty?: boolean; fallback?: CartonCalcDatabase } = {},
 ): CartonCalcDatabase {
-  const base = emptyDatabase();
+  return parseDatabaseWithReport(raw, options).database;
+}
+
+/**
+ * То же, но с отчётом: каким форматом был файл, что из него взято и
+ * что осталось не понято. Отчёт нужен интерфейсу, чтобы честно сказать
+ * человеку, что именно загрузилось.
+ */
+export function parseDatabaseWithReport(
+  raw: unknown,
+  options: { allowEmpty?: boolean; fallback?: CartonCalcDatabase } = {},
+): { database: CartonCalcDatabase; report: CartonCalcImportReport } {
+  const base = options.fallback ?? emptyDatabase();
   const allowEmpty = options.allowEmpty === true;
-  if (!raw) return allowEmpty ? { ...base, dies: [], formats: [] } : base;
+  const empty = (): CartonCalcDatabase =>
+    allowEmpty ? { ...base, dies: [], formats: [] } : base;
+  const report: CartonCalcImportReport = {
+    format: "unknown",
+    formats: 0,
+    dies: 0,
+    ignored: [],
+    calcFields: null,
+    calcState: null,
+    notes: [],
+    priceLists: [],
+    calcs: [],
+  };
+
+  if (!raw) return { database: empty(), report };
 
   let data: unknown = raw;
   if (typeof raw === "string") {
     try {
       data = JSON.parse(raw);
     } catch {
-      return base;
+      return { database: base, report };
     }
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
-    return allowEmpty ? { ...base, dies: [], formats: [] } : base;
+    return { database: empty(), report };
   }
   const obj = data as Record<string, unknown>;
+
+  report.format = detectFormat(obj);
+
+  // ── Старый формат: отдельные правила ─────────────────────────
+  if (report.format === "legacy-v2") {
+    const legacy = importLegacyDatabase(obj);
+    report.formats = legacy.formats.length;
+    report.dies = legacy.dies.length;
+    report.calcState = legacy.calcState;
+    report.notes = legacy.notes;
+    report.priceLists = legacy.priceLists;
+    report.calcs = legacy.calcs;
+    if (obj.fields && typeof obj.fields === "object") {
+      report.calcFields = obj.fields as Record<string, unknown>;
+    }
+    if (legacy.calcs.length) {
+      report.ignored.push(
+        `сохранённые расчёты (${legacy.calcs.length}) — в этом калькуляторе их нет, файл сохранён без изменений`,
+      );
+    }
+
+    // Штанцформ в старом файле может не быть вовсе — тогда берём текущие.
+    const dies = legacy.dies.length ? legacy.dies : base.dies;
+    // Листов может не оказаться (файл не тот) — тогда не выбрасываем базу.
+    const formats = legacy.formats.length ? legacy.formats : base.formats;
+
+    return {
+      database: {
+        version: CARTON_CALC_DB_VERSION,
+        dies: dies.length || allowEmpty ? dies : base.dies,
+        formats: formats.length || allowEmpty ? formats : base.formats,
+      },
+      report,
+    };
+  }
+
+  // ── Текущий формат ────────────────────────────────────────────
+  if (report.format !== "current") {
+    // Файл не наш: из него не берём ничего, база остаётся прежней.
+    // Отчёт честно показывает ноль — интерфейс по нему поймёт, что
+    // импортировать нечего, и не станет затирать базу.
+    return { database: empty(), report };
+  }
 
   const dies = Array.isArray(obj.dies)
     ? obj.dies.map(parseDie).filter((d): d is CartonDie => Boolean(d))
@@ -148,10 +270,16 @@ export function parseDatabase(
     ? obj.formats.map(parseFormat).filter((f): f is SheetFormat => Boolean(f))
     : base.formats;
 
+  report.dies = dies.length;
+  report.formats = formats.length;
+
   return {
-    version: num(obj.version, CARTON_CALC_DB_VERSION),
-    dies: dies.length || allowEmpty ? dies : base.dies,
-    formats: formats.length || allowEmpty ? formats : base.formats,
+    database: {
+      version: num(obj.version, CARTON_CALC_DB_VERSION),
+      dies: dies.length || allowEmpty ? dies : base.dies,
+      formats: formats.length || allowEmpty ? formats : base.formats,
+    },
+    report,
   };
 }
 
