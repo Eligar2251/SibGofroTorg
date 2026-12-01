@@ -752,6 +752,9 @@ CREATE TABLE IF NOT EXISTS employees (
   position TEXT,
   phone TEXT,
   comment TEXT,
+  -- Номер строки сотрудника в таблице зарплат: меньше — выше.
+  -- Порядок задаёт пользователь (перетаскивание строки).
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );

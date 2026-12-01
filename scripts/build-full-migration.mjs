@@ -81,6 +81,9 @@ const ORDERED_MIGRATIONS = [
   "migration_vm_card.sql",
   "migration_duty_schedule_storage.sql",
 
+  // 5a. Порядок сотрудников в таблице зарплат (employees.sort_order)
+  "migration_employee_order.sql",
+
   // 6. Калькулятор штанцформ (ML / расчёт)
   "migration_die_calc.sql",
 

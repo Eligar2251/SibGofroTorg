@@ -52,6 +52,8 @@ import {
   UserCheck,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Download,
   CalendarCog,
   KeyRound,
@@ -62,6 +64,7 @@ import {
   SlidersHorizontal,
   TrendingUp,
   Recycle,
+  GripVertical,
 } from "lucide-react";
 import {
   SearchCombobox,
@@ -88,6 +91,11 @@ import {
   wastepaperSalaryAccount,
 } from "@/lib/warehouse-shared";
 import { SGT_SALARY_SCOPE, type SalaryScope } from "@/lib/salary-scope";
+import {
+  moveEmployeeBy,
+  moveEmployeeTo,
+  sortEmployees,
+} from "@/lib/employee-order";
 import { useEscapeClose } from "@/hooks/use-escape-close";
 
 const fmt = (n: number) => n.toLocaleString("ru-RU");
@@ -987,11 +995,14 @@ function EmployeesModal({
   employees,
   onClose,
   onChanged,
+  onShift,
 }: {
   scope: SalaryScope;
   employees: Employee[];
   onClose: () => void;
   onChanged: () => void;
+  /** Сдвинуть сотрудника на строку выше (-1) или ниже (+1). */
+  onShift: (id: string, delta: number) => void;
 }) {
   const [name, setName] = useState("");
   const [position, setPosition] = useState("");
@@ -1137,7 +1148,7 @@ function EmployeesModal({
             {employees.length === 0 ? (
               <div className="spicker__empty">Сотрудников пока нет</div>
             ) : (
-              employees.map((e) => (
+              employees.map((e, index) => (
                 <div
                   key={e.id}
                   className="spicker__opt"
@@ -1151,6 +1162,26 @@ function EmployeesModal({
                       </span>
                     )}
                   </span>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--icon"
+                    title="Поставить выше"
+                    aria-label="Поставить выше"
+                    disabled={index === 0}
+                    onClick={() => onShift(e.id, -1)}
+                  >
+                    <ChevronUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--icon"
+                    title="Поставить ниже"
+                    aria-label="Поставить ниже"
+                    disabled={index === employees.length - 1}
+                    onClick={() => onShift(e.id, 1)}
+                  >
+                    <ChevronDown size={13} />
+                  </button>
                   <button
                     type="button"
                     className="admin-btn admin-btn--icon"
@@ -1896,6 +1927,28 @@ export function WarehouseSalaries({
   const dragSuppressClickRef = useRef(false);
   const popRef = useRef<HTMLDivElement | null>(null);
   const salaryTableExportRef = useRef<HTMLDivElement | null>(null);
+  // ── Порядок сотрудников в таблице ──
+  // Строку перетаскивают за ручку слева от ФИО. Перетаскивание выплаты
+  // между днями (dragSalary) и перетаскивание строки не должны путаться,
+  // поэтому ручка запоминается отдельным флагом.
+  const [dragEmployeeId, setDragEmployeeId] = useState<string | null>(null);
+  const [dragOverEmployeeId, setDragOverEmployeeId] = useState<string | null>(null);
+  const [orderBusy, setOrderBusy] = useState(false);
+  const dragHandleRef = useRef(false);
+
+  // Ручку могли зажать и отпустить без перетаскивания — тогда флаг
+  // остался бы включён и следующая перетаскалка пошла бы не с того.
+  useEffect(() => {
+    const reset = () => {
+      dragHandleRef.current = false;
+    };
+    window.addEventListener("mouseup", reset);
+    window.addEventListener("dragend", reset);
+    return () => {
+      window.removeEventListener("mouseup", reset);
+      window.removeEventListener("dragend", reset);
+    };
+  }, []);
 
   // ── Ширины колонок: тянутся мышью, хранятся в settings ──
   // Сохранение идёт тем же путём, что планы и календарь, — через
@@ -1971,7 +2024,7 @@ export function WarehouseSalaries({
   }, [salariesInScope, settingsRaw, scope.settingsPrefix]);
 
   // Синхронизируем локальное состояние после router.refresh()
-  useEffect(() => setEmployees(initialEmployees), [initialEmployees]);
+  useEffect(() => setEmployees(sortEmployees(initialEmployees)), [initialEmployees]);
   useEffect(() => setSalaries(initialSalaries), [initialSalaries]);
 
   // Загрузка настроек (планы на месяц + календарь выходных)
@@ -2253,6 +2306,62 @@ export function WarehouseSalaries({
   function reload() {
     router.refresh();
   }
+
+  // ── Порядок сотрудников: сохраняем перестановку ──
+  // Список сразу применяется на экране (строки встают на новые места),
+  // а серверу уходит полный порядок id. Если сервер отказал — возвращаем
+  // прежний порядок, чтобы таблица не осталась врёт.
+  const persistEmployeeOrder = useCallback(
+    async (ordered: Employee[]) => {
+      const previous = employees;
+      setEmployees(ordered);
+      setOrderBusy(true);
+      try {
+        const res = await fetch(`${scope.employeesApi}/order`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: ordered.map((e) => e.id) }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setEmployees(previous);
+          alert(
+            data?.error ||
+              "Не удалось сохранить порядок сотрудников. Примените миграцию supabase/migration_employee_order.sql"
+          );
+          return;
+        }
+        // Номера строк на сервере проставлены заново — подставляем их,
+        // чтобы клиент и база считали порядок одинаково.
+        setEmployees(
+          ordered.map((e, index) => ({ ...e, sortOrder: index + 1 }))
+        );
+      } catch {
+        setEmployees(previous);
+        alert("Не удалось сохранить порядок сотрудников");
+      } finally {
+        setOrderBusy(false);
+      }
+    },
+    [employees, scope.employeesApi]
+  );
+
+  /** Перетаскивание строки: сотрудник встаёт на место цели. */
+  const handleEmployeeDrop = useCallback(
+    (draggedId: string, targetId: string) => {
+      if (draggedId === targetId) return;
+      persistEmployeeOrder(moveEmployeeTo(employees, draggedId, targetId));
+    },
+    [employees, persistEmployeeOrder]
+  );
+
+  /** Кнопки «выше/ниже» в справочнике сотрудников. */
+  const handleEmployeeShift = useCallback(
+    (id: string, delta: number) => {
+      persistEmployeeOrder(moveEmployeeBy(employees, id, delta));
+    },
+    [employees, persistEmployeeOrder]
+  );
 
   async function createScheduledSalaryPayments() {
     const plans = gridRows.flatMap((row) =>
@@ -3100,6 +3209,11 @@ export function WarehouseSalaries({
           <button className="admin-btn admin-btn--ghost" onClick={() => setEmpOpen(true)}>
             <UsersRound size={15} /> Сотрудники
           </button>
+          {orderBusy && (
+            <span className="admin-badge admin-badge--muted">
+              <Loader2 size={12} className="animate-spin" /> Порядок сохраняется
+            </span>
+          )}
           <button className="admin-btn admin-btn--primary" onClick={openCreate}>
             <Plus size={15} /> Запланировать зарплату
           </button>
@@ -3354,7 +3468,57 @@ export function WarehouseSalaries({
                 </tr>
               )}
               {gridRows.map((row) => (
-                <tr key={row.employee.id} className="whsal-row">
+                <tr
+                  key={row.employee.id}
+                  className={`whsal-row${
+                    dragEmployeeId === row.employee.id
+                      ? " whsal-row--dragging"
+                      : ""
+                  }${
+                    dragOverEmployeeId === row.employee.id &&
+                    dragEmployeeId !== row.employee.id
+                      ? " whsal-row--drop"
+                      : ""
+                  }`}
+                  draggable
+                  onDragStart={(e) => {
+                    // Перетаскивать строку можно только за ручку: иначе
+                    // это обычный клик по ячейке (выплата, план, ФИО).
+                    if (!dragHandleRef.current) {
+                      e.preventDefault();
+                      return;
+                    }
+                    e.dataTransfer.setData("text/plain", row.employee.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    setDragEmployeeId(row.employee.id);
+                  }}
+                  onDragOver={(e) => {
+                    // Перетаскивание выплаты между днями — не наша забота.
+                    if (dragSalary) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setDragOverEmployeeId(row.employee.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                    setDragOverEmployeeId((cur) =>
+                      cur === row.employee.id ? null : cur
+                    );
+                  }}
+                  onDrop={(e) => {
+                    if (dragSalary) return;
+                    e.preventDefault();
+                    const draggedId = dragEmployeeId || e.dataTransfer.getData("text/plain");
+                    setDragOverEmployeeId(null);
+                    setDragEmployeeId(null);
+                    if (draggedId) handleEmployeeDrop(draggedId, row.employee.id);
+                  }}
+                  onDragEnd={() => {
+                    dragHandleRef.current = false;
+                    setDragEmployeeId(null);
+                    setDragOverEmployeeId(null);
+                  }}
+                >
                   <td
                     className="whsal-td whsal-td--name"
                     title={
@@ -3368,6 +3532,18 @@ export function WarehouseSalaries({
                       )
                     }
                   >
+                    <span
+                      className="whsal-drag-handle"
+                      title="Перетащите строку, чтобы изменить порядок сотрудников"
+                      aria-label="Изменить порядок строки"
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        dragHandleRef.current = true;
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <GripVertical size={12} />
+                    </span>
                     <span className="whsal-avatar">{initialsOf(row.employee.name)}</span>
                     <span className="whsal-name-text">
                       <strong>{row.employee.name}</strong>
@@ -4574,6 +4750,7 @@ export function WarehouseSalaries({
           employees={employees}
           onClose={() => setEmpOpen(false)}
           onChanged={reload}
+          onShift={handleEmployeeShift}
         />
       )}
     </div>

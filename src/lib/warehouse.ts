@@ -18,6 +18,7 @@ import { getMoneyAdjustments } from "./money-accounts";
 import { invalidateProductsCache } from "./supabase-queries";
 import { getWarehouseAssemblies } from "./warehouse-assembly-store";
 import { summarizeProductAssemblies } from "./warehouse-assembly";
+import { orderIdsByRequest } from "./employee-order";
 import type {
   StockDocItem,
   CounterpartyRole,
@@ -455,6 +456,11 @@ function mapEmployeeRow(row: any): Employee {
     position: row.position ?? null,
     phone: row.phone ?? null,
     comment: row.comment ?? null,
+    // Колонки sort_order может ещё не быть (миграция не применена) —
+    // тогда порядок остаётся прежним.
+    sortOrder: row.sort_order === undefined || row.sort_order === null
+      ? null
+      : Number(row.sort_order),
     createdAt: toIso(row.created_at),
   };
 }
@@ -3607,9 +3613,37 @@ async function fetchAccountTransfers(): Promise<BankAccountTransfer[]> {
   if (error) throw error;
   return (data || []).map(mapAccountTransferRow);
 }
+/**
+ * PostgREST отдаёт ошибку PGRST204, когда колонки нет в схеме — то есть
+ * миграция не применена. Такие ошибки не роняют раздел, а просто
+ * означают «старая схема».
+ */
+function isMissingColumnError(error: any): boolean {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "PGRST204" ||
+    /Could not find the '.*' column/i.test(message) ||
+    /column .* does not exist/i.test(message)
+  );
+}
+
 async function fetchEmployees(): Promise<Employee[]> {
   const db = getAdminDb();
-  const { data, error } = await db.from("employees").select("*").order("created_at", { ascending: false });
+  // Порядок строк задаёт пользователь (employees.sort_order); пока
+  // колонки нет, остаётся прежний — свежие сверху.
+  let { data, error } = await db
+    .from("employees")
+    .select("*")
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: false });
+  if (error && isMissingColumnError(error)) {
+    // Миграция не применена — читаем как раньше.
+    ({ data, error } = await db
+      .from("employees")
+      .select("*")
+      .order("created_at", { ascending: false }));
+  }
   if (error) throw error;
   return (data || []).map(mapEmployeeRow);
 }
@@ -3647,12 +3681,63 @@ export async function saveEmployee(data: { id?: string | null; name: string; pos
     revalidateTag("warehouse-employees", { expire: 0 });
     return { id: data.id };
   }
-  const { data: result, error } = await db.from("employees").insert({
+  // Новый сотрудник встаёт в начало списка (свежие сверху — как было
+  // раньше). Номер строки считаем по минимальному sort_order; пока
+  // колонки нет, номер не пишем — порядок и так получится прежним.
+  const { data: existing } = await db.from("employees").select("*");
+  const orders = (existing || [])
+    .map((row: any) => Number(row?.sort_order))
+    .filter((n: number) => Number.isFinite(n));
+  const minOrder = orders.length ? Math.min(...orders) : 0;
+  const payload: Record<string, unknown> = {
     name: data.name, position: data.position ?? null, phone: data.phone ?? null, comment: data.comment ?? null,
-  }).select("id").single();
+  };
+  if (existing && existing.length && orders.length) {
+    payload.sort_order = minOrder - 1;
+  }
+  let { data: result, error } = await db.from("employees").insert(payload).select("id").single();
+  if (error && isMissingColumnError(error)) {
+    // Миграция не применена — добавляем сотрудника как раньше.
+    delete payload.sort_order;
+    ({ data: result, error } = await db.from("employees").insert(payload).select("id").single());
+  }
   if (error) throw error;
+  if (!result) throw new Error("Сотрудник не сохранён");
   revalidateTag("warehouse-employees", { expire: 0 });
   return { id: result.id };
+}
+
+/**
+ * Сохраняет порядок строк таблицы зарплат: перечисленные сотрудники
+ * идут в указанном порядке (1, 2, 3…), остальные — следом.
+ * Номера строк переписываются у всех, чтобы порядок был однозначным.
+ */
+export async function reorderEmployees(ids: string[]): Promise<void> {
+  const db = getAdminDb();
+  const requested = ids.map((id) => String(id || "").trim()).filter(Boolean);
+  if (requested.length === 0) return;
+  const { data, error } = await db
+    .from("employees")
+    .select("id")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const currentIds = (data || []).map((row: any) => String(row.id));
+  const finalIds = orderIdsByRequest(currentIds, requested);
+  for (let i = 0; i < finalIds.length; i++) {
+    const { error: updateError } = await db
+      .from("employees")
+      .update({ sort_order: i + 1 })
+      .eq("id", finalIds[i]);
+    if (updateError) {
+      if (isMissingColumnError(updateError)) {
+        throw new Error(
+          "Не применена миграция порядка сотрудников: supabase/migration_employee_order.sql"
+        );
+      }
+      throw updateError;
+    }
+  }
+  revalidateTag("warehouse-employees", { expire: 0 });
 }
 
 export async function deleteEmployee(id: string): Promise<void> {
