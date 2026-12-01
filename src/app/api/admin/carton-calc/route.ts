@@ -43,7 +43,7 @@ export async function GET() {
       ...(needMigration
         ? {
             notice:
-              "База калькулятора лежит одной записью в настройках, а не в отдельных таблицах. Выполните supabase/migration_carton_calc.sql — база переедёт в таблицы.",
+              "База калькулятора лежит одной записью в настройках, а не в отдельных таблицах. Выполните в Supabase → SQL Editor файл supabase/migration_carton_calc.sql — база переедёт в таблицы (листы и штанцформы).",
           }
         : {}),
     });

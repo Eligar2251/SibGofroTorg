@@ -23,7 +23,8 @@ import {
   parseDatabase,
   serializeDatabase,
   // Цены
-  boardSheetPrice,
+  sheetPrice,
+  sheetAreaM2,
   boxPrice,
   batchBreakdown,
   mixBatchBreakdown,
@@ -57,9 +58,12 @@ test("одиночная раскладка → цена коробки → ит
   assert.ok(layout.rects.length > 0, "раскладка должна что-то разместить");
 
   const perSheet = layout.rects.length;
-  const board = { pricePerM2: 145 };
-  const sheetCost = boardSheetPrice(board, SINGLE.sheetW, SINGLE.sheetL);
-  assert.ok(sheetCost > 0, "цена листа должна быть больше нуля");
+  // Человек задаёт цену за лист — остальное считается.
+  const sheetCost = 174;
+  assert.ok(
+    Math.abs(sheetPrice(sheetAreaM2(SINGLE.sheetW, SINGLE.sheetL), 145) - sheetCost) < 1e-9,
+    "цена листа сходится с площадью и ценой за м²",
+  );
 
   const price = boxPrice(sheetCost, perSheet, 5);
   assert.ok(price > 0);
@@ -169,8 +173,7 @@ test("микс: две формы на одном листе, каждая — �
   assert.ok(small > big, "пропорция заказа 3:1 должна давать больше малых форм");
 
   // Деньги по миксу.
-  const board = { pricePerM2: 145 };
-  const sheetCost = boardSheetPrice(board, 1200, 1200);
+  const sheetCost = sheetPrice(sheetAreaM2(1200, 1200), 145);
   const workPerDie = { "d-small": 5, "d-big": 8 };
   const batch = mixBatchBreakdown({
     sheets: mix.sheets,
@@ -249,7 +252,7 @@ test("микс с запрещённым поворотом укладывает
 
 test("подбор листа находит лучший вариант по цене коробки", () => {
   const fits = findSheetFits({
-    board: { pricePerM2: 145 },
+    pricePerM2: 145,
     dies: [{ id: "d-1", name: "Коробка", a: 400, b: 300 }],
     gap: 5,
     edge: 10,
@@ -291,9 +294,8 @@ test("gridPerSheet совпадает с числом заготовок в ра
 
 test("полный цикл: база → расчёт → JSON → база", () => {
   const db = emptyDatabase();
-  assert.ok(db.boards.length > 0, "в базе должны быть марки картона");
   assert.ok(db.dies.length > 0, "в базе должны быть штанцформы");
-  assert.ok(db.formats.length > 0, "в базе должны быть форматы листа");
+  assert.ok(db.formats.length > 0, "в базе должны быть листы");
 
   const json = serializeDatabase(db);
   assert.equal(typeof json, "string");
@@ -303,7 +305,6 @@ test("полный цикл: база → расчёт → JSON → база", (
 
   // Битая база не ломает приложение — возвращаются дефолты.
   const fallback = parseDatabase("{ сломанный json");
-  assert.ok(fallback.boards.length > 0);
   assert.ok(fallback.dies.length > 0);
   assert.ok(fallback.formats.length > 0);
 });

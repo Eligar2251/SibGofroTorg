@@ -299,6 +299,24 @@
   margin-top: 12px;
 }
 
+/* Блок «считается автоматически»: значения не вводятся руками,
+   поэтому выглядят иначе — как результат, а не как поле ввода. */
+.cc-auto {
+  border-top: 1px dashed var(--cc-line);
+  padding-top: 12px;
+}
+
+.cc-auto > .admin-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.cc-cell--auto {
+  color: var(--adm-muted, #6b6b66);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .cc-stat {
   border: 1px solid var(--cc-line);
   border-radius: var(--adm-r-sm, 6px);

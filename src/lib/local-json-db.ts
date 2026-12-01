@@ -107,7 +107,6 @@ export const ORDERED_BACKUP_TABLES: readonly string[] = [
   "die_calc_jobs",
 
   // Калькулятор гофрокартона
-  "carton_calc_boards",
   "carton_calc_dies",
   "carton_calc_sheets",
 
@@ -136,7 +135,6 @@ export const TABLE_PRIMARY_KEYS: Record<string, readonly string[]> = {
   settings: ["key"],
   doc_counters: ["key"],
   die_calc_settings: ["key"],
-  carton_calc_boards: ["id"],
   carton_calc_dies: ["id"],
   carton_calc_sheets: ["id"],
   admin_nav_layouts: ["username"],

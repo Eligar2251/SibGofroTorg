@@ -15,8 +15,9 @@ import test from "node:test";
 
 import {
   batchBreakdown,
-  boardSheetPrice,
   boxPrice,
+  formatAreaM2,
+  formatPricePerM2,
   gridLayout,
   mixBoxPrice,
   mixDieMaterial,
@@ -24,23 +25,31 @@ import {
   maxOnSheet,
   nestDies,
   parseDatabase,
-  pricePerM2,
   serializeDatabase,
   sheetAreaM2,
   sheetPrice,
+  sheetPricePerM2,
   findSheetFits,
   emptyDatabase,
 } from "../src/lib/carton-calc/index.ts";
 
 // ── Цены ───────────────────────────────────────────────────
 
-test("цена за м² и цена листа", () => {
-  const board = { id: "b", name: "Т22 B", pricePerM2: 150, wave: "B", layers: 3 };
+test("площадь листа и цена за м² считаются от цены листа", () => {
   assert.equal(sheetAreaM2(1000, 1200), 1.2);
-  // цена листа 1000×1200 при 150 ₽/м² = 180 ₽
+  // Человек задаёт цену за лист — м² из неё считается.
+  assert.equal(sheetPricePerM2(180, 1.2), 150);
   assert.equal(sheetPrice(1.2, 150), 180);
-  assert.equal(pricePerM2(board), 150);
-  assert.equal(boardSheetPrice(board, 1000, 1200), 180);
+  // Лист без площади не даёт цены за м², но и не ломает расчёт.
+  assert.equal(sheetPricePerM2(180, 0), 0);
+});
+
+test("формат листа: площадь и цена за м² считаются сами", () => {
+  const format = { id: "f", name: "1000×1200", boardName: "Т22 B", w: 1000, l: 1200, price: 180 };
+  assert.equal(formatAreaM2(format), 1.2);
+  assert.equal(formatPricePerM2(format), 150);
+  // Лист без цены — цены за м² нет, но ноль, а не ошибка.
+  assert.equal(formatPricePerM2({ ...format, price: 0 }), 0);
 });
 
 test("цена коробки: материал с листа делится на число коробок", () => {
@@ -244,7 +253,7 @@ test("оптимизатор микса уменьшает отход по ср�
 
 test("подбор листа находит вариант с минимальной ценой коробки", () => {
   const options = findSheetFits({
-    board: { id: "b", name: "Т22 B", pricePerM2: 150, wave: "B", layers: 3 },
+    pricePerM2: 150,
     dies: [{ id: "d1", name: "A", a: 300, b: 200 }],
     gap: 0,
     edge: 0,
@@ -268,33 +277,40 @@ test("подбор листа находит вариант с минималь�
 
 test("разбор базы отбрасывает мусор и подставляет дефолты", () => {
   const parsed = parseDatabase({
-    boards: [
-      { id: "b1", name: "Т22 B", pricePerM2: 150 },
-      { name: "битая запись" },
-      null,
-    ],
     dies: [
       { id: "d1", name: "A", a: 300, b: 200 },
       { id: "d2", name: "B", a: 0, b: 200 },
     ],
     formats: "не массив",
   });
-  assert.equal(parsed.boards.length, 1);
-  assert.equal(parsed.boards[0].name, "Т22 B");
   assert.equal(parsed.dies.length, 1);
   assert.ok(parsed.formats.length > 0);
+});
+
+test("разбор листа: марка и цена за лист, лишнее отбрасывается", () => {
+  const parsed = parseDatabase({
+    formats: [
+      { id: "f1", name: "2050×1200", boardName: "Т32 BC", w: 2050, l: 1200, price: 420 },
+      // без габарита — такой лист бесполезен
+      { id: "f2", name: "Битый", w: 0, l: 0 },
+    ],
+    dies: [],
+  });
+  assert.equal(parsed.formats.length, 1);
+  assert.equal(parsed.formats[0].boardName, "Т32 BC");
+  assert.equal(parsed.formats[0].price, 420);
+  assert.equal(parsed.formats[0].w, 2050);
 });
 
 test("база переживает круг: сериализация → разбор", () => {
   const db = emptyDatabase();
   const restored = parseDatabase(JSON.parse(serializeDatabase(db)));
-  assert.equal(restored.boards.length, db.boards.length);
   assert.equal(restored.dies.length, db.dies.length);
   assert.equal(restored.formats.length, db.formats.length);
 });
 
 test("разбор битого JSON не роняет приложение", () => {
   const parsed = parseDatabase("{ это не json");
-  assert.ok(parsed.boards.length > 0);
+  assert.ok(parsed.formats.length > 0);
   assert.ok(parsed.dies.length > 0);
 });

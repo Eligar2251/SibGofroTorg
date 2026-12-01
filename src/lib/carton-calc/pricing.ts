@@ -3,79 +3,65 @@
 // Деньги калькулятора гофрокартона: площади, цена за м², цена листа,
 // цена коробки, партия.
 //
-// Марка картона хранит цену за м², поэтому цена листа считается из
-// площади, а не наоборот. Все суммы — в рублях.
+// Человек задаёт цену за лист. Всё остальное считается:
+//   площадь листа  = W × L / 1e6
+//   цена за м²     = цена листа ÷ площадь листа
+//   коробок с листа= раскладка заготовок по габариту
+// Поэтому цена за м² никогда не расходится с ценой за лист.
+//
+// Все суммы — в рублях.
 // =========================================================
 
-import type { CartonBoard, SheetFormat } from "./types";
+import type { SheetFormat } from "./types";
 
 /** Площадь листа, м². */
 export function sheetAreaM2(wMm: number, lMm: number): number {
   return (wMm * lMm) / 1e6;
 }
 
-/** Цена за 1 м² по марке картона. */
-export function pricePerM2(board: Pick<CartonBoard, "pricePerM2">): number {
-  return board.pricePerM2 > 0 ? board.pricePerM2 : 0;
+/**
+ * Цена за 1 м² по цене листа.
+ *
+ * Обратный счёт: человек знает, сколько стоит лист, а м² считается.
+ */
+export function sheetPricePerM2(price: number, areaM2: number): number {
+  if (!(areaM2 > 0)) return 0;
+  return price / areaM2;
 }
 
-/** Цена листа площадью areaM2 м². */
+/** Площадь формата листа, м². */
+export function formatAreaM2(format: Pick<SheetFormat, "w" | "l">): number {
+  return sheetAreaM2(format.w, format.l);
+}
+
+/** Цена за 1 м² формата листа, ₽. */
+export function formatPricePerM2(format: Pick<SheetFormat, "w" | "l" | "price">): number {
+  return sheetPricePerM2(format.price, formatAreaM2(format));
+}
+
+/** Цена листа, ₽. У листа своя цена — она и есть ответ. */
+export function formatSheetPrice(format: Pick<SheetFormat, "price">): number {
+  return format.price > 0 ? format.price : 0;
+}
+
+/**
+ * Цена листа площадью areaM2 м² по цене за м².
+ *
+ * Обратный счёт: человек задаёт цену за лист, но при переборе размеров
+ * листа известна уже цена за м² — из неё считаем цену каждого варианта.
+ */
 export function sheetPrice(areaM2: number, perM2: number): number {
   return areaM2 * perM2;
 }
 
-/** Цена листа заданного размера по марке картона. */
-export function boardSheetPrice(
-  board: Pick<CartonBoard, "pricePerM2">,
-  wMm: number,
-  lMm: number,
-): number {
-  return sheetPrice(sheetAreaM2(wMm, lMm), pricePerM2(board));
-}
-
 /**
- * Продажная цена листа.
- *
- * Если у формата листа задана своя цена — берём её (бывает, что цену за
- * м² округляют, а лист продают поштучно). Иначе считаем из марки картона.
+ * Материал на одну коробку: цена листа, делённая на число коробок
+ * с листа. Ровно то же, что цена за м² × площадь коробки, — но без
+ * округлений на каждом шаге.
  */
-export function formatSheetPrice(
-  board: Pick<CartonBoard, "pricePerM2">,
-  format: Pick<SheetFormat, "w" | "l" | "price">,
-): number {
-  if (format.price > 0) return format.price;
-  return boardSheetPrice(board, format.w, format.l);
-}
-
-/**
- * Закупочная цена листа — по ней считается себестоимость коробки
- * и наценка. Если у формата своя закупочная цена — берём её, иначе
- * марку картона.
- */
-export function formatPurchasePrice(
-  board: Pick<CartonBoard, "pricePerM2" | "purchasePerM2">,
-  format: Pick<SheetFormat, "w" | "l" | "purchasePrice">,
-): number {
-  if (format.purchasePrice > 0) return format.purchasePrice;
-  const perM2 = board.purchasePerM2 > 0 ? board.purchasePerM2 : pricePerM2(board);
-  return sheetPrice(sheetAreaM2(format.w, format.l), perM2);
-}
-
-/**
- * Наценка в процентах: на сколько процентов продажная цена листа выше
- * закупочной. Отрицательное значение — продаём дешевле закупки.
- */
-export function sheetMarginPercent(
-  purchasePrice: number,
-  salePrice: number,
-): number {
-  if (!(purchasePrice > 0)) return 0;
-  return ((salePrice - purchasePrice) / purchasePrice) * 100;
-}
-
-/** Сумма за партию площадью batchM2 м². */
-export function batchCost(perM2: number, batchM2: number): number {
-  return perM2 * batchM2;
+export function boxMaterial(sheetCost: number, perSheet: number): number {
+  if (!(perSheet > 0)) return 0;
+  return sheetCost / perSheet;
 }
 
 /**

@@ -2,10 +2,13 @@
 // FILE: src/lib/carton-calc-db.ts
 // Серверная часть базы калькулятора гофрокартона.
 //
-// Три справочника в своих таблицах (supabase/migration_carton_calc.sql):
-//   carton_calc_boards — марки картона (цена за м², закупка, гофра, слои);
+// Два справочника в своих таблицах (supabase/migration_carton_calc.sql):
 //   carton_calc_dies   — штанцформы (название и габарит A×B);
-//   carton_calc_sheets — форматы листа (W×L, площадь м², цены листа).
+//   carton_calc_sheets — листы (название, марка картона, W×L, цена листа).
+//
+// Отдельной таблицы «марки картона» нет: марка живёт в строке листа.
+// Площадь и цена за м² — производные, их пересчитывает сервер при
+// записи, поэтому в базе они всегда соответствуют габариту и цене.
 //
 // Набор небольшой и меняется редко, но должен быть один на всю компанию:
 // иначе два менеджера посчитают одну коробку по-разному.
@@ -27,11 +30,7 @@ import {
   serializeDatabase,
   type CartonCalcDatabase,
 } from "./carton-calc/database";
-import type {
-  CartonBoard,
-  CartonDie,
-  SheetFormat,
-} from "./carton-calc/types";
+import type { CartonDie, SheetFormat } from "./carton-calc/types";
 
 /** Максимальный размер базы в символах (защита от абсурдных данных). */
 const MAX_DB_CHARS = 400_000;
@@ -67,7 +66,7 @@ function hintIfMissing(error: unknown): string | null {
 export async function cartonCalcTablesExist(): Promise<boolean> {
   try {
     const db = getAdminDb();
-    const { error } = await db.from("carton_calc_boards").select("id").limit(1);
+    const { error } = await db.from("carton_calc_sheets").select("id").limit(1);
     return !error;
   } catch {
     return false;
@@ -75,15 +74,6 @@ export async function cartonCalcTablesExist(): Promise<boolean> {
 }
 
 /* ─────────────────────────── чтение ─────────────────────────── */
-
-interface BoardRow {
-  id: string;
-  name: string;
-  price_per_m2: number | string;
-  purchase_per_m2: number | string;
-  wave: string;
-  layers: number;
-}
 
 interface DieRow {
   id: string;
@@ -99,8 +89,8 @@ interface SheetRow {
   w_mm: number | string;
   l_mm: number | string;
   area_m2: number | string;
-  purchase_price: number | string | null;
   price: number | string | null;
+  price_per_m2: number | string | null;
   board_name: string | null;
 }
 
@@ -130,18 +120,6 @@ function uuidOrUndefined(id: string | undefined): string | undefined {
   return UUID_RE.test(id) ? id : undefined;
 }
 
-/** Строка таблицы марок картона → запись базы. */
-export function boardFromRow(r: BoardRow): CartonBoard {
-  return {
-    id: r.id,
-    name: r.name,
-    pricePerM2: num(r.price_per_m2),
-    purchasePerM2: num(r.purchase_per_m2),
-    wave: r.wave ?? "",
-    layers: num(r.layers),
-  };
-}
-
 /** Строка таблицы штанцформ → запись базы. */
 export function dieFromRow(r: DieRow): CartonDie {
   return {
@@ -153,35 +131,17 @@ export function dieFromRow(r: DieRow): CartonDie {
   };
 }
 
-/** Строка таблицы форматов листа → запись базы. */
+/** Строка таблицы листов → запись базы. */
 export function formatFromRow(r: SheetRow): SheetFormat {
   const w = num(r.w_mm);
   const l = num(r.l_mm);
   return {
     id: r.id,
     name: r.name,
+    boardName: r.board_name ?? "",
     w,
     l,
-    // Площадь из габарита, если в базе она пустая или битая.
-    areaM2: num(r.area_m2) > 0 ? num(r.area_m2) : (w * l) / 1e6,
-    purchasePrice: r.purchase_price === null ? 0 : num(r.purchase_price),
     price: r.price === null ? 0 : num(r.price),
-    boardName: r.board_name ?? "",
-  };
-}
-
-/** Запись базы → строка таблицы марок картона. */
-export function boardToRow(b: CartonBoard, sortOrder: number, now: string) {
-  return {
-    id: uuidOrUndefined(b.id),
-    name: b.name,
-    price_per_m2: b.pricePerM2,
-    purchase_per_m2: b.purchasePerM2 ?? 0,
-    wave: b.wave ?? "",
-    layers: b.layers ?? 0,
-    sort_order: sortOrder,
-    is_active: true,
-    updated_at: now,
   };
 }
 
@@ -199,18 +159,20 @@ export function dieToRow(d: CartonDie, sortOrder: number, now: string) {
   };
 }
 
-/** Запись базы → строка таблицы форматов листа. */
+/** Запись базы → строка таблицы листов. */
 export function formatToRow(f: SheetFormat, sortOrder: number, now: string) {
+  const area = (f.w * f.l) / 1e6;
   return {
     id: uuidOrUndefined(f.id),
     name: f.name,
+    board_name: f.boardName ?? "",
     w_mm: f.w,
     l_mm: f.l,
-    // Площадь всегда пересчитываем из габарита: она производная.
-    area_m2: (f.w * f.l) / 1e6,
-    purchase_price: f.purchasePrice ? f.purchasePrice : null,
-    price: f.price ? f.price : null,
-    board_name: f.boardName ?? "",
+    // Площадь и цена за м² — производные: пересчитываем из габарита
+    // и цены за лист, чтобы в базе не лежало устаревшее.
+    area_m2: area,
+    price: f.price > 0 ? f.price : null,
+    price_per_m2: area > 0 && f.price > 0 ? f.price / area : null,
     sort_order: sortOrder,
     is_active: true,
     updated_at: now,
@@ -224,13 +186,7 @@ export function formatToRow(f: SheetFormat, sortOrder: number, now: string) {
 async function readFromTables(): Promise<CartonCalcDatabase | null> {
   const db = getAdminDb();
 
-  const [boards, dies, sheets] = await Promise.all([
-    db
-      .from("carton_calc_boards")
-      .select("id,name,price_per_m2,purchase_per_m2,wave,layers")
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true })
-      .order("name", { ascending: true }),
+  const [dies, sheets] = await Promise.all([
     db
       .from("carton_calc_dies")
       .select("id,name,a_mm,b_mm,note")
@@ -239,13 +195,13 @@ async function readFromTables(): Promise<CartonCalcDatabase | null> {
       .order("name", { ascending: true }),
     db
       .from("carton_calc_sheets")
-      .select("id,name,w_mm,l_mm,area_m2,purchase_price,price,board_name")
+      .select("id,name,w_mm,l_mm,area_m2,price,price_per_m2,board_name")
       .eq("is_active", true)
       .order("sort_order", { ascending: true })
       .order("name", { ascending: true }),
   ]);
 
-  for (const res of [boards, dies, sheets]) {
+  for (const res of [dies, sheets]) {
     if (res.error) {
       const hint = hintIfMissing(res.error);
       if (hint) return null;
@@ -256,7 +212,6 @@ async function readFromTables(): Promise<CartonCalcDatabase | null> {
     }
   }
 
-  const boardRows = (boards.data ?? []) as BoardRow[];
   const dieRows = (dies.data ?? []) as DieRow[];
   const sheetRows = (sheets.data ?? []) as SheetRow[];
 
@@ -264,7 +219,6 @@ async function readFromTables(): Promise<CartonCalcDatabase | null> {
   // поэтому отличаем «таблиц нет» (null) от «таблицы пусты» (пустая база).
   const raw = {
     version: 1,
-    boards: boardRows.map(boardFromRow),
     dies: dieRows.map(dieFromRow),
     formats: sheetRows.map(formatFromRow),
   };
@@ -276,9 +230,7 @@ async function readFromTables(): Promise<CartonCalcDatabase | null> {
  * Есть ли в базе хоть что-то: строки справочников.
  */
 function hasContent(db: CartonCalcDatabase): boolean {
-  return (
-    db.boards.length > 0 || db.dies.length > 0 || db.formats.length > 0
-  );
+  return db.dies.length > 0 || db.formats.length > 0;
 }
 
 /**
@@ -398,10 +350,6 @@ export async function saveCartonCalcDatabase(
   // Таблицы есть? Пишем в них.
   const tablesReady = await cartonCalcTablesExist();
   if (tablesReady) {
-    await replaceTable(
-      "carton_calc_boards",
-      clean.boards.map((b, i) => boardToRow(b, i, now)),
-    );
     await replaceTable(
       "carton_calc_dies",
       clean.dies.map((d, i) => dieToRow(d, i, now)),

@@ -13,8 +13,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  boardFromRow,
-  boardToRow,
   dieFromRow,
   dieToRow,
   formatFromRow,
@@ -23,78 +21,6 @@ import {
 
 const TOL = 1e-9;
 const NOW = "2026-11-24T00:00:00.000Z";
-
-/* ── марки картона ─────────────────────────────────────────────── */
-
-test("строка марки → запись базы: все поля на месте", () => {
-  const board = boardFromRow({
-    id: "b-1",
-    name: "Т22 B",
-    price_per_m2: 145,
-    purchase_per_m2: 116,
-    wave: "B",
-    layers: 3,
-  });
-  assert.equal(board.id, "b-1");
-  assert.equal(board.name, "Т22 B");
-  assert.equal(board.pricePerM2, 145);
-  assert.equal(board.purchasePerM2, 116);
-  assert.equal(board.wave, "B");
-  assert.equal(board.layers, 3);
-});
-
-test("строка марки → запись базы: numeric приходит строкой", () => {
-  // Supabase отдаёт numeric строкой, если клиент не приводит типы.
-  const board = boardFromRow({
-    id: "b-2",
-    name: "Т32 BC",
-    price_per_m2: "198.50",
-    purchase_per_m2: "158",
-    wave: "BC",
-    layers: "5",
-  });
-  assert.equal(board.pricePerM2, 198.5);
-  assert.equal(board.purchasePerM2, 158);
-  assert.equal(board.layers, 5);
-});
-
-test("строка марки → запись базы: мусор не ломает разбор", () => {
-  const board = boardFromRow({
-    id: "b-3",
-    name: "Битая",
-    price_per_m2: "не число",
-    purchase_per_m2: null,
-    wave: null,
-    layers: null,
-  });
-  assert.equal(board.pricePerM2, 0);
-  assert.equal(board.purchasePerM2, 0);
-  assert.equal(board.wave, "");
-  assert.equal(board.layers, 0);
-});
-
-test("запись базы → строка марки: колонки называются как в миграции", () => {
-  const row = boardToRow(
-    {
-      id: "b-1",
-      name: "Т22 B",
-      pricePerM2: 145,
-      purchasePerM2: 116,
-      wave: "B",
-      layers: 3,
-    },
-    0,
-    NOW,
-  );
-  assert.equal(row.name, "Т22 B");
-  assert.equal(row.price_per_m2, 145);
-  assert.equal(row.purchase_per_m2, 116);
-  assert.equal(row.wave, "B");
-  assert.equal(row.layers, 3);
-  assert.equal(row.sort_order, 0);
-  assert.equal(row.is_active, true);
-  assert.equal(row.updated_at, NOW);
-});
 
 /* ── штанцформы ────────────────────────────────────────────────── */
 
@@ -136,130 +62,102 @@ test("запись базы → строка штанцформы", () => {
   assert.equal(row.sort_order, 2);
 });
 
-/* ── форматы листа ─────────────────────────────────────────────── */
+/* ── листы ─────────────────────────────────────────────────────── */
 
-test("строка формата → запись базы: площадь и цены", () => {
+test("строка листа → запись базы: марка и цена за лист", () => {
   const format = formatFromRow({
     id: "f-1",
     name: "2050×1200",
+    board_name: "Т32 BC",
     w_mm: "2050",
     l_mm: "1200",
     area_m2: "2.460000",
-    purchase_price: "300",
     price: "420",
-    board_name: "Т32 BC",
+    price_per_m2: "170.7317",
   });
+  assert.equal(format.name, "2050×1200");
+  assert.equal(format.boardName, "Т32 BC");
   assert.equal(format.w, 2050);
   assert.equal(format.l, 1200);
-  assert.ok(Math.abs(format.areaM2 - 2.46) < TOL);
-  assert.equal(format.purchasePrice, 300);
   assert.equal(format.price, 420);
-  assert.equal(format.boardName, "Т32 BC");
 });
 
-test("строка формата без площади → площадь считается из габарита", () => {
+test("строка листа без цены → цена 0, а не ошибка", () => {
   const format = formatFromRow({
     id: "f-2",
     name: "1000×1200",
+    board_name: null,
     w_mm: 1000,
     l_mm: 1200,
-    area_m2: 0,
-    purchase_price: null,
+    area_m2: "1.200000",
     price: null,
-    board_name: null,
+    price_per_m2: null,
   });
-  assert.ok(Math.abs(format.areaM2 - 1.2) < TOL, "площадь посчитана");
-  assert.equal(format.purchasePrice, 0, "пустая закупка — ноль");
-  assert.equal(format.price, 0, "пустая цена — ноль");
+  assert.equal(format.price, 0);
   assert.equal(format.boardName, "");
 });
 
-test("запись базы → строка формата: площадь пересчитывается, пустые цены — null", () => {
+test("запись базы → строка листа: площадь и цена за м² пересчитываются", () => {
   const row = formatToRow(
     {
       id: "f-1",
       name: "2050×1200",
+      boardName: "Т32 BC",
       w: 2050,
       l: 1200,
-      areaM2: 99, // площадь в базе «не та» — пересчитываем
-      purchasePrice: 0,
       price: 420,
-      boardName: "Т32 BC",
     },
     1,
     NOW,
   );
+  assert.equal(row.name, "2050×1200");
+  assert.equal(row.board_name, "Т32 BC");
+  assert.equal(row.w_mm, 2050);
+  assert.equal(row.l_mm, 1200);
   assert.ok(
     Math.abs(row.area_m2 - 2.46) < TOL,
     "площадь всегда пересчитывается из габарита",
   );
-  assert.equal(row.purchase_price, null, "нулевая цена пишется как null");
+  assert.ok(
+    Math.abs(row.price_per_m2 - 420 / 2.46) < 1e-4,
+    "цена за м² всегда пересчитывается из цены листа",
+  );
   assert.equal(row.price, 420);
-  assert.equal(row.board_name, "Т32 BC");
   assert.equal(row.sort_order, 1);
   assert.equal(row.is_active, true);
 });
 
-/* ── круг: запись → строка → запись ────────────────────────────── */
-
-test("марка выдерживает круг запись → строка → запись", () => {
-  const original = {
-    id: "b-1",
-    name: "Т22 B",
-    pricePerM2: 145,
-    purchasePerM2: 116,
-    wave: "B",
-    layers: 3,
-  };
-  const back = boardFromRow({
-    id: original.id,
-    name: boardToRow(original, 0, NOW).name,
-    price_per_m2: boardToRow(original, 0, NOW).price_per_m2,
-    purchase_per_m2: boardToRow(original, 0, NOW).purchase_per_m2,
-    wave: boardToRow(original, 0, NOW).wave,
-    layers: boardToRow(original, 0, NOW).layers,
-  });
-  assert.deepEqual(back, original);
+test("лист без цены пишется как null, производные — нули", () => {
+  const row = formatToRow(
+    {
+      id: "f-2",
+      name: "800×1200",
+      boardName: "",
+      w: 800,
+      l: 1200,
+      price: 0,
+    },
+    0,
+    NOW,
+  );
+  assert.equal(row.price, null, "нулевая цена пишется как null");
+  assert.equal(row.price_per_m2, null);
+  assert.ok(Math.abs(row.area_m2 - 0.96) < TOL, "площадь считается всегда");
 });
 
-test("формат листа выдерживает круг запись → строка → запись", () => {
-  const original = {
-    id: "f-1",
-    name: "2050×1200",
-    w: 2050,
-    l: 1200,
-    areaM2: 2.46,
-    purchasePrice: 300,
-    price: 420,
-    boardName: "Т32 BC",
-  };
-  const row = formatToRow(original, 0, NOW);
-  const back = formatFromRow({
-    id: original.id,
-    name: row.name,
-    w_mm: row.w_mm,
-    l_mm: row.l_mm,
-    area_m2: row.area_m2,
-    purchase_price: row.purchase_price,
-    price: row.price,
-    board_name: row.board_name,
-  });
-  assert.deepEqual(back, original);
-});
-
-/* ── идентификаторы строк ────────────────────────────────────────── */
+/* ── идентификаторы строк ─────────────────────────────────────── */
 
 const UUID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 
 test("UUID сохраняется при записи — строка не меняет идентичность", () => {
-  const row = boardToRow(
+  const row = formatToRow(
     {
       id: UUID,
-      name: "Т22 B",
-      pricePerM2: 145,
-      purchasePerM2: 116,
-      wave: "B",
-      layers: 3,
+      name: "2050×1200",
+      boardName: "Т32 BC",
+      w: 2050,
+      l: 1200,
+      price: 420,
     },
     0,
     NOW,
@@ -268,14 +166,14 @@ test("UUID сохраняется при записи — строка не ме
 });
 
 test("старый строковый id не идёт в колонку UUID — Postgres сгенерирует свой", () => {
-  const row = boardToRow(
+  const row = formatToRow(
     {
-      id: "b-t22b",
-      name: "Т22 B",
-      pricePerM2: 145,
-      purchasePerM2: 0,
-      wave: "B",
-      layers: 3,
+      id: "f-t22b",
+      name: "2050×1200",
+      boardName: "Т32 BC",
+      w: 2050,
+      l: 1200,
+      price: 420,
     },
     0,
     NOW,
@@ -284,19 +182,35 @@ test("старый строковый id не идёт в колонку UUID �
 });
 
 test("пустой id тоже пропускается", () => {
-  const row = formatToRow(
-    {
-      id: "",
-      name: "2050×1200",
-      w: 2050,
-      l: 1200,
-      areaM2: 2.46,
-      purchasePrice: 0,
-      price: 0,
-      boardName: "",
-    },
+  const row = dieToRow(
+    { id: "", name: "Крышка", a: 500, b: 300 },
     0,
     NOW,
   );
   assert.equal(row.id, undefined);
+});
+
+/* ── круг: запись → строка → запись ────────────────────────────── */
+
+test("лист выдерживает круг запись → строка → запись", () => {
+  const original = {
+    id: "f-1",
+    name: "2050×1200",
+    boardName: "Т32 BC",
+    w: 2050,
+    l: 1200,
+    price: 420,
+  };
+  const row = formatToRow(original, 0, NOW);
+  const back = formatFromRow({
+    id: original.id,
+    name: row.name,
+    board_name: row.board_name,
+    w_mm: row.w_mm,
+    l_mm: row.l_mm,
+    area_m2: row.area_m2,
+    price: row.price,
+    price_per_m2: row.price_per_m2,
+  });
+  assert.deepEqual(back, original);
 });

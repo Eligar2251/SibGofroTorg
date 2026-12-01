@@ -6,7 +6,7 @@
 // Четыре вкладки, как в исходном калькуляторе, но в едином стиле админки:
 //   1. «Расчёт»   — цена материала, раскладка листа, себестоимость;
 //   2. «Подбор»   — какой размер листа выгоднее под заданную цену;
-//   3. «База»     — марки картона, штанцформы, форматы листа;
+//   3. «База»     — листы (название, марка, габарит, цена) и штанцформы;
 //   4. «Данные»   — импорт/экспорт JSON, синхронизация с сервером.
 //
 // Ключевое отличие от исходного калькулятора: на листе может лежать
@@ -38,18 +38,16 @@ import {
 import {
   batchBreakdown,
   boxPrice,
-  boardSheetPrice,
-  createBoardId,
   createDieId,
   createFormatId,
   emptyDatabase,
   findSheetFits,
+  formatAreaM2,
   formatInt,
   formatMoney,
-  formatPurchasePrice,
-  formatSheetPrice,
-  sheetMarginPercent,
   formatNum,
+  formatPricePerM2,
+  formatSheetPrice,
   gridLayout,
   maxOnSheet,
   mixBatchBreakdown,
@@ -59,10 +57,9 @@ import {
   optimizeMix,
   parseDatabase,
   parseNumber,
-  pricePerM2,
   serializeDatabase,
   sheetAreaM2,
-  type CartonBoard,
+  sheetPricePerM2,
   type CartonCalcDatabase,
   type CartonDie,
   type LayoutMode,
@@ -79,10 +76,11 @@ const LS_KEY = "carton-calc:database:v1";
 const LS_CALC_KEY = "carton-calc:state:v1";
 
 type CalcState = {
-  boardId: string;
   formatId: string;
   customW: number;
   customL: number;
+  /** Цена своего листа за штуку, ₽. */
+  customPrice: number;
   gap: number;
   edge: number;
   mode: LayoutMode;
@@ -99,10 +97,10 @@ type CalcState = {
 };
 
 const DEFAULT_CALC: CalcState = {
-  boardId: "",
   formatId: "",
   customW: 1200,
   customL: 1200,
+  customPrice: 0,
   gap: 0,
   edge: 0,
   mode: "smart",
@@ -273,10 +271,6 @@ export function CartonCalcClient() {
   }, []);
 
   // ── Выборки ──────────────────────────────────────────────
-  const board = useMemo<CartonBoard | null>(
-    () => db.boards.find((b) => b.id === calc.boardId) ?? db.boards[0] ?? null,
-    [db.boards, calc.boardId],
-  );
   const format = useMemo<SheetFormat | null>(
     () => db.formats.find((f) => f.id === calc.formatId) ?? null,
     [db.formats, calc.formatId],
@@ -304,23 +298,21 @@ export function CartonCalcClient() {
     [calc.rows, dieById],
   );
 
-  const perM2 = board ? pricePerM2(board) : 0;
-  // Цена листа: своя у формата, иначе из марки картона.
-  const sheetCost = board
-    ? format
-      ? formatSheetPrice(board, format)
-      : boardSheetPrice(board, sheetW, sheetL)
-    : 0;
-  // Закупочная цена листа — по ней считается себестоимость и наценка.
-  const sheetPurchaseCost = board
-    ? format
-      ? formatPurchasePrice(board, format)
-      : boardSheetPrice(
-          { pricePerM2: board.purchasePerM2 || board.pricePerM2 },
-          sheetW,
-          sheetL,
-        )
-    : 0;
+  // Цена листа: у листа из базы своя, у своего размера — вводится.
+  const sheetCost = useMemo(
+    () => (format ? formatSheetPrice(format) : calc.customPrice),
+    [format, calc.customPrice],
+  );
+  // Площадь листа — из габарита.
+  const sheetArea = useMemo(
+    () => (format ? formatAreaM2(format) : sheetAreaM2(sheetW, sheetL)),
+    [format, sheetW, sheetL],
+  );
+  // Цена за м² — считается из цены листа и его площади.
+  const perM2 = useMemo(
+    () => sheetPricePerM2(sheetCost, sheetArea),
+    [sheetCost, sheetArea],
+  );
 
   /** Одиночная раскладка (одна штанцформа сеткой). */
   const singleLayout = useMemo(() => {
@@ -442,13 +434,13 @@ export function CartonCalcClient() {
   const [fitting, setFitting] = useState(false);
 
   const runFit = useCallback(() => {
-    if (!board || !rows.length) return;
+    if (!rows.length || !(perM2 > 0)) return;
     setFitting(true);
     // Дайём браузеру отрисовать «идёт расчёт» перед тяжёлым перебором.
     window.setTimeout(() => {
       try {
         const options = findSheetFits({
-          board,
+          pricePerM2: perM2,
           dies: rows.map((row) => row.die),
           gap: calc.gap,
           edge: calc.edge,
@@ -463,7 +455,7 @@ export function CartonCalcClient() {
         setFitting(false);
       }
     }, 30);
-  }, [board, rows, calc.gap, calc.edge, calc.allowRotation, fitMin, fitMax]);
+  }, [perM2, rows, calc.gap, calc.edge, calc.allowRotation, fitMin, fitMax]);
 
   // ── Импорт/экспорт JSON ─────────────────────────────────
   const exportJson = useCallback(() => {
@@ -489,7 +481,7 @@ export function CartonCalcClient() {
         writeLocalDatabase(parsed);
         setNotice({
           kind: "ok",
-          text: `Загружено: ${parsed.boards.length} марок, ${parsed.dies.length} штанцформ`,
+          text: `Загружено: ${parsed.formats.length} листов, ${parsed.dies.length} штанцформ`,
         });
       } catch {
         setNotice({ kind: "err", text: "Не удалось прочитать файл" });
@@ -499,40 +491,6 @@ export function CartonCalcClient() {
   );
 
   // ── Мутации базы ─────────────────────────────────────────
-  const addBoard = useCallback(() => {
-    setDb((prev) => ({
-      ...prev,
-      boards: [
-        ...prev.boards,
-        {
-          id: createBoardId(),
-          name: "Новая марка",
-          pricePerM2: 0,
-          purchasePerM2: 0,
-          wave: "",
-          layers: 3,
-        },
-      ],
-    }));
-  }, []);
-
-  const updateBoard = useCallback(
-    (id: string, patch: Partial<CartonBoard>) => {
-      setDb((prev) => ({
-        ...prev,
-        boards: prev.boards.map((b) => (b.id === id ? { ...b, ...patch } : b)),
-      }));
-    },
-    [],
-  );
-
-  const removeBoard = useCallback((id: string) => {
-    setDb((prev) => ({
-      ...prev,
-      boards: prev.boards.filter((b) => b.id !== id),
-    }));
-  }, []);
-
   const addDie = useCallback(() => {
     setDb((prev) => ({
       ...prev,
@@ -564,13 +522,11 @@ export function CartonCalcClient() {
         ...prev.formats,
         {
           id: createFormatId(),
-          name: "Новый формат",
+          name: "Новый лист",
+          boardName: "",
           w: 1200,
           l: 1200,
-          areaM2: (1200 * 1200) / 1e6,
-          purchasePrice: 0,
           price: 0,
-          boardName: "",
         },
       ],
     }));
@@ -707,25 +663,7 @@ export function CartonCalcClient() {
               </div>
               <div className="admin-card__pad cc-fields">
                 <label className="admin-field">
-                  <span className="admin-label">Марка картона</span>
-                  <select
-                    className="admin-select"
-                    value={board?.id ?? ""}
-                    onChange={(e) => updateCalc({ boardId: e.target.value })}
-                  >
-                    {db.boards.length === 0 ? (
-                      <option value="">— база пуста —</option>
-                    ) : null}
-                    {db.boards.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} · {formatNum(b.pricePerM2, 0)} ₽/м²
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="admin-field">
-                  <span className="admin-label">Формат листа</span>
+                  <span className="admin-label">Лист</span>
                   <select
                     className="admin-select"
                     value={calc.formatId}
@@ -735,39 +673,75 @@ export function CartonCalcClient() {
                     {db.formats.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
+                        {f.boardName ? ` · ${f.boardName}` : ""}
+                        {f.price > 0 ? ` · ${formatNum(f.price, 0)} ₽` : ""}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 {!format ? (
-                  <div className="cc-pair">
+                  <>
+                    <div className="cc-pair">
+                      <label className="admin-field">
+                        <span className="admin-label">Ширина, мм</span>
+                        <input
+                          className="admin-input"
+                          type="number"
+                          min={1}
+                          value={calc.customW}
+                          onChange={(e) =>
+                            updateCalc({ customW: parseNumber(e.target.value) })
+                          }
+                        />
+                      </label>
+                      <label className="admin-field">
+                        <span className="admin-label">Длина, мм</span>
+                        <input
+                          className="admin-input"
+                          type="number"
+                          min={1}
+                          value={calc.customL}
+                          onChange={(e) =>
+                            updateCalc({ customL: parseNumber(e.target.value) })
+                          }
+                        />
+                      </label>
+                    </div>
                     <label className="admin-field">
-                      <span className="admin-label">Ширина, мм</span>
+                      <span className="admin-label">Цена листа, ₽</span>
                       <input
                         className="admin-input"
                         type="number"
-                        min={1}
-                        value={calc.customW}
+                        min={0}
+                        step={0.5}
+                        value={calc.customPrice}
                         onChange={(e) =>
-                          updateCalc({ customW: parseNumber(e.target.value) })
+                          updateCalc({ customPrice: parseNumber(e.target.value) })
                         }
                       />
                     </label>
-                    <label className="admin-field">
-                      <span className="admin-label">Длина, мм</span>
-                      <input
-                        className="admin-input"
-                        type="number"
-                        min={1}
-                        value={calc.customL}
-                        onChange={(e) =>
-                          updateCalc({ customL: parseNumber(e.target.value) })
-                        }
-                      />
-                    </label>
-                  </div>
+                  </>
                 ) : null}
+
+                {/* Всё, что человек не вводит, — считается само. */}
+                <div className="cc-auto">
+                  <span className="admin-label">Считается автоматически</span>
+                  <div className="cc-stats cc-stats--compact">
+                    <Stat
+                      label="Площадь листа"
+                      value={`${formatNum(sheetArea, 3)} м²`}
+                    />
+                    <Stat
+                      label="Цена за м²"
+                      value={perM2 > 0 ? `${formatNum(perM2, 2)} ₽` : "—"}
+                    />
+                    <Stat
+                      label="Коробок с листа"
+                      value={perSheet > 0 ? formatInt(perSheet) : "—"}
+                    />
+                  </div>
+                </div>
 
                 <div className="cc-pair">
                   <label className="admin-field">
@@ -1040,15 +1014,12 @@ export function CartonCalcClient() {
                         value={formatMoney(sheetCost)}
                       />
                       <Stat
-                        label="Закупка листа"
-                        value={formatMoney(sheetPurchaseCost)}
+                        label="Площадь листа"
+                        value={`${formatNum(sheetArea, 3)} м²`}
                       />
                       <Stat
-                        label="Наценка"
-                        value={`${formatNum(
-                          sheetMarginPercent(sheetPurchaseCost, sheetCost),
-                          1,
-                        )} %`}
+                        label="Цена за м²"
+                        value={perM2 > 0 ? `${formatNum(perM2, 2)} ₽` : "—"}
                       />
                     </div>
 
@@ -1198,7 +1169,7 @@ export function CartonCalcClient() {
                   type="button"
                   className="admin-btn admin-btn--primary"
                   onClick={runFit}
-                  disabled={fitting || !rows.length || !board}
+                  disabled={fitting || !rows.length || !(perM2 > 0)}
                 >
                   {fitting ? (
                     <Loader2 size={15} className="cc-spin" aria-hidden="true" />
@@ -1275,114 +1246,6 @@ export function CartonCalcClient() {
 
       {tab === "base" ? (
         <div className="cc-grid">
-          <section className="admin-card">
-            <div className="admin-card__head">
-              <h2 className="admin-card__title">Марки картона</h2>
-              <button
-                type="button"
-                className="admin-btn admin-btn--sm"
-                onClick={addBoard}
-              >
-                <Plus size={13} aria-hidden="true" />
-                Добавить
-              </button>
-            </div>
-            <div className="admin-card__pad cc-base">
-              {db.boards.length === 0 ? (
-                <p className="admin-muted">База пуста.</p>
-              ) : (
-                <table className="admin-table cc-table">
-                  <thead>
-                    <tr>
-                      <th>Марка</th>
-                      <th>Гофра</th>
-                      <th>Слоёв</th>
-                      <th>Цена, ₽/м²</th>
-                      <th>Закупка, ₽/м²</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {db.boards.map((b) => (
-                      <tr key={b.id}>
-                        <td>
-                          <input
-                            className="admin-input"
-                            value={b.name}
-                            onChange={(e) =>
-                              updateBoard(b.id, { name: e.target.value })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="admin-input cc-input--sm"
-                            value={b.wave}
-                            onChange={(e) =>
-                              updateBoard(b.id, { wave: e.target.value })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="admin-input cc-input--sm"
-                            type="number"
-                            min={0}
-                            value={b.layers}
-                            onChange={(e) =>
-                              updateBoard(b.id, {
-                                layers: parseNumber(e.target.value),
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="admin-input cc-input--sm"
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={b.pricePerM2}
-                            onChange={(e) =>
-                              updateBoard(b.id, {
-                                pricePerM2: parseNumber(e.target.value),
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="admin-input cc-input--sm"
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={b.purchasePerM2}
-                            onChange={(e) =>
-                              updateBoard(b.id, {
-                                purchasePerM2: parseNumber(e.target.value),
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="admin-btn admin-btn--icon"
-                            onClick={() => removeBoard(b.id)}
-                            title="Удалить марку"
-                            aria-label={`Удалить ${b.name}`}
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </section>
-
           <section className="admin-card">
             <div className="admin-card__head">
               <h2 className="admin-card__title">Штанцформы</h2>
@@ -1473,7 +1336,7 @@ export function CartonCalcClient() {
 
           <section className="admin-card">
             <div className="admin-card__head">
-              <h2 className="admin-card__title">Форматы листа</h2>
+              <h2 className="admin-card__title">Листы</h2>
               <button
                 type="button"
                 className="admin-btn admin-btn--sm"
@@ -1491,11 +1354,12 @@ export function CartonCalcClient() {
                   <thead>
                     <tr>
                       <th>Название</th>
+                      <th>Марка</th>
                       <th>Ширина, мм</th>
                       <th>Длина, мм</th>
+                      <th>Цена листа, ₽</th>
                       <th>Площадь, м²</th>
-                      <th>Закупка, ₽</th>
-                      <th>Цена, ₽</th>
+                      <th>Цена, ₽/м²</th>
                       <th />
                     </tr>
                   </thead>
@@ -1508,6 +1372,16 @@ export function CartonCalcClient() {
                             value={f.name}
                             onChange={(e) =>
                               updateFormat(f.id, { name: e.target.value })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="admin-input cc-input--sm"
+                            value={f.boardName}
+                            placeholder="Т22 B"
+                            onChange={(e) =>
+                              updateFormat(f.id, { boardName: e.target.value })
                             }
                           />
                         </td>
@@ -1538,40 +1412,21 @@ export function CartonCalcClient() {
                             className="admin-input cc-input--sm"
                             type="number"
                             min={0}
-                            step="0.001"
-                            value={Number(f.areaM2.toFixed(3))}
-                            onChange={(e) =>
-                              updateFormat(f.id, {
-                                areaM2: parseNumber(e.target.value),
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="admin-input cc-input--sm"
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={f.purchasePrice}
-                            onChange={(e) =>
-                              updateFormat(f.id, {
-                                purchasePrice: parseNumber(e.target.value),
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="admin-input cc-input--sm"
-                            type="number"
-                            min={0}
                             step="0.01"
                             value={f.price}
                             onChange={(e) =>
                               updateFormat(f.id, { price: parseNumber(e.target.value) })
                             }
                           />
+                        </td>
+                        {/* Дальше — только считается, руками не вводим. */}
+                        <td className="cc-cell--auto">
+                          {formatNum(formatAreaM2(f), 3)}
+                        </td>
+                        <td className="cc-cell--auto">
+                          {formatPricePerM2(f) > 0
+                            ? formatNum(formatPricePerM2(f), 2)
+                            : "—"}
                         </td>
                         <td>
                           <button
@@ -1609,17 +1464,13 @@ export function CartonCalcClient() {
               {storage ? (
                 <p className="admin-muted cc-note">
                   {storage === "tables"
-                    ? "На сервере база лежит в отдельных таблицах: марки картона, штанцформы и форматы листа."
+                    ? "На сервере база лежит в отдельных таблицах: листы и штанцформы."
                     : "На сервере база пока лежит одной записью в настройках. Выполните миграцию supabase/migration_carton_calc.sql — база переедет в отдельные таблицы."}
                 </p>
               ) : null}
               <div className="cc-stats cc-stats--compact">
-                <Stat
-                  label="Марок картона"
-                  value={formatInt(db.boards.length)}
-                />
+                <Stat label="Листов" value={formatInt(db.formats.length)} />
                 <Stat label="Штанцформ" value={formatInt(db.dies.length)} />
-                <Stat label="Форматов листа" value={formatInt(db.formats.length)} />
               </div>
               <div className="cc-actions">
                 <button
@@ -1666,7 +1517,7 @@ export function CartonCalcClient() {
             </div>
             <div className="admin-card__pad cc-fields">
               <p className="admin-muted">
-                JSON-файл со всей базой: марки картона, штанцформы и форматы
+                JSON-файл со всей базой: штанцформы и листы
                 листа. Импорт заменяет текущую базу целиком.
               </p>
               <div className="cc-actions">
