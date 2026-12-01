@@ -18,6 +18,7 @@ import {
   Copy,
   Loader2,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Sparkles,
@@ -30,7 +31,9 @@ import {
   type PickerProduct,
 } from "@/components/admin/ProductPicker";
 import { ModalPortal } from "@/components/admin/ModalPortal";
+import { ProductionPlanSheet } from "@/components/admin/ProductionPlanSheet";
 import { useEscapeClose } from "@/hooks/use-escape-close";
+import { buildProductionPlan } from "@/lib/production-plan";
 import {
   DEFAULT_ASSEMBLY_SURCHARGE_RUB,
   SELF_ASSEMBLY_SUPPLIER_NAME,
@@ -1446,6 +1449,8 @@ export function WarehouseAssemblies({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string>("");
   const [successNote, setSuccessNote] = useState<string>("");
+  /** Комплектация, по которой печатаем план на изготовление. */
+  const [planDoc, setPlanDoc] = useState<WarehouseAssembly | null>(null);
 
   useEffect(() => {
     setDocs(initialAssemblies);
@@ -1721,13 +1726,25 @@ export function WarehouseAssemblies({
                           : ""
                       })`
                   )
-                  .join(", ")}`
+                  .join(", ")}. План на изготовление для работника — кнопка «План» в строке ниже`
               );
               window.setTimeout(() => setSuccessNote(""), 6500);
               router.refresh();
             }}
           />
         </div>
+      )}
+
+      {/* План на изготовление. Рендерим порталом в <body>: внутри
+          .admin-main бланк скрывало бы правило печати, и на бумагу
+          ушёл бы интерфейс админки. */}
+      {planDoc && (
+        <ModalPortal>
+          <ProductionPlanSheet
+            plan={buildProductionPlan(planDoc)}
+            onDone={() => setPlanDoc(null)}
+          />
+        </ModalPortal>
       )}
 
       {/* Фильтры и журнал проведённых комплектаций */}
@@ -1958,6 +1975,18 @@ export function WarehouseAssemblies({
                             alignItems: "center",
                           }}
                         >
+                          {!isCancelled && doc.kind === "assembly" && (
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn--ghost admin-btn--sm"
+                              onClick={() => setPlanDoc(doc)}
+                              disabled={busyId === doc.id}
+                              title="План на изготовление для работника (печать)"
+                            >
+                              <Printer size={13} />
+                              План
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="admin-btn admin-btn--ghost admin-btn--sm"
