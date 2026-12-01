@@ -191,6 +191,12 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavCatalogItem[] = [
   { id: "price-list", suffix: "/price-list", label: "Прайс-лист", icon: "file-spreadsheet" },
   { id: "door-sign", suffix: "/door-sign", label: "Табличка на дверь", icon: "door-open" },
   { id: "box-finder", suffix: "/box-finder", label: "Подбор коробки", icon: "ruler" },
+  {
+    id: "carton-calc",
+    suffix: "/carton-calc",
+    label: "Калькулятор картона",
+    icon: "calculator",
+  },
   { id: "database", suffix: "/database", label: "База Данных", icon: "database" },
   { id: "settings", suffix: "/settings", label: "Настройки", icon: "settings" },
 ];
@@ -289,6 +295,26 @@ export function sanitizeNavLayout(
   const usedItems = new Set<string>();
   const groupsRaw = Array.isArray(obj.groups) ? obj.groups : [];
 
+  // Какие вкладки вообще упомянуты в сохранённой раскладке: и в группах,
+  // и в корневом списке. Их положение уважаем как есть.
+  const mentionedItems = new Set<string>();
+  for (const entry of groupsRaw) {
+    if (!entry || typeof entry !== "object") continue;
+    const group = entry as Record<string, unknown>;
+    if (!Array.isArray(group.itemIds)) continue;
+    for (const itemId of group.itemIds) {
+      if (typeof itemId === "string") mentionedItems.add(itemId);
+    }
+  }
+  const orderRaw = Array.isArray(obj.order) ? obj.order : [];
+  for (const entry of orderRaw) {
+    if (!entry || typeof entry !== "object") continue;
+    const node = entry as Record<string, unknown>;
+    if (node.type === "item" && typeof node.id === "string") {
+      mentionedItems.add(node.id);
+    }
+  }
+
   for (const entry of groupsRaw) {
     if (groups.length >= MAX_GROUPS) break;
     if (!entry || typeof entry !== "object") continue;
@@ -313,10 +339,25 @@ export function sanitizeNavLayout(
     });
   }
 
+  // Вкладки, которых в сохранённой раскладке ещё не было (появились
+  // после того, как человек настроил меню), кладём в свою группу по
+  // умолчанию — чтобы, например, «Калькулятор картона» сразу появился
+  // в «Инструментах», а не отдельной строкой в конце меню.
+  // Вкладки, которые в раскладке упомянуты (пользователь сам поставил
+  // их в корень или в другую группу), не трогаем.
+  for (const id of allowedItemIds) {
+    if (usedItems.has(id) || mentionedItems.has(id)) continue;
+    const groupId = ADMIN_NAV_DEFAULT_GROUP[id];
+    if (!groupId) continue;
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) continue;
+    group.itemIds.push(id);
+    usedItems.add(id);
+  }
+
   const groupIds = new Set(groups.map((group) => group.id));
   const order: AdminNavOrderNode[] = [];
   const seenOrder = new Set<string>();
-  const orderRaw = Array.isArray(obj.order) ? obj.order : [];
 
   for (const entry of orderRaw) {
     if (!entry || typeof entry !== "object") continue;
@@ -368,6 +409,17 @@ export function sanitizeNavLayout(
   };
 }
 
+/**
+ * Группа, в которую вкладка попадает по умолчанию.
+ *
+ * Нужна для новых вкладок: у человека уже сохранена личная раскладка
+ * меню, и без этой карты новая вкладка выпала бы отдельной строкой в
+ * конце меню, мимо своей группы («Инструменты»).
+ */
+export const ADMIN_NAV_DEFAULT_GROUP: Record<string, string> = {
+  "carton-calc": "g_tools",
+};
+
 /** Готовые группы «по смыслу». Пустые для текущей роли не попадают в меню. */
 export function presetNavLayout(allowedItemIds: readonly string[]): AdminNavLayout {
   const allowed = new Set(allowedItemIds);
@@ -403,6 +455,7 @@ export function presetNavLayout(allowedItemIds: readonly string[]): AdminNavLayo
         "price-list",
         "door-sign",
         "box-finder",
+        "carton-calc",
       ],
     },
     {
