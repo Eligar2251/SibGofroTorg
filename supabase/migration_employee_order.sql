@@ -60,13 +60,19 @@ BEGIN
   FROM numbered
   WHERE e.id = numbered.id;
 
+  -- Метку пишем только key и value: колонки updated_at в старой базе
+  -- может не быть, а метка без неё работает ничуть не хуже. И падать
+  -- из-за метки нельзя — перенос номеров важнее.
   IF to_regclass('public.settings') IS NOT NULL THEN
-    INSERT INTO settings (key, value, updated_at)
-    VALUES (
-      'employee_order_migrated_at',
-      to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
-      NOW()
-    )
-    ON CONFLICT (key) DO NOTHING;
+    BEGIN
+      INSERT INTO settings (key, value)
+      VALUES (
+        'employee_order_migrated_at',
+        to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+      )
+      ON CONFLICT DO NOTHING;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE NOTICE 'Порядок сотрудников: метку поставить не удалось — %', SQLERRM;
+    END;
   END IF;
 END $$;

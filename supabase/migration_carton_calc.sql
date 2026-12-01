@@ -56,6 +56,31 @@
 -- умолчанию.
 -- =========================================================
 
+-- ── 0. Страховка: функция триггера ──────────────────────────────────
+-- Триггеры ниже зовут update_updated_at_column(). В базе, собранной из
+-- старой схемы, этой функции может не оказаться — тогда ошибка на
+-- CREATE TRIGGER откатывала бы весь скрипт и таблицы не появлялись бы
+-- вовсе. Поэтому функцию создаём, если её нет.
+DO $guard$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'update_updated_at_column'
+  ) THEN
+    CREATE FUNCTION public.update_updated_at_column()
+    RETURNS TRIGGER AS $fn$
+    BEGIN
+      NEW.updated_at = NOW();
+      RETURN NEW;
+    END;
+    $fn$ LANGUAGE plpgsql;
+    RAISE NOTICE 'Калькулятор картона: создана функция update_updated_at_column()';
+  END IF;
+END
+$guard$;
+
 -- ── 1. Штанцформы (габариты заготовок) ─────────────────────────────
 CREATE TABLE IF NOT EXISTS carton_calc_dies (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -119,6 +144,10 @@ ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS board_name TEXT NOT NULL
 ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS price NUMERIC(14,2);
 ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS price_per_m2 NUMERIC(12,4) NOT NULL DEFAULT 0;
 ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS area_m2 NUMERIC(12,6) NOT NULL DEFAULT 0;
+-- Колонки, без которых не отработал бы перенос из settings.
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS name TEXT;
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS w_mm NUMERIC(10,2);
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS l_mm NUMERIC(10,2);
 -- Закупочная цена листа больше не используется: человек задаёт цену
 -- за лист, а всё остальное считается.
 ALTER TABLE carton_calc_sheets DROP COLUMN IF EXISTS purchase_price;
@@ -135,7 +164,9 @@ ALTER TABLE carton_calc_sheets ENABLE ROW LEVEL SECURITY;
 -- ── 3. Таблица марок картона больше не нужна ────────────────────────
 -- Марка картона теперь живёт в строке листа (board_name).
 -- Старую таблицу убираем, чтобы её данные не выглядели как рабочие.
-DROP TABLE IF EXISTS carton_calc_boards;
+-- CASCADE нужен, чтобы убрать таблицу, на которую ссылаются чужие
+-- внешние ключи: без него DROP падал бы и откатывал весь скрипт.
+DROP TABLE IF EXISTS carton_calc_boards CASCADE;
 
 -- ── 4. Перенос старой базы из settings ──────────────────────────────
 -- Старая база — одна запись settings['carton_calc_database'] с JSON:
@@ -182,13 +213,17 @@ BEGIN
   IF EXISTS (SELECT 1 FROM carton_calc_dies)
      OR EXISTS (SELECT 1 FROM carton_calc_sheets) THEN
     RAISE NOTICE 'Калькулятор картона: таблицы не пусты — перенос пропущен';
-    INSERT INTO settings (key, value, updated_at)
-      VALUES ('carton_calc_migrated_v2_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
-      ON CONFLICT (key) DO NOTHING;
+    BEGIN
+      INSERT INTO settings (key, value)
+        VALUES ('carton_calc_migrated_v2_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'))
+        ON CONFLICT DO NOTHING;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE NOTICE 'Калькулятор картона: метку переноса поставить не удалось — %', SQLERRM;
+    END;
     RETURN;
   END IF;
 
-  SELECT value INTO raw FROM settings WHERE key = 'carton_calc_database';
+  SELECT value INTO raw FROM settings WHERE key = 'carton_calc_database' LIMIT 1;
 
   -- Разбираем старый JSON. Если он битый или его нет — просто
   -- переносим пустоту: лучше пустые таблицы, чем сорванная миграция.
@@ -285,9 +320,15 @@ BEGIN
   END IF;  -- конец «если старый JSON разобран»
 
   -- Метка: перенос выполнен, повторный запуск ничего не добавит.
-  INSERT INTO settings (key, value, updated_at)
-    VALUES ('carton_calc_migrated_v2_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
-    ON CONFLICT (key) DO NOTHING;
+  -- Пишем только key и value: колонки updated_at в старой базе может
+  -- не быть, а метка без неё работает ничуть не хуже.
+  BEGIN
+    INSERT INTO settings (key, value)
+      VALUES ('carton_calc_migrated_v2_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'))
+      ON CONFLICT DO NOTHING;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Калькулятор картона: метку переноса поставить не удалось — %', SQLERRM;
+  END;
 
   SELECT COUNT(*) INTO n FROM carton_calc_sheets;
   RAISE NOTICE 'Калькулятор картона: перенесено из settings — листов %, штанцформ %',
@@ -323,3 +364,21 @@ WHERE area_m2 IS DISTINCT FROM (w_mm * l_mm) / 1000000.0
 --
 -- Метка carton_calc_migrated_v2_at: по ней видно, что перенос уже
 -- выполнялся, и повторный запуск миграции ничего не добавит в таблицы.
+
+-- ── 7. Итог: что получилось ──────────────────────────────────────────
+-- Эти сообщения видны в выводе SQL Editor — сразу понятно, что миграция
+-- отработала и сколько данных перенесено.
+DO $report$
+DECLARE
+  dies_count INTEGER := 0;
+  sheets_count INTEGER := 0;
+BEGIN
+  IF to_regclass('public.carton_calc_dies') IS NOT NULL THEN
+    SELECT COUNT(*) INTO dies_count FROM carton_calc_dies;
+  END IF;
+  IF to_regclass('public.carton_calc_sheets') IS NOT NULL THEN
+    SELECT COUNT(*) INTO sheets_count FROM carton_calc_sheets;
+  END IF;
+  RAISE NOTICE 'Калькулятор картона готов: штанцформ %, листов %', dies_count, sheets_count;
+END
+$report$;

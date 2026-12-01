@@ -247,9 +247,25 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
-async function freshDb() {
+/**
+ * Совсем старая база: настройки без updated_at и без первичного ключа.
+ * Из-за этого миграция падала целиком и номера строк не проставлялись.
+ */
+const ODD_SCHEMA = `
+CREATE TABLE IF NOT EXISTS employees (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT,
+  value TEXT
+);
+`;
+
+async function freshDb(base = OLD_SCHEMA) {
   const db = await PGlite.create();
-  await db.exec(OLD_SCHEMA);
+  await db.exec(base);
   return db;
 }
 
@@ -317,5 +333,30 @@ test("после миграции в базе есть колонка sort_order
   );
   assert.equal(res.rows.length, 1);
   assert.equal(res.rows[0].is_nullable, "NO");
+  await db.close();
+});
+
+test("миграция порядка работает на базе с нестандартной таблицей settings", async () => {
+  const db = await freshDb(ODD_SCHEMA);
+  await seedEmployeeRows(db);
+  await applyMigration(db);
+  const map = await orderMap(db);
+  assert.equal(map["11111111-1111-1111-1111-111111111111"], 1);
+  assert.equal(map["33333333-3333-3333-3333-333333333333"], 3);
+  await db.close();
+});
+
+test("миграция порядка работает на базе вовсе без таблицы settings", async () => {
+  const db = await freshDb(`
+    CREATE TABLE IF NOT EXISTS employees (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+  await seedEmployeeRows(db);
+  await applyMigration(db);
+  const map = await orderMap(db);
+  assert.equal(map["11111111-1111-1111-1111-111111111111"], 1);
   await db.close();
 });
