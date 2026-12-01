@@ -1,27 +1,28 @@
 -- =========================================================
--- Миграция: КАЛЬКУЛЯТОР ГОФРОКАРТОНА — БАЗА МАРОК, ШТАНЦФОРМ И ЛИСТОВ
+-- Миграция: КАЛЬКУЛЯТОР ГОФРОКАРТОНА — ЛИСТЫ И ШТАНЦФОРМЫ
 --
 -- Калькулятор гофрокартона (админка → «Инструменты» → «Калькулятор
--- картона», /carton-calc) хранит базу в трёх таблицах:
+-- картона», /carton-calc) хранит базу в двух таблицах:
 --
---  1. carton_calc_boards  — МАРКИ КАРТОНА: название, цена за м²,
---     закупочная цена за м², гофра, число слоёв, толщина.
---     Закупочная цена нужна, чтобы считать себестоимость коробки и
---     наценку, а не только продажную цену за м².
---
---  2. carton_calc_dies    — ШТАНЦФОРМЫ: название и габарит заготовки
+--  1. carton_calc_dies   — ШТАНЦФОРМЫ: название и габарит заготовки
 --     (A×B, мм). Ровно то, что сохраняет человек: «Коробка 300×200».
 --
---  3. carton_calc_sheets  — ФОРМАТЫ ЛИСТА: название, габарит (W×L, мм)
---     и площадь в м². Площадь — производная (W×L/1e6), но она хранится
---     явно: в бэкапах её видно своими глазами, и по ней сверяют, что
---     лист изготовлен правильно. В базе также лежат закупочная и
---     продажная цены листа — их можно задать вручную, если цена за
---     м² не совпадает с фактической (акция, отходы, разные марки).
+--  2. carton_calc_sheets — ЛИСТЫ: название, марка картона, габарит
+--     (W×L, мм) и цена за лист.
 --
--- Все три таблицы — справочники: их набор небольшой, он меняется
--- редко, но должен быть один на всю компанию (а не в браузере у
--- каждого), иначе два менеджера посчитают одну коробку по-разному.
+-- ЧЕЛОВЕК ВВОДИТ ТОЛЬКО: название, марку, габарит и цену за лист.
+-- Всё остальное считается само:
+--   площадь листа  = W × L / 1e6
+--   цена за м²     = цена листа ÷ площадь листа
+--   коробок с листа= раскладка заготовок по габариту
+-- Площадь и цена за м² хранятся в базе как производные — сервер
+-- пересчитывает их при каждой записи, поэтому в базе они всегда
+-- соответствуют габариту и цене и не могут «разъехаться».
+--
+-- ОТДЕЛЬНОЙ ТАБЛИЦЫ «МАРКИ КАРТОНА» НЕТ. Марка живёт прямо в строке
+-- листа: «Т32 BC». Иначе цена за м² лежала бы в одном месте, а цена
+-- за лист — в другом, и они расходились бы. Марку при желании можно
+-- вбить один раз в строке листа, а дальше она просто подписана.
 --
 -- ПРАВА
 -- Пишем только серверные маршруты через service_role (getAdminDb),
@@ -30,57 +31,32 @@
 -- любому посетителю, поэтому таблицы не должны быть доступны через
 -- PostgREST.
 --
--- ИДЕМПОТЕНТНО: можно запускать повторно — таблицы создаются через
--- IF NOT EXISTS, а перенос старых данных выполняется один раз (метка
--- carton_calc_migrated_at + проверка «таблицы не пусты»). Повторный
--- запуск ничего не дублирует.
--- Запуск: Supabase → SQL Editor → вставить целиком → Run.
+-- ИДЕМПОТЕНТНО: можно запускать повторно.
+--   • таблицы создаются через IF NOT EXISTS;
+--   • недостающие колонки добавляются через ADD COLUMN IF NOT EXISTS;
+--   • перенос старых данных выполняется один раз (метка
+--     carton_calc_migrated_v2_at + проверка «таблицы не пусты»).
+-- Повторный запуск ничего не дублирует.
+--
+-- ЗАПУСК: Supabase → SQL Editor → вставить целиком → Run.
 --
 -- ПЕРЕНОС СТАРЫХ ДАННЫХ
 -- До этой миграции база калькулятора лежала одной записью в settings
 -- под ключом carton_calc_database (JSON). Здесь она переносится в
 -- таблицы: справочники становятся настоящими строками, по которым
--- можно фильтровать и считать отчёты. Если записи в settings нет или
--- она битая — переносим пустоту, таблицы остаются пустыми, а
--- калькулятор подставит свои значения по умолчанию.
+-- можно фильтровать и считать отчёты.
+--
+-- Перенос умеет и старую форму базы (с марками картона отдельно):
+-- если у листа нет своей цены, а его марка есть среди старых марок,
+-- цена листа считается как «цена за м² × площадь листа». Так ничего
+-- не теряется при переезде со старой схемы.
+--
+-- Если записи в settings нет или она битая — переносим пустоту,
+-- таблицы остаются пустыми, а калькулятор подставит значения по
+-- умолчанию.
 -- =========================================================
 
--- ── 1. Марки картона ─────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS carton_calc_boards (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
-  -- марка: «Т22 B», «Т23 C» …
-  name TEXT NOT NULL,
-  -- цена продажи за 1 м², ₽
-  price_per_m2 NUMERIC(12,2) NOT NULL DEFAULT 0,
-  -- закупочная цена за 1 м², ₽ (для себестоимости и наценки)
-  purchase_per_m2 NUMERIC(12,2) NOT NULL DEFAULT 0,
-  -- тип гофры: B, C, E, BC …
-  wave TEXT NOT NULL DEFAULT '',
-  -- число слоёв: 3, 5 …
-  layers INTEGER NOT NULL DEFAULT 0,
-  -- толщина, мм (для справки)
-  thickness_mm NUMERIC(8,2),
-
-  -- порядок в справочнике и пометка «видно в списке»
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  note TEXT,
-
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_carton_calc_boards_order
-  ON carton_calc_boards (sort_order, name);
-
-DROP TRIGGER IF EXISTS trg_carton_calc_boards_updated ON carton_calc_boards;
-CREATE TRIGGER trg_carton_calc_boards_updated BEFORE UPDATE ON carton_calc_boards
-  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-ALTER TABLE carton_calc_boards ENABLE ROW LEVEL SECURITY;
-
--- ── 2. Штанцформы (габариты заготовок) ─────────────────────────────
+-- ── 1. Штанцформы (габариты заготовок) ─────────────────────────────
 CREATE TABLE IF NOT EXISTS carton_calc_dies (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
@@ -108,24 +84,26 @@ CREATE TRIGGER trg_carton_calc_dies_updated BEFORE UPDATE ON carton_calc_dies
 
 ALTER TABLE carton_calc_dies ENABLE ROW LEVEL SECURITY;
 
--- ── 3. Форматы листа ────────────────────────────────────────────────
+-- ── 2. Листы ────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS carton_calc_sheets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
   -- название: «1200×800», «2050×1200» …
   name TEXT NOT NULL,
+  -- марка картона: «Т22 B», «Т32 BC» (справочно: как подписать лист)
+  board_name TEXT NOT NULL DEFAULT '',
   -- ширина листа, мм
   w_mm NUMERIC(10,2) NOT NULL CHECK (w_mm > 0),
   -- длина листа, мм
   l_mm NUMERIC(10,2) NOT NULL CHECK (l_mm > 0),
-  -- площадь листа, м² (W×L/1e6; заполняется при записи)
+
+  -- ПРОИЗВОДНЫЕ ВЕЛИЧИНЫ. Их пересчитывает сервер при записи.
+  -- площадь листа, м² (W×L/1e6)
   area_m2 NUMERIC(12,6) NOT NULL DEFAULT 0,
-  -- закупочная цена листа, ₽ (0 — считать из марки картона)
-  purchase_price NUMERIC(14,2),
-  -- продажная цена листа, ₽ (0 — считать из марки картона)
+  -- цена за 1 м², ₽ (цена листа ÷ площадь)
+  price_per_m2 NUMERIC(12,4) NOT NULL DEFAULT 0,
+  -- ЦЕНА ЗА ЛИСТ, ₽ — единственное, что вводит человек
   price NUMERIC(14,2),
-  -- марка картона по умолчанию для этого формата (справочно)
-  board_name TEXT,
 
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -134,6 +112,16 @@ CREATE TABLE IF NOT EXISTS carton_calc_sheets (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Таблица могла остаться от прошлой версии миграции: там были
+-- закупочная цена листа и не было цены за м². Доводим структуру.
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS board_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS price NUMERIC(14,2);
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS price_per_m2 NUMERIC(12,4) NOT NULL DEFAULT 0;
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS area_m2 NUMERIC(12,6) NOT NULL DEFAULT 0;
+-- Закупочная цена листа больше не используется: человек задаёт цену
+-- за лист, а всё остальное считается.
+ALTER TABLE carton_calc_sheets DROP COLUMN IF EXISTS purchase_price;
 
 CREATE INDEX IF NOT EXISTS idx_carton_calc_sheets_order
   ON carton_calc_sheets (sort_order, name);
@@ -144,9 +132,14 @@ CREATE TRIGGER trg_carton_calc_sheets_updated BEFORE UPDATE ON carton_calc_sheet
 
 ALTER TABLE carton_calc_sheets ENABLE ROW LEVEL SECURITY;
 
+-- ── 3. Таблица марок картона больше не нужна ────────────────────────
+-- Марка картона теперь живёт в строке листа (board_name).
+-- Старую таблицу убираем, чтобы её данные не выглядели как рабочие.
+DROP TABLE IF EXISTS carton_calc_boards;
+
 -- ── 4. Перенос старой базы из settings ──────────────────────────────
 -- Старая база — одна запись settings['carton_calc_database'] с JSON:
---   {"version":1,"boards":[...],"dies":[...],"formats":[...]}
+--   {"version":1,"dies":[...],"formats":[...]}
 -- Разбираем её на части и раскладываем по таблицам. Всё в одном
 -- DO-блоке: без него между SELECT и INSERT могла бы вклиниться
 -- чужая транзакция, и таблицы остались бы наполовину перенесёнными.
@@ -156,17 +149,19 @@ ALTER TABLE carton_calc_sheets ENABLE ROW LEVEL SECURITY;
 -- когда значение действительно похоже на число.
 --
 -- ПОВТОРНЫЙ ЗАПУСК БЕЗОПАСЕН. Перенос делается один раз:
---   1) в settings ставится метка carton_calc_migrated_at;
+--   1) в settings ставится метка carton_calc_migrated_v2_at;
 --   2) если таблицы уже не пусты, перенос не выполняется вовсе.
--- Без этих проверок повторный запуск добавил бы те же марки, штанцформы
--- и листы второй раз — база удваивалась бы с каждым запуском.
+-- Без этих проверок повторный запуск добавил бы те же штанцформы и
+-- листы второй раз — база удваивалась бы с каждым запуском.
 DO $carton_calc$
 DECLARE
   raw TEXT;
   doc JSONB;
   item JSONB;
+  board_prices JSONB := '{}'::jsonb;
   w NUMERIC;
   l NUMERIC;
+  price NUMERIC;
   n INTEGER;
 BEGIN
   -- Нет таблицы settings — переносить нечего.
@@ -175,7 +170,7 @@ BEGIN
   END IF;
 
   -- Перенос уже выполнялся — второй раз не повторяем.
-  IF EXISTS (SELECT 1 FROM settings WHERE key = 'carton_calc_migrated_at') THEN
+  IF EXISTS (SELECT 1 FROM settings WHERE key = 'carton_calc_migrated_v2_at') THEN
     RAISE NOTICE 'Калькулятор картона: перенос уже выполнялся — пропускаем';
     RETURN;
   END IF;
@@ -184,12 +179,11 @@ BEGIN
   -- её заполнили вручную. В любом случае повторный перенос только
   -- продублировал бы записи. Метку всё равно ставим, чтобы следующий
   -- запуск тоже ничего не делал.
-  IF EXISTS (SELECT 1 FROM carton_calc_boards)
-     OR EXISTS (SELECT 1 FROM carton_calc_dies)
+  IF EXISTS (SELECT 1 FROM carton_calc_dies)
      OR EXISTS (SELECT 1 FROM carton_calc_sheets) THEN
     RAISE NOTICE 'Калькулятор картона: таблицы не пусты — перенос пропущен';
     INSERT INTO settings (key, value, updated_at)
-      VALUES ('carton_calc_migrated_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
+      VALUES ('carton_calc_migrated_v2_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
       ON CONFLICT (key) DO NOTHING;
     RETURN;
   END IF;
@@ -206,24 +200,17 @@ BEGIN
 
   IF doc IS NOT NULL AND jsonb_typeof(doc) = 'object' THEN
 
-  -- марки картона
+  -- Цены марок картона из старой базы: имя → цена за м². Нужны, чтобы
+  -- листам без своей цены посчитать цену за лист.
   IF jsonb_typeof(doc->'boards') = 'array' THEN
     FOR item IN SELECT * FROM jsonb_array_elements(doc->'boards') LOOP
-      -- старая запись: {id,name,pricePerM2,wave,layers}
-      INSERT INTO carton_calc_boards
-        (name, price_per_m2, purchase_per_m2, wave, layers, sort_order, is_active)
-      VALUES (
-        COALESCE(NULLIF(item->>'name',''), 'Картон'),
-        CASE WHEN item->>'pricePerM2' ~ '^-?[0-9]+(\.[0-9]+)?$'
-             THEN (item->>'pricePerM2')::numeric ELSE 0 END,
-        CASE WHEN item->>'purchasePerM2' ~ '^-?[0-9]+(\.[0-9]+)?$'
-             THEN (item->>'purchasePerM2')::numeric ELSE 0 END,
-        COALESCE(item->>'wave',''),
-        CASE WHEN item->>'layers' ~ '^-?[0-9]+$'
-             THEN (item->>'layers')::int ELSE 0 END,
-        0,
-        TRUE
-      );
+      IF COALESCE(item->>'name','') <> '' THEN
+        board_prices := board_prices || jsonb_build_object(
+          item->>'name',
+          CASE WHEN item->>'pricePerM2' ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN (item->>'pricePerM2')::numeric ELSE 0 END
+        );
+      END IF;
     END LOOP;
   END IF;
 
@@ -251,10 +238,10 @@ BEGIN
     END LOOP;
   END IF;
 
-  -- форматы листа
+  -- листы
   IF jsonb_typeof(doc->'formats') = 'array' THEN
     FOR item IN SELECT * FROM jsonb_array_elements(doc->'formats') LOOP
-      -- старая запись: {id,name,w,l,areaM2,purchasePrice,price,boardName}
+      -- старая запись: {id,name,boardName,w,l,price}
       w := CASE WHEN item->>'w' ~ '^-?[0-9]+(\.[0-9]+)?$'
                 THEN (item->>'w')::numeric ELSE 0 END;
       l := CASE WHEN item->>'l' ~ '^-?[0-9]+(\.[0-9]+)?$'
@@ -262,18 +249,33 @@ BEGIN
       IF w <= 0 OR l <= 0 THEN
         CONTINUE;
       END IF;
+
+      -- Цена листа: своя, а если её нет (0 — значит «не задана») —
+      -- из марки картона (цена за м² × площадь листа). Так листы со
+      -- старой схемы получают цену и не остаются с нулями.
+      price := CASE WHEN item->>'price' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                     AND (item->>'price')::numeric > 0
+                    THEN (item->>'price')::numeric ELSE NULL END;
+      IF price IS NULL THEN
+        price := CASE
+          WHEN COALESCE(board_prices ->> COALESCE(item->>'boardName',''), '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+          THEN (board_prices ->> COALESCE(item->>'boardName',''))::numeric
+                * (w * l) / 1000000.0
+          ELSE NULL
+        END;
+      END IF;
+
       INSERT INTO carton_calc_sheets
-        (name, w_mm, l_mm, area_m2, purchase_price, price, board_name, sort_order, is_active)
+        (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, sort_order, is_active)
       VALUES (
         COALESCE(NULLIF(item->>'name',''), w::text || '×' || l::text),
+        COALESCE(item->>'boardName',''),
         w,
         l,
         (w * l) / 1000000.0,
-        CASE WHEN item->>'purchasePrice' ~ '^-?[0-9]+(\.[0-9]+)?$'
-             THEN (item->>'purchasePrice')::numeric ELSE NULL END,
-        CASE WHEN item->>'price' ~ '^-?[0-9]+(\.[0-9]+)?$'
-             THEN (item->>'price')::numeric ELSE NULL END,
-        NULLIF(item->>'boardName',''),
+        CASE WHEN price IS NOT NULL AND (w * l) > 0
+             THEN price / ((w * l) / 1000000.0) ELSE 0 END,
+        price,
         0,
         TRUE
       );
@@ -284,23 +286,40 @@ BEGIN
 
   -- Метка: перенос выполнен, повторный запуск ничего не добавит.
   INSERT INTO settings (key, value, updated_at)
-    VALUES ('carton_calc_migrated_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
+    VALUES ('carton_calc_migrated_v2_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'), NOW())
     ON CONFLICT (key) DO NOTHING;
 
-  SELECT COUNT(*) INTO n FROM carton_calc_boards;
-  RAISE NOTICE 'Калькулятор картона: перенесено из settings — марок %, штанцформ %, листов %',
+  SELECT COUNT(*) INTO n FROM carton_calc_sheets;
+  RAISE NOTICE 'Калькулятор картона: перенесено из settings — листов %, штанцформ %',
     n,
-    (SELECT COUNT(*) FROM carton_calc_dies),
-    (SELECT COUNT(*) FROM carton_calc_sheets);
+    (SELECT COUNT(*) FROM carton_calc_dies);
 END
 $carton_calc$;
 
--- ── 5. Старый ключ больше не нужен ──────────────────────────────────
+-- ── 5. Производные величины пересчитываем ─────────────────────────
+-- Площадь и цена за м² считаются сервером при записи, но если строки
+-- появились иначе (перенос, правка в SQL Editor) — приводим их в
+-- соответствие сейчас.
+UPDATE carton_calc_sheets
+SET area_m2 = (w_mm * l_mm) / 1000000.0,
+    price_per_m2 = CASE
+      WHEN (w_mm * l_mm) > 0 AND price IS NOT NULL AND price > 0
+      THEN price / ((w_mm * l_mm) / 1000000.0)
+      ELSE 0
+    END
+WHERE area_m2 IS DISTINCT FROM (w_mm * l_mm) / 1000000.0
+   OR price_per_m2 IS DISTINCT FROM (
+        CASE
+          WHEN (w_mm * l_mm) > 0 AND price IS NOT NULL AND price > 0
+          THEN price / ((w_mm * l_mm) / 1000000.0)
+          ELSE 0
+        END);
+
+-- ── 6. Старая запись в settings ─────────────────────────────────────
 -- Запись settings['carton_calc_database'] оставляем: она не мешает
 -- (калькулятор читает таблицы), но и не удаляется — на случай отката,
 -- когда таблицы пришлось бы пересоздавать. Страница калькулятора
 -- перестаёт в неё писать сразу после применения миграции.
 --
--- Вторая запись — метка carton_calc_migrated_at: по ней видно, что
--- перенос уже выполнялся, и повторный запуск миграции ничего не
--- добавит в таблицы.
+-- Метка carton_calc_migrated_v2_at: по ней видно, что перенос уже
+-- выполнялся, и повторный запуск миграции ничего не добавит в таблицы.

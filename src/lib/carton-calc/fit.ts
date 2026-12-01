@@ -13,8 +13,8 @@
 
 import { gridLayout } from "./layout";
 import { maxOnSheet, nestDies, type NestDie } from "./nesting";
-import { pricePerM2, sheetPrice } from "./pricing";
-import type { CartonBoard, CartonDie } from "./types";
+import { sheetPrice } from "./pricing";
+import type { CartonDie } from "./types";
 
 /** Штанцформа для перебора: габарит и сколько её класть. */
 export type FitDie = CartonDie;
@@ -39,8 +39,14 @@ export interface SheetFitOption {
 
 /** Параметры перебора. */
 export interface SheetFitParams {
-  /** Марка картона — из неё берётся цена за м². */
-  board: Pick<CartonBoard, "pricePerM2">;
+  /**
+   * Цена за 1 м², ₽.
+   *
+   * Берётся из выбранного листа: человек задаёт цену за лист, а цена
+   * за м² считается (цена листа ÷ площадь). Дальше перебор размеров
+   * считает цену каждого варианта от неё.
+   */
+  pricePerM2: number;
   /** Штанцформы, которые кладутся на лист (одна или несколько). */
   dies: FitDie[];
   /** Зазор между заготовками, мм. */
@@ -67,13 +73,21 @@ export interface SheetFitParams {
  * чтобы найти варианты, где лист чуть меньше, а коробок столько же.
  */
 export function findSheetFits(params: SheetFitParams): SheetFitOption[] {
-  const { board, dies, gap, edge, allowRotation, minSide, maxSide, step, limit } =
-    params;
+  const {
+    pricePerM2: perM2,
+    dies,
+    gap,
+    edge,
+    allowRotation,
+    minSide,
+    maxSide,
+    step,
+    limit,
+  } = params;
 
   const active = dies.filter((die) => die.a > 0 && die.b > 0);
   if (!active.length) return [];
 
-  const perM2 = pricePerM2(board);
   const sides = new Set<number>();
   for (const die of active) {
     sides.add(Math.round(die.a));

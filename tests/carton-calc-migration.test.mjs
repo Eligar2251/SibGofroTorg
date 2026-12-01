@@ -4,7 +4,7 @@
 //
 // Миграцию читает и применяет человек (SQL Editor), поэтому ошибка в
 // ней всплывает только на боевой базе. Здесь мы ловим заранее:
-//   • все три таблицы создаются и включают RLS;
+//   • обе таблицы создаются и включают RLS;
 //   • перенос из settings есть и разбирает старые ключи;
 //   • файл включён в сборку полной миграции.
 //
@@ -34,12 +34,8 @@ test("файл миграции существует", () => {
   assert.ok(sql.length > 500, "файл не должен быть пустым");
 });
 
-test("создаются все три таблицы справочников", () => {
-  for (const table of [
-    "carton_calc_boards",
-    "carton_calc_dies",
-    "carton_calc_sheets",
-  ]) {
+test("создаются обе таблицы справочников", () => {
+  for (const table of ["carton_calc_dies", "carton_calc_sheets"]) {
     assert.ok(
       sql.includes(`CREATE TABLE IF NOT EXISTS ${table}`),
       `должна создаваться таблица ${table}`,
@@ -48,11 +44,7 @@ test("создаются все три таблицы справочников",
 });
 
 test("на таблицах включён RLS без политик", () => {
-  for (const table of [
-    "carton_calc_boards",
-    "carton_calc_dies",
-    "carton_calc_sheets",
-  ]) {
+  for (const table of ["carton_calc_dies", "carton_calc_sheets"]) {
     assert.ok(
       sql.includes(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`),
       `на ${table} должен быть включён RLS`,
@@ -65,20 +57,17 @@ test("на таблицах включён RLS без политик", () => {
   );
 });
 
-test("марка картона хранит цену, закупку, гофру и слои", () => {
-  const block = sql.slice(
-    sql.indexOf("CREATE TABLE IF NOT EXISTS carton_calc_boards"),
-    sql.indexOf("CREATE INDEX IF NOT EXISTS idx_carton_calc_boards_order"),
+test("отдельной таблицы марок картона больше нет", () => {
+  // Марка картона живёт в строке листа: цена за м² и цена за лист
+  // лежали бы в разных местах и разошлись бы.
+  assert.ok(
+    !sql.includes("CREATE TABLE IF NOT EXISTS carton_calc_boards"),
+    "таблица марок картона не должна создаваться",
   );
-  for (const column of [
-    "name",
-    "price_per_m2",
-    "purchase_per_m2",
-    "wave",
-    "layers",
-  ]) {
-    assert.ok(block.includes(column), `в boards должна быть колонка ${column}`);
-  }
+  assert.ok(
+    sql.includes("DROP TABLE IF EXISTS carton_calc_boards;"),
+    "старую таблицу марок надо убрать",
+  );
 });
 
 test("штанцформа хранит название и габарит", () => {
@@ -94,21 +83,35 @@ test("штанцформа хранит название и габарит", () 
   assert.ok(block.includes("CHECK (b_mm > 0)"), "b_mm должен быть больше нуля");
 });
 
-test("формат листа хранит габарит, площадь и цены", () => {
+test("лист хранит название, марку, габарит и цену за лист", () => {
   const block = sql.slice(
     sql.indexOf("CREATE TABLE IF NOT EXISTS carton_calc_sheets"),
     sql.indexOf("CREATE INDEX IF NOT EXISTS idx_carton_calc_sheets_order"),
   );
-  for (const column of [
-    "name",
-    "w_mm",
-    "l_mm",
-    "area_m2",
-    "purchase_price",
-    "price",
-  ]) {
+  for (const column of ["name", "board_name", "w_mm", "l_mm", "price"]) {
     assert.ok(block.includes(column), `в sheets должна быть колонка ${column}`);
   }
+  assert.ok(block.includes("CHECK (w_mm > 0)"), "w_mm должен быть больше нуля");
+  assert.ok(block.includes("CHECK (l_mm > 0)"), "l_mm должен быть больше нуля");
+});
+
+test("лист хранит производные величины: площадь и цену за м²", () => {
+  const block = sql.slice(
+    sql.indexOf("CREATE TABLE IF NOT EXISTS carton_calc_sheets"),
+    sql.indexOf("CREATE INDEX IF NOT EXISTS idx_carton_calc_sheets_order"),
+  );
+  assert.ok(block.includes("area_m2"), "площадь листа должна храниться");
+  assert.ok(block.includes("price_per_m2"), "цена за м² должна храниться");
+  // Закупочной цены в CREATE TABLE быть не должно: человек задаёт
+  // цену за лист, а всё остальное считается.
+  const create = sql.slice(
+    sql.indexOf("CREATE TABLE IF NOT EXISTS carton_calc_sheets"),
+    sql.indexOf("ALTER TABLE carton_calc_sheets ADD COLUMN"),
+  );
+  assert.ok(
+    !create.includes("purchase_price"),
+    "закупочной цены листа больше нет — человек задаёт цену за лист",
+  );
 });
 
 test("миграция переносит старую базу из settings", () => {
@@ -121,7 +124,7 @@ test("миграция переносит старую базу из settings", 
     "старый JSON нужно разбирать по элементам",
   );
   // Старые ключи полей — те, что были в JSON-базе.
-  for (const key of ["pricePerM2", "'a'", "'b'", "'w'", "'l'"]) {
+  for (const key of ["'a'", "'b'", "'w'", "'l'", "'price'", "'boardName'"]) {
     assert.ok(sql.includes(key), `в переносе должен учитываться ключ ${key}`);
   }
 });
@@ -148,7 +151,7 @@ test("миграция включена в сборку полной мигра�
   assert.ok(fs.existsSync(FULL), "полная миграция должна быть собрана");
   const full = fs.readFileSync(FULL, "utf8");
   assert.ok(
-    full.includes("CREATE TABLE IF NOT EXISTS carton_calc_boards"),
+    full.includes("CREATE TABLE IF NOT EXISTS carton_calc_sheets"),
     "в полной миграции должны быть таблицы калькулятора",
   );
 });
@@ -158,11 +161,7 @@ test("новые таблицы включены в бэкап локально�
     path.join(ROOT, "src/lib/local-json-db.ts"),
     "utf8",
   );
-  for (const table of [
-    "carton_calc_boards",
-    "carton_calc_dies",
-    "carton_calc_sheets",
-  ]) {
+  for (const table of ["carton_calc_dies", "carton_calc_sheets"]) {
     assert.ok(
       db.includes(`"${table}"`),
       `таблица ${table} должна попадать в бэкап`,
@@ -174,11 +173,13 @@ test("новые таблицы включены в бэкап локально�
 
 test("перенос из settings помечается меткой — повторный запуск пропустит перенос", () => {
   assert.ok(
-    sql.includes("carton_calc_migrated_at"),
+    sql.includes("carton_calc_migrated_v2_at"),
     "должна быть метка переноса в settings",
   );
   assert.ok(
-    sql.includes("IF EXISTS (SELECT 1 FROM settings WHERE key = 'carton_calc_migrated_at')"),
+    sql.includes(
+      "IF EXISTS (SELECT 1 FROM settings WHERE key = 'carton_calc_migrated_v2_at')",
+    ),
     "перенос должен проверять метку и выходить, если перенос уже был",
   );
 });
@@ -186,11 +187,7 @@ test("перенос из settings помечается меткой — пов�
 test("перенос не выполняется, если таблицы уже не пусты", () => {
   // Иначе повторный запуск добавил бы те же строки второй раз.
   assert.ok(
-    sql.includes("IF EXISTS (SELECT 1 FROM carton_calc_boards)"),
-    "должна быть проверка непустоты таблицы марок",
-  );
-  assert.ok(
-    sql.includes("OR EXISTS (SELECT 1 FROM carton_calc_dies)"),
+    sql.includes("IF EXISTS (SELECT 1 FROM carton_calc_dies)"),
     "должна быть проверка непустоты таблицы штанцформ",
   );
   assert.ok(
@@ -215,14 +212,71 @@ test("перенос защищён от отсутствия таблицы set
   );
 });
 
+/* ── миграция доводит до ума старую схему ─────────────────────────── */
+
+test("миграция добавляет недостающие колонки и убирает лишние", () => {
+  // Таблица могла остаться от прошлой версии миграции.
+  assert.ok(
+    sql.includes(
+      "ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS price_per_m2",
+    ),
+    "надо добавить колонку цены за м², если её нет",
+  );
+  assert.ok(
+    sql.includes("ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS board_name"),
+    "надо добавить колонку марки, если её нет",
+  );
+  assert.ok(
+    sql.includes("ALTER TABLE carton_calc_sheets DROP COLUMN IF EXISTS purchase_price"),
+    "колонку закупочной цены надо убрать",
+  );
+});
+
+test("производные величины пересчитываются в конце миграции", () => {
+  assert.ok(
+    sql.includes("UPDATE carton_calc_sheets"),
+    "после переноса площадь и цена за м² должны быть пересчитаны",
+  );
+  assert.ok(
+    sql.includes("price / ((w_mm * l_mm) / 1000000.0)"),
+    "цена за м² считается из цены листа и его площади",
+  );
+});
+
+/* ── перенос не должен терять данные ────────────────────────────── */
+
+test("перенос листа забирает марку и цену за лист", () => {
+  // Без этих колонок старая база переезжала бы с пустыми ценами —
+  // человек потерял бы то, что набивал руками.
+  const insert = sql.slice(sql.indexOf("INSERT INTO carton_calc_sheets"));
+  assert.ok(insert.includes("price"), "цена листа должна переноситься");
+  assert.ok(insert.includes("board_name"), "марка картона должна переноситься");
+  assert.ok(
+    sql.includes("item->>'price'"),
+    "нужно читать поле price из старого JSON",
+  );
+  assert.ok(
+    sql.includes("item->>'boardName'"),
+    "нужно читать поле boardName из старого JSON",
+  );
+});
+
+test("лист без своей цены получает её из старой марки картона", () => {
+  // Так листы со старой схемы не остаются с нулевой ценой.
+  assert.ok(
+    sql.includes("board_prices"),
+    "цены марок картона из старой базы должны собираться",
+  );
+  assert.ok(
+    sql.includes("item->>'pricePerM2'"),
+    "нужно читать цену за м² из старых марок",
+  );
+});
+
 /* ── нет конфликтов с другими миграциями ─────────────────────────── */
 
 test("другие миграции не трогают таблицы калькулятора", () => {
-  const tables = [
-    "carton_calc_boards",
-    "carton_calc_dies",
-    "carton_calc_sheets",
-  ];
+  const tables = ["carton_calc_dies", "carton_calc_sheets"];
   const dir = path.join(ROOT, "supabase");
   const others = fs
     .readdirSync(dir)
@@ -257,49 +311,5 @@ test("миграция калькулятора не конфликтует с �
   assert.ok(
     !text.includes("carton_calc_"),
     "миграция резки не должна трогать таблицы калькулятора",
-  );
-});
-
-
-/* ── перенос не должен терять данные ────────────────────────────── */
-
-test("перенос листа забирает закупку, цену и марку по умолчанию", () => {
-  // Без этих колонок старая база переезжала бы с пустыми ценами —
-  // человек потерял бы то, что набивал руками.
-  const block = sql.slice(sql.indexOf("INSERT INTO carton_calc_sheets"));
-  const insert = block.slice(0, block.indexOf(";"));
-  assert.ok(
-    insert.includes("purchase_price"),
-    "закупочная цена листа должна переноситься",
-  );
-  assert.ok(insert.includes("price"), "цена листа должна переноситься");
-  assert.ok(
-    insert.includes("board_name"),
-    "марка картона по умолчанию должна переноситься",
-  );
-  assert.ok(
-    insert.includes("item->>'purchasePrice'"),
-    "нужно читать поле purchasePrice из старого JSON",
-  );
-  assert.ok(
-    insert.includes("item->>'price'"),
-    "нужно читать поле price из старого JSON",
-  );
-  assert.ok(
-    insert.includes("item->>'boardName'"),
-    "нужно читать поле boardName из старого JSON",
-  );
-});
-
-test("перенос марки забирает закупочную цену", () => {
-  const block = sql.slice(sql.indexOf("INSERT INTO carton_calc_boards"));
-  const insert = block.slice(0, block.indexOf(";"));
-  assert.ok(
-    insert.includes("purchase_per_m2"),
-    "закупочная цена марки должна переноситься",
-  );
-  assert.ok(
-    insert.includes("item->>'purchasePerM2'"),
-    "нужно читать поле purchasePerM2 из старого JSON",
   );
 });
