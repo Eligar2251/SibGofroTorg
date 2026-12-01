@@ -31,23 +31,26 @@ export interface CartonCalcDatabase {
 
 /** Стандартные форматы листа гофрокартона (мм). */
 export const DEFAULT_FORMATS: SheetFormat[] = [
-  { id: "f-700x1100", name: "700×1100", w: 700, l: 1100 },
-  { id: "f-800x1200", name: "800×1200", w: 800, l: 1200 },
-  { id: "f-1000x1200", name: "1000×1200", w: 1000, l: 1200 },
-  { id: "f-1200x1200", name: "1200×1200", w: 1200, l: 1200 },
-  { id: "f-1100x1400", name: "1100×1400", w: 1100, l: 1400 },
-  { id: "f-1200x1600", name: "1200×1600", w: 1200, l: 1600 },
-  { id: "f-1200x2000", name: "1200×2000", w: 1200, l: 2000 },
-  { id: "f-2050x1200", name: "2050×1200", w: 2050, l: 1200 },
+  { id: "f-700x1100", name: "700×1100", w: 700, l: 1100, areaM2: 0.77, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-800x1200", name: "800×1200", w: 800, l: 1200, areaM2: 0.96, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-1000x1200", name: "1000×1200", w: 1000, l: 1200, areaM2: 1.2, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-1200x1200", name: "1200×1200", w: 1200, l: 1200, areaM2: 1.44, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-1100x1400", name: "1100×1400", w: 1100, l: 1400, areaM2: 1.54, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-1200x1600", name: "1200×1600", w: 1200, l: 1600, areaM2: 1.92, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-1200x2000", name: "1200×2000", w: 1200, l: 2000, areaM2: 2.4, purchasePrice: 0, price: 0, boardName: "" },
+  { id: "f-2050x1200", name: "2050×1200", w: 2050, l: 1200, areaM2: 2.46, purchasePrice: 0, price: 0, boardName: "" },
 ];
 
-/** База картона по умолчанию: ориентировочные цены, меняются пользователем. */
+/**
+ * База картона по умолчанию: ориентировочные цены, меняются пользователем.
+ * Закупочная цена — ориентировочно 80% от продажной.
+ */
 export const DEFAULT_BOARDS: CartonBoard[] = [
-  { id: "b-t22b", name: "Т22 B", pricePerM2: 145, wave: "B", layers: 3 },
-  { id: "b-t23c", name: "Т23 C", pricePerM2: 165, wave: "C", layers: 3 },
-  { id: "b-t21b", name: "Т21 B", pricePerM2: 132, wave: "B", layers: 3 },
-  { id: "b-t23b", name: "Т23 B", pricePerM2: 152, wave: "B", layers: 3 },
-  { id: "b-t32bc", name: "Т32 BC", pricePerM2: 198, wave: "BC", layers: 5 },
+  { id: "b-t22b", name: "Т22 B", pricePerM2: 145, purchasePerM2: 116, wave: "B", layers: 3 },
+  { id: "b-t23c", name: "Т23 C", pricePerM2: 165, purchasePerM2: 132, wave: "C", layers: 3 },
+  { id: "b-t21b", name: "Т21 B", pricePerM2: 132, purchasePerM2: 106, wave: "B", layers: 3 },
+  { id: "b-t23b", name: "Т23 B", pricePerM2: 152, purchasePerM2: 122, wave: "B", layers: 3 },
+  { id: "b-t32bc", name: "Т32 BC", pricePerM2: 198, purchasePerM2: 158, wave: "BC", layers: 5 },
 ];
 
 /** База штанцформ по умолчанию: типовые коробки. */
@@ -89,10 +92,14 @@ export function parseBoard(raw: unknown, index = 0): CartonBoard | null {
   const pricePerM2 = num(obj.pricePerM2 ?? obj.price, 0);
   // Без цены марка бесполезна в расчёте — такую запись отбрасываем.
   if (!(pricePerM2 > 0)) return null;
+  // Закупочная цена: если её нет — считаем 80% от продажной, чтобы
+  // наценка была видна сразу, а не появлялась только после ручной правки.
+  const purchaseRaw = num(obj.purchasePerM2 ?? obj.purchase, 0);
   return {
     id: str(obj.id).trim() || uniqueId(`b${index}`),
     name: name || `Картон ${index + 1}`,
     pricePerM2,
+    purchasePerM2: purchaseRaw > 0 ? purchaseRaw : Math.round(pricePerM2 * 0.8),
     wave: str(obj.wave).trim(),
     layers: num(obj.layers, 0),
   };
@@ -126,16 +133,29 @@ export function parseFormat(raw: unknown, index = 0): SheetFormat | null {
     name: str(obj.name).trim() || `${Math.round(w)}×${Math.round(l)}`,
     w,
     l,
+    // Площадь: из габарита, но если в базе она задана — берём её.
+    areaM2: num(obj.areaM2 ?? obj.area, (w * l) / 1e6),
+    purchasePrice: num(obj.purchasePrice ?? obj.purchase, 0),
+    price: num(obj.price, 0),
+    boardName: str(obj.boardName ?? obj.board_name).trim(),
   };
 }
 
 /**
  * Разбор базы из недоверенного источника (JSON-импорт, ответ сервера).
  * Мусор отбрасывается, недостающее добирается дефолтами.
+ *
+ * allowEmpty: не заменять пустые списки дефолтами. Нужно, когда база
+ * пришла с сервера и человек осознанно удалил всё — тогда пустая база
+ * должна остаться пустой, а не превратиться в дефолтную.
  */
-export function parseDatabase(raw: unknown): CartonCalcDatabase {
+export function parseDatabase(
+  raw: unknown,
+  options: { allowEmpty?: boolean } = {},
+): CartonCalcDatabase {
   const base = emptyDatabase();
-  if (!raw) return base;
+  const allowEmpty = options.allowEmpty === true;
+  if (!raw) return allowEmpty ? { ...base, boards: [], dies: [], formats: [] } : base;
 
   let data: unknown = raw;
   if (typeof raw === "string") {
@@ -145,7 +165,9 @@ export function parseDatabase(raw: unknown): CartonCalcDatabase {
       return base;
     }
   }
-  if (!data || typeof data !== "object" || Array.isArray(data)) return base;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return allowEmpty ? { ...base, boards: [], dies: [], formats: [] } : base;
+  }
   const obj = data as Record<string, unknown>;
 
   const boards = Array.isArray(obj.boards)
@@ -160,16 +182,15 @@ export function parseDatabase(raw: unknown): CartonCalcDatabase {
 
   return {
     version: num(obj.version, CARTON_CALC_DB_VERSION),
-    boards: boards.length ? boards : base.boards,
-    dies: dies.length ? dies : base.dies,
-    formats: formats.length ? formats : base.formats,
+    boards: boards.length || allowEmpty ? boards : base.boards,
+    dies: dies.length || allowEmpty ? dies : base.dies,
+    formats: formats.length || allowEmpty ? formats : base.formats,
   };
 }
 
 /** Разбор базы, где пустые списки — осознанный выбор пользователя. */
 export function parseDatabaseStrict(raw: unknown): CartonCalcDatabase {
-  const parsed = parseDatabase(raw);
-  return parsed;
+  return parseDatabase(raw, { allowEmpty: true });
 }
 
 /** Сборка базы в строку для сохранения. */

@@ -19,7 +19,7 @@
     "test:links": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/product-links.test.mjs",
     "test:stock": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/stock-and-order-validation.test.mjs",
     "test:picker": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/product-picker-nested-form.test.mjs",
-    "test:carton-calc": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/carton-calc.test.mjs tests/carton-calc-integration.test.mjs tests/carton-calc-nav.test.mjs",
+    "test:carton-calc": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/carton-calc.test.mjs tests/carton-calc-db.test.mjs tests/carton-calc-rows.test.mjs tests/carton-calc-integration.test.mjs tests/carton-calc-nav.test.mjs tests/carton-calc-migration.test.mjs",
     "test:payments": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/payment-export.test.mjs",
     "test:deal-archive": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/deal-archive.test.mjs",
     "test:export-api": "node --experimental-strip-types --import ./tests/api-register.mjs --test tests/api-payment-export.test.mjs",

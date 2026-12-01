@@ -46,6 +46,9 @@ import {
   findSheetFits,
   formatInt,
   formatMoney,
+  formatPurchasePrice,
+  formatSheetPrice,
+  sheetMarginPercent,
   formatNum,
   gridLayout,
   maxOnSheet,
@@ -178,6 +181,7 @@ export function CartonCalcClient() {
   const [hydrated, setHydrated] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [storage, setStorage] = useState<"tables" | "settings" | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(
     null,
   );
@@ -201,6 +205,12 @@ export function CartonCalcClient() {
         const server = parseDatabase(body?.database);
         setDb(server);
         writeLocalDatabase(server);
+        if (body?.storage === "tables" || body?.storage === "settings") {
+          setStorage(body.storage);
+        }
+        if (body?.notice && !cancelled) {
+          setNotice({ kind: "err", text: String(body.notice) });
+        }
       } catch (error) {
         if (cancelled) return;
         // Сервер недоступен — работаем на локальной копии.
@@ -295,7 +305,22 @@ export function CartonCalcClient() {
   );
 
   const perM2 = board ? pricePerM2(board) : 0;
-  const sheetCost = board ? boardSheetPrice(board, sheetW, sheetL) : 0;
+  // Цена листа: своя у формата, иначе из марки картона.
+  const sheetCost = board
+    ? format
+      ? formatSheetPrice(board, format)
+      : boardSheetPrice(board, sheetW, sheetL)
+    : 0;
+  // Закупочная цена листа — по ней считается себестоимость и наценка.
+  const sheetPurchaseCost = board
+    ? format
+      ? formatPurchasePrice(board, format)
+      : boardSheetPrice(
+          { pricePerM2: board.purchasePerM2 || board.pricePerM2 },
+          sheetW,
+          sheetL,
+        )
+    : 0;
 
   /** Одиночная раскладка (одна штанцформа сеткой). */
   const singleLayout = useMemo(() => {
@@ -483,6 +508,7 @@ export function CartonCalcClient() {
           id: createBoardId(),
           name: "Новая марка",
           pricePerM2: 0,
+          purchasePerM2: 0,
           wave: "",
           layers: 3,
         },
@@ -536,7 +562,16 @@ export function CartonCalcClient() {
       ...prev,
       formats: [
         ...prev.formats,
-        { id: createFormatId(), name: "Новый формат", w: 1200, l: 1200 },
+        {
+          id: createFormatId(),
+          name: "Новый формат",
+          w: 1200,
+          l: 1200,
+          areaM2: (1200 * 1200) / 1e6,
+          purchasePrice: 0,
+          price: 0,
+          boardName: "",
+        },
       ],
     }));
   }, []);
@@ -1004,6 +1039,17 @@ export function CartonCalcClient() {
                         label="Цена листа"
                         value={formatMoney(sheetCost)}
                       />
+                      <Stat
+                        label="Закупка листа"
+                        value={formatMoney(sheetPurchaseCost)}
+                      />
+                      <Stat
+                        label="Наценка"
+                        value={`${formatNum(
+                          sheetMarginPercent(sheetPurchaseCost, sheetCost),
+                          1,
+                        )} %`}
+                      />
                     </div>
 
                     {mix ? (
@@ -1252,6 +1298,7 @@ export function CartonCalcClient() {
                       <th>Гофра</th>
                       <th>Слоёв</th>
                       <th>Цена, ₽/м²</th>
+                      <th>Закупка, ₽/м²</th>
                       <th />
                     </tr>
                   </thead>
@@ -1299,6 +1346,20 @@ export function CartonCalcClient() {
                             onChange={(e) =>
                               updateBoard(b.id, {
                                 pricePerM2: parseNumber(e.target.value),
+                              })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="admin-input cc-input--sm"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={b.purchasePerM2}
+                            onChange={(e) =>
+                              updateBoard(b.id, {
+                                purchasePerM2: parseNumber(e.target.value),
                               })
                             }
                           />
@@ -1432,6 +1493,9 @@ export function CartonCalcClient() {
                       <th>Название</th>
                       <th>Ширина, мм</th>
                       <th>Длина, мм</th>
+                      <th>Площадь, м²</th>
+                      <th>Закупка, ₽</th>
+                      <th>Цена, ₽</th>
                       <th />
                     </tr>
                   </thead>
@@ -1470,6 +1534,46 @@ export function CartonCalcClient() {
                           />
                         </td>
                         <td>
+                          <input
+                            className="admin-input cc-input--sm"
+                            type="number"
+                            min={0}
+                            step="0.001"
+                            value={Number(f.areaM2.toFixed(3))}
+                            onChange={(e) =>
+                              updateFormat(f.id, {
+                                areaM2: parseNumber(e.target.value),
+                              })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="admin-input cc-input--sm"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={f.purchasePrice}
+                            onChange={(e) =>
+                              updateFormat(f.id, {
+                                purchasePrice: parseNumber(e.target.value),
+                              })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="admin-input cc-input--sm"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={f.price}
+                            onChange={(e) =>
+                              updateFormat(f.id, { price: parseNumber(e.target.value) })
+                            }
+                          />
+                        </td>
+                        <td>
                           <button
                             type="button"
                             className="admin-btn admin-btn--icon"
@@ -1502,6 +1606,13 @@ export function CartonCalcClient() {
                 так её видят все, у кого есть доступ к админке. Кнопка
                 «Сохранить базу» наверху записывает изменения на сервер.
               </p>
+              {storage ? (
+                <p className="admin-muted cc-note">
+                  {storage === "tables"
+                    ? "На сервере база лежит в отдельных таблицах: марки картона, штанцформы и форматы листа."
+                    : "На сервере база пока лежит одной записью в настройках. Выполните миграцию supabase/migration_carton_calc.sql — база переедет в отдельные таблицы."}
+                </p>
+              ) : null}
               <div className="cc-stats cc-stats--compact">
                 <Stat
                   label="Марок картона"

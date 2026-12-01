@@ -33,6 +33,23 @@
 1. **`supabase/migration_warehouse_assemblies.sql`** — таблица комплектации номенклатуры `warehouse_assemblies` (`КМП-…` с привязкой к авто-поставке `ПО-…` от «СибГофроТорг»), счётчик `warehouse_assembly`, RLS и Realtime.
 2. **`supabase/migration_local_db_sync_and_emergency_auth.sql`** — таблица аудита синхронизации локальной БД и аварийного входа по файлу `db_sync_runs` (`supabase_to_local`, `local_to_supabase`, `bidirectional`, `emergency_file_login` + фиксация полного пути локального файла `local_file_path`), RLS и Realtime.
 
+## Калькулятор гофрокартона (`arena/f3adf3f8-sibgofrotorg`)
+- **`supabase/migration_carton_calc.sql`** — три справочника калькулятора
+  гофрокартона:
+  - `carton_calc_boards` — марки картона: название, цена за м², **закупочная
+    цена за м²**, гофра, число слоёв;
+  - `carton_calc_dies` — штанцформы: название и габарит заготовки A×B, мм;
+  - `carton_calc_sheets` — форматы листа: название, габарит W×L, **площадь
+    м²**, закупочная и продажная цены листа.
+
+  RLS включён без политик (пишем только через service_role). Миграция
+  переносит старую базу калькулятора из `settings`
+  (`carton_calc_database`) в эти таблицы; битые значения не срывают
+  перенос. Идемпотентна.
+
+  Пока миграция не применена, калькулятор продолжает работать на записи в
+  `settings` — ничего не сломается, если забыть применить.
+
 ---
 
 # Миграции ветки (что применить на боевой базе)

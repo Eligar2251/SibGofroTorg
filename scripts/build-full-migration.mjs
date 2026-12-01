@@ -84,6 +84,9 @@ const ORDERED_MIGRATIONS = [
   // 6. Калькулятор штанцформ (ML / расчёт)
   "migration_die_calc.sql",
 
+  // 6a. Калькулятор гофрокартона (марки, штанцформы, форматы листа)
+  "migration_carton_calc.sql",
+
   // 7. Управленческий учёт аренды
   "migration_rent_accounting.sql",
   "migration_rent_building.sql",

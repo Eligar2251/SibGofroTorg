@@ -7,7 +7,7 @@
 // площади, а не наоборот. Все суммы — в рублях.
 // =========================================================
 
-import type { CartonBoard } from "./types";
+import type { CartonBoard, SheetFormat } from "./types";
 
 /** Площадь листа, м². */
 export function sheetAreaM2(wMm: number, lMm: number): number {
@@ -31,6 +31,46 @@ export function boardSheetPrice(
   lMm: number,
 ): number {
   return sheetPrice(sheetAreaM2(wMm, lMm), pricePerM2(board));
+}
+
+/**
+ * Продажная цена листа.
+ *
+ * Если у формата листа задана своя цена — берём её (бывает, что цену за
+ * м² округляют, а лист продают поштучно). Иначе считаем из марки картона.
+ */
+export function formatSheetPrice(
+  board: Pick<CartonBoard, "pricePerM2">,
+  format: Pick<SheetFormat, "w" | "l" | "price">,
+): number {
+  if (format.price > 0) return format.price;
+  return boardSheetPrice(board, format.w, format.l);
+}
+
+/**
+ * Закупочная цена листа — по ней считается себестоимость коробки
+ * и наценка. Если у формата своя закупочная цена — берём её, иначе
+ * марку картона.
+ */
+export function formatPurchasePrice(
+  board: Pick<CartonBoard, "pricePerM2" | "purchasePerM2">,
+  format: Pick<SheetFormat, "w" | "l" | "purchasePrice">,
+): number {
+  if (format.purchasePrice > 0) return format.purchasePrice;
+  const perM2 = board.purchasePerM2 > 0 ? board.purchasePerM2 : pricePerM2(board);
+  return sheetPrice(sheetAreaM2(format.w, format.l), perM2);
+}
+
+/**
+ * Наценка в процентах: на сколько процентов продажная цена листа выше
+ * закупочной. Отрицательное значение — продаём дешевле закупки.
+ */
+export function sheetMarginPercent(
+  purchasePrice: number,
+  salePrice: number,
+): number {
+  if (!(purchasePrice > 0)) return 0;
+  return ((salePrice - purchasePrice) / purchasePrice) * 100;
 }
 
 /** Сумма за партию площадью batchM2 м². */

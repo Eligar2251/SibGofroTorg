@@ -13,7 +13,8 @@ import { requireAdminApi } from "@/lib/auth";
 import { logAdminAction } from "@/lib/activity-log";
 import {
   CartonCalcDbError,
-  getCartonCalcDatabase,
+  cartonCalcTablesExist,
+  getCartonCalcDatabaseWithSource,
   saveCartonCalcDatabase,
 } from "@/lib/carton-calc-db";
 
@@ -23,7 +24,29 @@ export async function GET() {
   const auth = await requireAdminApi();
   if (auth instanceof NextResponse) return auth;
   try {
-    return NextResponse.json({ database: await getCartonCalcDatabase() });
+    const { database, source } = await getCartonCalcDatabaseWithSource();
+    const tablesReady = await cartonCalcTablesExist();
+
+    // Где реально лежат данные. «settings» — миграция ещё не применена
+    // (или данные остались в старой записи): сказать об этом надо,
+    // чтобы человек знал, что база не переехала.
+    //
+    // Пустая база — особый случай: данных нет нигде, поэтому важно,
+    // куда их запишут. Если таблицы есть — «tables», иначе «settings».
+    const storage: "tables" | "settings" =
+      source === "empty" ? (tablesReady ? "tables" : "settings") : source;
+
+    const needMigration = source === "settings" || !tablesReady;
+    return NextResponse.json({
+      database,
+      storage,
+      ...(needMigration
+        ? {
+            notice:
+              "База калькулятора лежит одной записью в настройках, а не в отдельных таблицах. Выполните supabase/migration_carton_calc.sql — база переедёт в таблицы.",
+          }
+        : {}),
+    });
   } catch (error) {
     console.error("Carton-calc read error:", error);
     return NextResponse.json(
