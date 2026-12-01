@@ -51,9 +51,25 @@
 -- цена листа считается как «цена за м² × площадь листа». Так ничего
 -- не теряется при переезде со старой схемы.
 --
+-- Понимаются три вида старой базы:
+--   1. наш формат — {version, dies, formats};
+--   2. формат с марками отдельно — {boards, dies, formats}: цена листа
+--      считается из цены за м² своей марки;
+--   3. файл СТАРОЙ программы калькулятора (version 2) —
+--      {app, entries, priceLists, calcs, fields}. Листы в нём лежат
+--      в «entries», а если их нет — в «priceLists[].entries» (прайсы
+--      по маркам картона; марка листа — название прайса). Такой файл
+--      раньше молча превращался в пустую базу: листы просто терялись.
+--      Теперь они переезжают в таблицы как есть.
+--
 -- Если записи в settings нет или она битая — переносим пустоту,
 -- таблицы остаются пустыми, а калькулятор подставит значения по
 -- умолчанию.
+--
+-- ИДЕНТИФИКАТОР СТРОКИ
+-- У каждой перенесённой строки запоминается client_id — идентификатор
+-- строки в приложении. По нему приложение узнаёт «свою» строку при
+-- следующей записи и обновляет её, а не создаёт рядом новую.
 -- =========================================================
 
 -- ── 0. Страховка: функция триггера ──────────────────────────────────
@@ -99,6 +115,49 @@ CREATE TABLE IF NOT EXISTS carton_calc_dies (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Таблица могла остаться от прошлой версии миграции — там не было
+-- колонок note / sort_order / is_active. Без них CREATE TRIGGER ниже
+-- упал бы с «column does not exist», а ошибка откатила бы ВЕСЬ скрипт:
+-- таблицы не появились бы вовсе, и приложение писало бы «таблиц
+-- калькулятора картона нет в базе». Поэтому доводим структуру ДО
+-- создания триггеров и индексов.
+ALTER TABLE carton_calc_dies ADD COLUMN IF NOT EXISTS note TEXT;
+ALTER TABLE carton_calc_dies ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE carton_calc_dies ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE carton_calc_dies ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE carton_calc_dies ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+-- Идентификатор строки в приложении — произвольная строка («d-300x200»),
+-- в базе — UUID. Если в старой таблице id был текстом, приводим его к
+-- UUID: иначе вставка упала бы с «invalid input syntax for type uuid».
+DO $dies_id$
+DECLARE
+  pk TEXT;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'carton_calc_dies'
+      AND column_name = 'id' AND data_type <> 'uuid'
+  ) THEN
+    -- Первичный ключ может называться как угодно («dies_pkey»,
+    -- «carton_calc_dies_pkey»): убираем ВСЕ, иначе новый ключ не
+    -- добавится («multiple primary keys are not allowed»).
+    FOR pk IN
+      SELECT c.conname
+      FROM pg_constraint c
+      WHERE c.conrelid = 'carton_calc_dies'::regclass AND c.contype = 'p'
+    LOOP
+      EXECUTE format('ALTER TABLE carton_calc_dies DROP CONSTRAINT %I', pk);
+    END LOOP;
+    ALTER TABLE carton_calc_dies DROP COLUMN IF EXISTS id;
+    ALTER TABLE carton_calc_dies ADD COLUMN id UUID DEFAULT gen_random_uuid();
+    UPDATE carton_calc_dies SET id = gen_random_uuid() WHERE id IS NULL;
+    ALTER TABLE carton_calc_dies ALTER COLUMN id SET NOT NULL;
+    ALTER TABLE carton_calc_dies ADD PRIMARY KEY (id);
+    RAISE NOTICE 'Калькулятор картона: id штанцформ приведён к UUID';
+  END IF;
+END
+$dies_id$;
 
 CREATE INDEX IF NOT EXISTS idx_carton_calc_dies_order
   ON carton_calc_dies (sort_order, name);
@@ -152,6 +211,50 @@ ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS l_mm NUMERIC(10,2);
 -- за лист, а всё остальное считается.
 ALTER TABLE carton_calc_sheets DROP COLUMN IF EXISTS purchase_price;
 
+-- Как и у штанцформ: доводим старую таблицу до нужного вида ДО
+-- триггеров, иначе весь скрипт откатился бы.
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS note TEXT;
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+-- client_id — идентификатор строки в приложении. Он не меняется при
+-- перезаписи базы, поэтому по нему приложение узнаёт «свою» строку и
+-- обновляет её, а не плодит новые. Без него каждое сохранение создавало
+-- бы новые строки, а старые оставались бы в базе.
+ALTER TABLE carton_calc_sheets ADD COLUMN IF NOT EXISTS client_id TEXT;
+ALTER TABLE carton_calc_dies ADD COLUMN IF NOT EXISTS client_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_carton_calc_sheets_client_id
+  ON carton_calc_sheets (client_id) WHERE client_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_carton_calc_dies_client_id
+  ON carton_calc_dies (client_id) WHERE client_id IS NOT NULL;
+
+DO $sheets_id$
+DECLARE
+  pk TEXT;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'carton_calc_sheets'
+      AND column_name = 'id' AND data_type <> 'uuid'
+  ) THEN
+    FOR pk IN
+      SELECT c.conname
+      FROM pg_constraint c
+      WHERE c.conrelid = 'carton_calc_sheets'::regclass AND c.contype = 'p'
+    LOOP
+      EXECUTE format('ALTER TABLE carton_calc_sheets DROP CONSTRAINT %I', pk);
+    END LOOP;
+    ALTER TABLE carton_calc_sheets DROP COLUMN IF EXISTS id;
+    ALTER TABLE carton_calc_sheets ADD COLUMN id UUID DEFAULT gen_random_uuid();
+    UPDATE carton_calc_sheets SET id = gen_random_uuid() WHERE id IS NULL;
+    ALTER TABLE carton_calc_sheets ALTER COLUMN id SET NOT NULL;
+    ALTER TABLE carton_calc_sheets ADD PRIMARY KEY (id);
+    RAISE NOTICE 'Калькулятор картона: id листов приведён к UUID';
+  END IF;
+END
+$sheets_id$;
+
 CREATE INDEX IF NOT EXISTS idx_carton_calc_sheets_order
   ON carton_calc_sheets (sort_order, name);
 
@@ -189,10 +292,13 @@ DECLARE
   raw TEXT;
   doc JSONB;
   item JSONB;
+  price_list JSONB;
   board_prices JSONB := '{}'::jsonb;
+  board TEXT;
   w NUMERIC;
   l NUMERIC;
   price NUMERIC;
+  price_per_m2 NUMERIC;
   n INTEGER;
 BEGIN
   -- Нет таблицы settings — переносить нечего.
@@ -261,14 +367,15 @@ BEGIN
       IF w <= 0 OR l <= 0 THEN
         CONTINUE;
       END IF;
-      INSERT INTO carton_calc_dies (name, a_mm, b_mm, note, sort_order, is_active)
+      INSERT INTO carton_calc_dies (name, a_mm, b_mm, note, sort_order, is_active, client_id)
       VALUES (
         COALESCE(NULLIF(item->>'name',''), 'Форма'),
         w,
         l,
         NULLIF(item->>'note',''),
         0,
-        TRUE
+        TRUE,
+        NULLIF(item->>'id','')
       );
     END LOOP;
   END IF;
@@ -301,7 +408,7 @@ BEGIN
       END IF;
 
       INSERT INTO carton_calc_sheets
-        (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, sort_order, is_active)
+        (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, sort_order, is_active, client_id)
       VALUES (
         COALESCE(NULLIF(item->>'name',''), w::text || '×' || l::text),
         COALESCE(item->>'boardName',''),
@@ -312,8 +419,109 @@ BEGIN
              THEN price / ((w * l) / 1000000.0) ELSE 0 END,
         price,
         0,
-        TRUE
+        TRUE,
+        NULLIF(item->>'id','')
       );
+    END LOOP;
+  END IF;
+
+  -- Файл СТАРОЙ программы калькулятора (version 2). В нём нет полей
+  -- «formats»: листы лежат в «entries», а если их нет — в
+  -- «priceLists[].entries» (прайсы по маркам картона). Штанцформ в таком
+  -- файле нет: заготовки задавались в самом расчёте.
+  --
+  -- Раньше такой файл молча превращался в пустую базу: приложение не
+  -- знало про «entries» и подставляло значения по умолчанию. Теперь
+  -- листы из старого файла переезжают в таблицы, как есть.
+  IF jsonb_typeof(doc->'entries') = 'array' THEN
+    FOR item IN SELECT * FROM jsonb_array_elements(doc->'entries') LOOP
+      w := CASE WHEN item->>'w' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                THEN (item->>'w')::numeric ELSE 0 END;
+      l := CASE WHEN item->>'l' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                THEN (item->>'l')::numeric ELSE 0 END;
+      IF w <= 0 OR l <= 0 THEN
+        CONTINUE;
+      END IF;
+
+      -- Цена за лист: своя, а если её нет — цена за м² из марки
+      -- (марка в старом файле — это название прайса, его в «entries»
+      -- нет, поэтому берём цену за м², если она записана прямо в листе).
+      price := CASE WHEN item->>'price' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                     AND (item->>'price')::numeric > 0
+                    THEN (item->>'price')::numeric ELSE NULL END;
+      price_per_m2 := CASE WHEN item->>'pricePerM2' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                            AND (item->>'pricePerM2')::numeric > 0
+                           THEN (item->>'pricePerM2')::numeric ELSE NULL END;
+      IF price IS NULL AND price_per_m2 IS NOT NULL THEN
+        price := price_per_m2 * (w * l) / 1000000.0;
+      END IF;
+
+      INSERT INTO carton_calc_sheets
+        (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, sort_order, is_active, client_id)
+      VALUES (
+        COALESCE(NULLIF(item->>'name',''), w::text || '×' || l::text),
+        COALESCE(NULLIF(item->>'boardName',''), COALESCE(NULLIF(item->>'board',''), '')),
+        w,
+        l,
+        (w * l) / 1000000.0,
+        CASE WHEN price IS NOT NULL AND (w * l) > 0
+             THEN price / ((w * l) / 1000000.0) ELSE 0 END,
+        price,
+        0,
+        TRUE,
+        NULLIF(item->>'id','')
+      );
+    END LOOP;
+  END IF;
+
+  -- Прайсы старой программы: каждый прайс — марка картона, а записи
+  -- внутри — листы этой марки (габарит и цена).
+  IF jsonb_typeof(doc->'priceLists') = 'array' THEN
+    FOR price_list IN SELECT * FROM jsonb_array_elements(doc->'priceLists') LOOP
+      IF jsonb_typeof(price_list->'entries') IS DISTINCT FROM 'array' THEN
+        CONTINUE;
+      END IF;
+      board := COALESCE(
+        NULLIF(price_list->>'name',''),
+        NULLIF(price_list->>'board',''),
+        NULLIF(price_list->>'boardName',''),
+        ''
+      );
+      FOR item IN SELECT * FROM jsonb_array_elements(price_list->'entries') LOOP
+        w := CASE WHEN item->>'w' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                  THEN (item->>'w')::numeric ELSE 0 END;
+        l := CASE WHEN item->>'l' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                  THEN (item->>'l')::numeric ELSE 0 END;
+        IF w <= 0 OR l <= 0 THEN
+          CONTINUE;
+        END IF;
+
+        price := CASE WHEN item->>'price' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                       AND (item->>'price')::numeric > 0
+                      THEN (item->>'price')::numeric ELSE NULL END;
+        price_per_m2 := CASE WHEN item->>'pricePerM2' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                              AND (item->>'pricePerM2')::numeric > 0
+                             THEN (item->>'pricePerM2')::numeric ELSE NULL END;
+        IF price IS NULL AND price_per_m2 IS NOT NULL THEN
+          price := price_per_m2 * (w * l) / 1000000.0;
+        END IF;
+
+        INSERT INTO carton_calc_sheets
+          (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, sort_order, is_active, client_id)
+        VALUES (
+          COALESCE(NULLIF(item->>'name',''), w::text || '×' || l::text),
+          board,
+          w,
+          l,
+          (w * l) / 1000000.0,
+          CASE WHEN price IS NOT NULL AND (w * l) > 0
+               THEN price / ((w * l) / 1000000.0) ELSE 0 END,
+          price,
+          0,
+          TRUE,
+          NULLIF(item->>'id','')
+        );
+      END LOOP;
     END LOOP;
   END IF;
 

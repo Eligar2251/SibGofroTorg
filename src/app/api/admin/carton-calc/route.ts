@@ -1,19 +1,21 @@
-// =========================================================
-// FILE: src/app/api/admin/carton-calc/route.ts
+// src/app/api/admin/carton-calc/route.ts
 // База калькулятора гофрокартона: чтение и сохранение.
 //
-// GET  → текущая база (марки картона, штанцформы, форматы листа).
+// GET  → текущая база (штанцформы и листа).
 // PUT  → сохранить базу целиком.
 //
-// Хранится в settings под ключом carton_calc_database.
-// =========================================================
+// База живёт в двух таблицах (carton_calc_dies, carton_calc_sheets).
+// Пока миграция не применена, она хранится одной записью в settings —
+// калькулятор работает и так, а подсказка говорит, что надо применить
+// миграцию. Сохранение никогда не отказывает из-за отсутствия таблиц:
+// в таком случае база просто пишется в settings.
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/auth";
 import { logAdminAction } from "@/lib/activity-log";
 import {
   CartonCalcDbError,
-  cartonCalcTablesExist,
+  cartonCalcSchemaState,
   getCartonCalcDatabaseWithSource,
   saveCartonCalcDatabase,
 } from "@/lib/carton-calc-db";
@@ -25,27 +27,37 @@ export async function GET() {
   if (auth instanceof NextResponse) return auth;
   try {
     const { database, source } = await getCartonCalcDatabaseWithSource();
-    const tablesReady = await cartonCalcTablesExist();
+    const schema = await cartonCalcSchemaState();
 
     // Где реально лежат данные. «settings» — миграция ещё не применена
-    // (или данные остались в старой записи): сказать об этом надо,
-    // чтобы человек знал, что база не переехала.
+    // (или таблицы в старом виде): сказать об этом надо, чтобы человек
+    // знал, что база не переехала. Это подсказка, а не ошибка: работать
+    // можно и так.
     //
     // Пустая база — особый случай: данных нет нигде, поэтому важно,
-    // куда их запишут. Если таблицы есть — «tables», иначе «settings».
+    // куда их запишут. Если таблицы готовы — «tables», иначе «settings».
     const storage: "tables" | "settings" =
-      source === "empty" ? (tablesReady ? "tables" : "settings") : source;
+      source === "empty"
+        ? schema === "ready"
+          ? "tables"
+          : "settings"
+        : source;
 
-    const needMigration = source === "settings" || !tablesReady;
+    const needMigration = source === "settings" || schema !== "ready";
+    // Подсказка должна быть точной: где сейчас база и что сделать.
+    const notice =
+      source === "settings"
+        ? "База калькулятора лежит одной записью в настройках, а не в отдельных таблицах. Сохранять и удалять можно и так, но чтобы база была общей для всех, выполните в Supabase → SQL Editor файл supabase/migration_carton_calc.sql — база переедет в таблицы (листы и штанцформы)."
+        : schema === "missing"
+          ? "Таблиц калькулятора картона в базе нет. Сохранять можно — база ляжет одной записью в настройки, — но чтобы база была общей для всех, выполните в Supabase → SQL Editor файл supabase/migration_carton_calc.sql."
+          : schema === "old"
+            ? "Таблицы калькулятора картона в базе старой версии. Сохранять можно — база ляжет в настройки, — но чтобы база была общей для всех, выполните в Supabase → SQL Editor файл supabase/migration_carton_calc.sql: он доведёт таблицы до нужного вида."
+            : undefined;
+
     return NextResponse.json({
       database,
       storage,
-      ...(needMigration
-        ? {
-            notice:
-              "База калькулятора лежит одной записью в настройках, а не в отдельных таблицах. Выполните в Supabase → SQL Editor файл supabase/migration_carton_calc.sql — база переедёт в таблицы (листы и штанцформы).",
-          }
-        : {}),
+      ...(needMigration && notice ? { notice } : {}),
     });
   } catch (error) {
     console.error("Carton-calc read error:", error);
@@ -79,7 +91,12 @@ export async function PUT(request: NextRequest) {
       "база калькулятора гофрокартона",
       {},
     );
-    return NextResponse.json({ success: true, database: saved });
+    return NextResponse.json({
+      success: true,
+      database: saved.database,
+      storage: saved.storage,
+      ...(saved.notice ? { notice: saved.notice } : {}),
+    });
   } catch (error) {
     console.error("Carton-calc write error:", error);
     const status = error instanceof CartonCalcDbError ? error.status : 500;

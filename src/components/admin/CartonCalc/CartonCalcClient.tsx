@@ -56,13 +56,16 @@ import {
   nestDies,
   optimizeMix,
   parseDatabase,
+  parseDatabaseWithReport,
   parseNumber,
   serializeDatabase,
   sheetAreaM2,
   sheetPricePerM2,
   type CartonCalcDatabase,
+  type CartonCalcImportReport,
   type CartonDie,
   type LayoutMode,
+  type LegacyCalcState,
   type NestResult,
   type Placement,
   type SheetFormat,
@@ -130,6 +133,48 @@ function writeLocalDatabase(db: CartonCalcDatabase): void {
   }
 }
 
+/**
+ * Что именно загрузилось из файла — человеческим языком.
+ *
+ * Раньше импорт показывал только «Загружено: N листов» и молчал про
+ * формат файла. Из-за этого старый файл выглядел как успешный импорт
+ * пустой базы: человек видел «готово» и не понимал, что данные не
+ * перенеслись.
+ */
+function importReportText(report: CartonCalcImportReport): string {
+  const parts: string[] = [];
+  parts.push(
+    report.format === "legacy-v2"
+      ? "Файл старой программы калькулятора"
+      : "Файл базы калькулятора",
+  );
+  parts.push(`листов: ${report.formats}, штанцформ: ${report.dies}`);
+  const lines = [parts.join(" — ")];
+  for (const note of report.notes) lines.push(note);
+  for (const ignored of report.ignored) lines.push(`Не перенесено: ${ignored}`);
+  if (report.calcState) {
+    lines.push("Расчёт из старого файла восстановлен.");
+  }
+  return lines.join(". ");
+}
+
+/** Состояние расчёта из старого файла → состояние текущего калькулятора. */
+function legacyCalcToState(state: LegacyCalcState): Partial<CalcState> {
+  return {
+    formatId: state.formatId,
+    customW: state.customW > 0 ? state.customW : DEFAULT_CALC.customW,
+    customL: state.customL > 0 ? state.customL : DEFAULT_CALC.customL,
+    customPrice: state.customPrice,
+    gap: state.gap,
+    edge: state.edge,
+    mode: state.mode,
+    allowRotation: state.allowRotation,
+    qty: state.qty > 0 ? state.qty : DEFAULT_CALC.qty,
+    work: state.work,
+    rows: state.rows,
+  };
+}
+
 function readLocalCalc(): CalcState | null {
   if (typeof window === "undefined") return null;
   try {
@@ -180,9 +225,10 @@ export function CartonCalcClient() {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [storage, setStorage] = useState<"tables" | "settings" | null>(null);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(
-    null,
-  );
+  const [notice, setNotice] = useState<{
+    kind: "ok" | "err" | "warn";
+    text: string;
+  } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   // ── Загрузка: сначала локальная копия (мгновенно), потом сервер ──
@@ -207,7 +253,7 @@ export function CartonCalcClient() {
           setStorage(body.storage);
         }
         if (body?.notice && !cancelled) {
-          setNotice({ kind: "err", text: String(body.notice) });
+          setNotice({ kind: "warn", text: String(body.notice) });
         }
       } catch (error) {
         if (cancelled) return;
@@ -252,7 +298,25 @@ export function CartonCalcClient() {
       const saved = parseDatabase(body?.database);
       setDb(saved);
       writeLocalDatabase(saved);
-      setNotice({ kind: "ok", text: "База сохранена на сервере" });
+
+      // Где в итоге легла база: в таблицах (миграция применена) или в
+      // настройках (миграция не применена). Человек должен видеть это
+      // сразу, а не гадать, куда всё записалось.
+      const savedTo: "tables" | "settings" | null =
+        body?.storage === "tables"
+          ? "tables"
+          : body?.storage === "settings"
+            ? "settings"
+            : null;
+      if (savedTo) setStorage(savedTo);
+      const hint = body?.notice ? String(body.notice) : "";
+      setNotice({
+        kind: savedTo === "settings" ? "warn" : "ok",
+        text:
+          savedTo === "settings"
+            ? `База сохранена в настройках базы (таблицы калькулятора недоступны). Данные не потеряны.${hint ? ` ${hint}` : ""}`
+            : `База сохранена на сервере — в таблицах листов и штанцформ.${hint ? ` ${hint}` : ""}`,
+      });
     } catch (error) {
       setNotice({
         kind: "err",
@@ -476,18 +540,44 @@ export function CartonCalcClient() {
     async (file: File) => {
       try {
         const text = await file.text();
-        const parsed = parseDatabase(text);
-        setDb(parsed);
-        writeLocalDatabase(parsed);
-        setNotice({
-          kind: "ok",
-          text: `Загружено: ${parsed.formats.length} листов, ${parsed.dies.length} штанцформ`,
+        // Текущая база идёт «запасом»: в файле старой программы
+        // штанцформ нет, и подставлять дефолтные — значит затереть те,
+        // что человек завёл сам.
+        const { database, report } = parseDatabaseWithReport(text, {
+          fallback: db,
         });
+
+        // Файл не наш: базу не трогаем. Раньше на этом месте человек
+        // получал «успешный» импорт дефолтов — и тихо терял свою базу.
+        if (report.format === "unknown") {
+          setNotice({
+            kind: "err",
+            text: "Файл не похож на базу калькулятора: в нём нет ни листов, ни штанцформ. Текущая база не тронута.",
+          });
+          return;
+        }
+        if (!report.formats && !report.dies) {
+          setNotice({
+            kind: "err",
+            text: "В файле не нашлось ни листов, ни штанцформ. Текущая база не тронута.",
+          });
+          return;
+        }
+
+        setDb(database);
+        writeLocalDatabase(database);
+
+        // Расчёт из старого файла восстанавливаем, если он там был.
+        if (report.calcState) {
+          setCalc((prev) => ({ ...prev, ...legacyCalcToState(report.calcState!) }));
+        }
+
+        setNotice({ kind: "ok", text: importReportText(report) });
       } catch {
         setNotice({ kind: "err", text: "Не удалось прочитать файл" });
       }
     },
-    [],
+    [db],
   );
 
   // ── Мутации базы ─────────────────────────────────────────
@@ -616,7 +706,7 @@ export function CartonCalcClient() {
 
       {notice ? (
         <div
-          className={`cc-notice ${notice.kind === "ok" ? "cc-notice--ok" : "cc-notice--err"}`}
+          className={`cc-notice cc-notice--${notice.kind}`}
           role="status"
         >
           {notice.text}
@@ -1517,8 +1607,10 @@ export function CartonCalcClient() {
             </div>
             <div className="admin-card__pad cc-fields">
               <p className="admin-muted">
-                JSON-файл со всей базой: штанцформы и листы
-                листа. Импорт заменяет текущую базу целиком.
+                JSON-файл со всей базой: штанцформы и листы листа. Импорт
+                заменяет текущую базу целиком. Понимается и файл старой
+                программы калькулятора — после загрузки покажем, что и
+                сколько из него перенесено.
               </p>
               <div className="cc-actions">
                 <button
