@@ -8,8 +8,8 @@
 //   • сколько единиц на изготовление;
 //   • сколько листов потрачено (считается автоматически по комплектации
 //     или по сырью, если комплектации не было);
-//   • последняя колонка пустая — работник рукой ставит галочку и пишет
-//     реальное количество, если что-то пошло не так.
+//   • последняя колонка «Выполнено» — пустой квадратик: работник рукой
+//     ставит галочку, когда позиция готова.
 //
 // План — бумага для цеха: он не меняет складские остатки и ничего не
 // подтверждает. Поэтому «факт» остаётся рукописным.
@@ -286,12 +286,7 @@ export function ProductionPlanSheet({
               <th className="pln-col-name">Наименование (позиция)</th>
               <th className="pln-col-num">Кол-во на изготовление</th>
               <th className="pln-col-num">Листов потрачено</th>
-              <th className="pln-col-fact">
-                Факт / примечание
-                <span className="pln-col-fact__hint">
-                  галочка и реальное число, если не совпало
-                </span>
-              </th>
+              <th className="pln-col-fact">Выполнено</th>
             </tr>
           </thead>
           <tbody>
@@ -306,7 +301,9 @@ export function ProductionPlanSheet({
                 </td>
                 <td className="pln-col-num">{fmtQty(row.quantity)}</td>
                 <td className="pln-col-num">{fmtQty(row.sheetsSpent)}</td>
-                <td className="pln-col-fact" />
+                <td className="pln-col-fact">
+                  <span className="pln-col-fact__box" aria-hidden="true" />
+                </td>
               </tr>
             ))}
             {!plan.rows.length ? (
@@ -332,8 +329,8 @@ export function ProductionPlanSheet({
 
         {settings.showHint ? (
           <div className="pln-hint">
-            Последняя колонка — для руки: поставьте галочку и напишите
-            фактическое количество, если оно отличается от плана.
+            Последняя колонка — «Выполнено»: поставьте галочку в
+            квадратике, когда позиция готова.
           </div>
         ) : null}
 
@@ -457,8 +454,9 @@ const PRODUCTION_PLAN_CSS = `
 .pln-col-name { width: auto; }
 .pln-col-name__text { font-weight: 600; }
 .pln-col-num { width: 31mm; text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pln-col-fact { width: 44mm; background: #fbfaf5; }
-.pln-col-fact__hint { display: block; font-weight: 500; font-size: calc(9.5px * var(--pln-scale, 1)); color: #4b463c; margin-top: 0.8mm; text-transform: none; letter-spacing: 0; }
+.pln-col-fact { width: 20mm; background: #fbfaf5; text-align: center; }
+/* Пустой квадратик под ручную галочку: работник отмечает им выполненную позицию. */
+.pln-col-fact__box { display: inline-block; width: 5mm; height: 5mm; border: 1px solid #16160f; border-radius: 0.8mm; background: #fff; vertical-align: middle; }
 .pln-col-sku { color: #4b463c; font-weight: 500; font-size: calc(10.5px * var(--pln-scale, 1)); }
 .pln-table tbody tr:nth-child(even) td { background: #faf9f4; }
 .pln-table tbody tr:nth-child(even) td.pln-col-fact { background: #f7f5ee; }

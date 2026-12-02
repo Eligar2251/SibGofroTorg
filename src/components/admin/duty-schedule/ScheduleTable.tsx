@@ -21,6 +21,11 @@ import {
   isWeekend,
   findConsecutiveConflicts,
 } from "./scheduleGenerator";
+import {
+  isCellEditing,
+  isClickInsideCellEditor,
+  type TableEditing,
+} from "./cell-editing";
 
 interface Props {
   employees: Employee[];
@@ -35,11 +40,9 @@ interface Props {
   onAmountOverride?: (employeeId: string, value: number | null) => void;
 }
 
-type Editing =
-  | { kind: "cell"; date: string }
-  | { kind: "name"; empId: string }
-  | { kind: "phone"; empId: string }
-  | { kind: "amount"; empId: string };
+// Что сейчас правят в таблице. В ячейке смены — конкретная ячейка
+// конкретного сотрудника (см. cell-editing.ts).
+type Editing = TableEditing;
 
 const statusClass: Record<CellStatus, string> = {
   // Рабочая смена выделяется жёлтым, чтобы охранники сразу видели свои дни
@@ -87,8 +90,14 @@ function CellEditor({
   }, []);
 
   // Клик мимо формы — закрыть.
+  //
+  // Клик внутри ЛЮБОЙ формы ячейки не закрывает текущую: форм может
+  // быть несколько (по одной в строке), и раньше клик по соседней
+  // форме считался «кликом мимо» для первой — из-за этого все окна
+  // закрывались разом, и поле нельзя было нажать.
   useEffect(() => {
     function onDown(e: MouseEvent) {
+      if (isClickInsideCellEditor(e.target)) return;
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -109,6 +118,24 @@ function CellEditor({
       hours: Math.max(0, Number(hours) || 0),
       status,
     });
+  }
+
+  /**
+   * Часы применяются сразу, как только изменились.
+   *
+   * Человек правит часы в ячейке и сразу видит пересчёт (колонки
+   * «Часов» и «Сумма» считаются от состояния таблицы). Раньше для
+   * этого нужно было нажать OK — а форма в ячейке не работала.
+   *
+   * Мгновенно применяем только у ячейки, где смена уже есть: у пустой
+   * ячейки сначала выбирают сотрудника, иначе правка часов создала бы
+   * смену «из воздуха» (с пустым сотрудником).
+   */
+  function applyHours(value: number) {
+    const next = Math.max(0, Number(value) || 0);
+    setHours(next);
+    if (!day.employeeId) return;
+    onSave({ hours: next });
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -158,7 +185,7 @@ function CellEditor({
           max={48}
           step={0.5}
           value={hours}
-          onChange={(e) => setHours(Number(e.target.value))}
+          onChange={(e) => applyHours(e.currentTarget.valueAsNumber)}
         />
       </label>
       <label className="ds-ce-field">
@@ -405,8 +432,7 @@ export const ScheduleTable: React.FC<Props> = ({
                 </td>
                 {schedule.map((day) => {
                   const mine = day.employeeId === emp.id;
-                  const isEditing =
-                    editing?.kind === "cell" && editing.date === day.date;
+                  const isEditing = isCellEditing(editing, day.date, emp.id);
                   const cls = [
                     "ds-cell",
                     isWeekend(day.weekday) ? "ds-cell--weekend" : "",
@@ -421,7 +447,13 @@ export const ScheduleTable: React.FC<Props> = ({
                       key={day.date}
                       className={cls}
                       onClick={() => {
-                        if (!isEditing) beginEdit({ kind: "cell", date: day.date });
+                        if (!isEditing) {
+                          beginEdit({
+                            kind: "cell",
+                            date: day.date,
+                            empId: emp.id,
+                          });
+                        }
                       }}
                       onDoubleClick={(e) => e.stopPropagation()}
                       title={
