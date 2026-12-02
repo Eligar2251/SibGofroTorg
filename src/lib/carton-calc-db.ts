@@ -42,6 +42,8 @@ import { getAdminDb } from "./supabase";
 import {
   CARTON_CALC_DB_KEY,
   blankDatabase,
+  isCompleteDie,
+  isCompleteFormat,
   parseDatabase,
   serializeDatabase,
   type CartonCalcDatabase,
@@ -308,9 +310,19 @@ export function dieToRow(d: CartonDie, sortOrder: number, now: string) {
   };
 }
 
-/** Запись базы → строка таблицы листов. */
+/**
+ * Запись базы → строка таблицы листов.
+ *
+ * ВНИМАНИЕ: price_per_m2 в базе объявлена как NOT NULL DEFAULT 0.
+ * Раньше сюда писалось null, когда цена листа ещё не проставлена, —
+ * и Postgres отвечал отказом («null value in column price_per_m2»).
+ * Отказ ломал запись ВСЕХ листов: база молча уезжала в settings, а
+ * человек видел «таблицы калькулятора недоступны». Поэтому в колонки
+ * без явного NULL пишем число: цены нет — 0.
+ */
 export function formatToRow(f: SheetFormat, sortOrder: number, now: string) {
   const area = (f.w * f.l) / 1e6;
+  const price = f.price > 0 ? f.price : 0;
   return {
     id: uuidOrUndefined(f.id),
     client_id: f.id || null,
@@ -321,8 +333,8 @@ export function formatToRow(f: SheetFormat, sortOrder: number, now: string) {
     // Площадь и цена за м² — производные: пересчитываем из габарита
     // и цены за лист, чтобы в базе не лежало устаревшее.
     area_m2: area,
-    price: f.price > 0 ? f.price : null,
-    price_per_m2: area > 0 && f.price > 0 ? f.price / area : null,
+    price,
+    price_per_m2: area > 0 && price > 0 ? price / area : 0,
     sort_order: sortOrder,
     is_active: true,
     updated_at: now,
@@ -615,6 +627,81 @@ function prepareRows(
   return prepared;
 }
 
+/**
+ * Ограничения таблиц калькулятора.
+ *
+ * Нужны, чтобы не ждать отказа от базы. Если строка правил не
+ * проходит, Postgres откажет ВСЮ запись, а человек увидит
+ * «таблицы калькулятора недоступны» — и не поймёт, в чём дело.
+ * Своя проверка даёт точное сообщение: какая строка и какое поле.
+ */
+const TABLE_RULES: Record<
+  string,
+  { notNull: string[]; positive: string[] }
+> = {
+  carton_calc_sheets: {
+    notNull: [
+      "name",
+      "board_name",
+      "w_mm",
+      "l_mm",
+      "area_m2",
+      "price_per_m2",
+      "sort_order",
+      "is_active",
+      "updated_at",
+    ],
+    positive: ["w_mm", "l_mm"],
+  },
+  carton_calc_dies: {
+    notNull: [
+      "name",
+      "a_mm",
+      "b_mm",
+      "sort_order",
+      "is_active",
+      "updated_at",
+    ],
+    positive: ["a_mm", "b_mm"],
+  },
+};
+
+/**
+ * Проверяет строки перед записью — по правилам самой таблицы.
+ *
+ * Колонки, которых нет в строке, не проверяем: у базы для них есть
+ * значения по умолчанию.
+ */
+function validateTableRows(
+  table: string,
+  rows: Record<string, unknown>[],
+): void {
+  const rules = TABLE_RULES[table];
+  if (!rules) return;
+  for (const row of rows) {
+    const title = String(row.name ?? "").trim() || "без названия";
+    for (const column of rules.notNull) {
+      if (!(column in row)) continue;
+      const value = row[column];
+      if (value === null || value === undefined) {
+        throw new CartonCalcDbError(
+          `Строка «${title}»: поле «${column}» не может быть пустым`,
+          500,
+        );
+      }
+    }
+    for (const column of rules.positive) {
+      const value = Number(row[column]);
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new CartonCalcDbError(
+          `Строка «${title}»: не заполнены размеры (${column})`,
+          500,
+        );
+      }
+    }
+  }
+}
+
 /** Пишет строки в таблицу (upsert по id). */
 async function upsertRows(
   table: string,
@@ -684,9 +771,14 @@ async function deleteStaleRows(
 async function replaceTable(
   table: string,
   rows: Record<string, unknown>[],
+  options: { preserveClientIds?: string[] } = {},
 ): Promise<void> {
   const existing = await readExistingIndex(table);
   const prepared = prepareRows(rows, existing);
+
+  // Свои правила проверяем ДО записи: база отказала бы всей пачкой
+  // строк, а человек не понял бы, какую именно надо исправить.
+  validateTableRows(table, rows);
 
   if (prepared.length) {
     try {
@@ -699,11 +791,33 @@ async function replaceTable(
     }
   }
 
-  await deleteStaleRows(
-    table,
-    existing.ids,
-    prepared.map((p) => p.id),
-  );
+  // Строки, которые в базе есть, а записать их нельзя (не заполнены
+  // размеры), сохраняем: человек их ещё дозаполнит. Удаляем только
+  // те, которых в базе калькулятора больше нет.
+  const keep = new Set(prepared.map((p) => p.id));
+  for (const clientId of options.preserveClientIds ?? []) {
+    const id = existing.byClient.get(clientId);
+    if (id) keep.add(id);
+  }
+
+  await deleteStaleRows(table, existing.ids, [...keep]);
+}
+
+/**
+ * Строка, которую не удалось записать в таблицы.
+ *
+ * Обычно это строка, которую человек ещё не заполнил: у листа не
+ * проставлены размеры, у штанцформы — габарит заготовки. В базу такая
+ * строка не пишется (там NOT NULL CHECK), но у человека в интерфейсе
+ * она остаётся — чтобы он её дозаполнил.
+ */
+export interface SkippedCalcRow {
+  /** Что это за строка. */
+  kind: "sheet" | "die";
+  /** Название строки. */
+  name: string;
+  /** Чего не хватает. */
+  reason: string;
 }
 
 /**
@@ -720,6 +834,12 @@ async function replaceTable(
  *
  * В settings пишем всегда: это страховка и источник для переноса при
  * миграции.
+ *
+ * ЧЕСТНО О ПРИЧИНЕ. Раньше любой отказ от базы (в том числе «значение
+ * не может быть пустым» или «нет таблицы») показывался как «таблицы
+ * калькулятора недоступны» — и человек искал миграцию, хотя дело было
+ * в его же данных. Теперь причина отказа возвращается отдельно
+ * (storageReason / storageError), и интерфейс говорит правду.
  */
 export async function saveCartonCalcDatabase(
   database: CartonCalcDatabase,
@@ -729,8 +849,19 @@ export async function saveCartonCalcDatabase(
   storage: "tables" | "settings";
   /** Подсказка про миграцию — если таблицы недоступны. */
   notice?: string;
+  /** Почему база оказалась в settings. */
+  storageReason?: "missing-tables" | "old-tables" | "write-error";
+  /** Текст ошибки базы — если дело в ней, а не в миграции. */
+  storageError?: string;
+  /** Строки, которые не удалось записать в таблицы (не заполнены размеры). */
+  skipped?: SkippedCalcRow[];
 }> {
-  const clean = parseDatabase(database, { allowEmpty: true });
+  // Разбор с keepIncomplete: строка, которую человек ещё не заполнил,
+  // не должна исчезать из интерфейса после сохранения.
+  const clean = parseDatabase(database, {
+    allowEmpty: true,
+    keepIncomplete: true,
+  });
   const text = serializeDatabase(clean);
   if (text.length > MAX_DB_CHARS) {
     throw new CartonCalcDbError("База получилась слишком большая", 400);
@@ -741,17 +872,63 @@ export async function saveCartonCalcDatabase(
 
   let storage: "tables" | "settings" = "settings";
   let notice: string | undefined;
+  let storageReason:
+    | "missing-tables"
+    | "old-tables"
+    | "write-error"
+    | undefined;
+  let storageError: string | undefined;
+
+  // Строки без размеров в таблицы не пишем (там NOT NULL CHECK), но
+  // сообщаем о них: человек увидит, что строка осталась у него в
+  // интерфейсе незаписанной, и дозаполнит её.
+  const dieRows = clean.dies.filter(isCompleteDie);
+  const formatRows = clean.formats.filter(isCompleteFormat);
+  const skipped: SkippedCalcRow[] = [
+    ...clean.formats
+      .filter((f) => !isCompleteFormat(f))
+      .map((f) => ({
+        kind: "sheet" as const,
+        name: f.name || "Лист без названия",
+        reason: "не заполнены размеры (ширина × длина)",
+      })),
+    ...clean.dies
+      .filter((d) => !isCompleteDie(d))
+      .map((d) => ({
+        kind: "die" as const,
+        name: d.name || "Штанцформа без названия",
+        reason: "не заполнен размер заготовки (A × B)",
+      })),
+  ];
 
   const schema = await cartonCalcSchemaState();
   if (schema === "ready") {
+    const diePayload = dieRows.map((d, i) => dieToRow(d, i, now));
+    const sheetPayload = formatRows.map((f, i) => formatToRow(f, i, now));
     try {
+      // Проверяем обе таблицы ДО записи: если одна не проходит, не
+      // пишем ни одну — чтобы база не осталась наполовину обновлённой.
+      validateTableRows("carton_calc_dies", diePayload);
+      validateTableRows("carton_calc_sheets", sheetPayload);
       await replaceTable(
         "carton_calc_dies",
-        clean.dies.map((d, i) => dieToRow(d, i, now)),
+        diePayload,
+        {
+          // Строки, которые в базе уже есть, но записать их нельзя,
+          // оставляем на месте — человек их дозаполнит.
+          preserveClientIds: clean.dies
+            .filter((d) => !isCompleteDie(d))
+            .map((d) => d.id),
+        },
       );
       await replaceTable(
         "carton_calc_sheets",
-        clean.formats.map((f, i) => formatToRow(f, i, now)),
+        sheetPayload,
+        {
+          preserveClientIds: clean.formats
+            .filter((f) => !isCompleteFormat(f))
+            .map((f) => f.id),
+        },
       );
       storage = "tables";
     } catch (error) {
@@ -762,17 +939,25 @@ export async function saveCartonCalcDatabase(
         "[carton-calc] запись в таблицы не удалась, сохраняем в settings:",
         error,
       );
-      notice =
-        problem === "column"
-          ? HINT_TABLE_OLD
-          : problem === "table"
-            ? HINT_TABLE_MISSING
-            : undefined;
+      if (problem === "column") {
+        storageReason = "old-tables";
+        notice = HINT_TABLE_OLD;
+      } else if (problem === "table") {
+        storageReason = "missing-tables";
+        notice = HINT_TABLE_MISSING;
+      } else {
+        storageReason = "write-error";
+        storageError =
+          error instanceof Error
+            ? error.message
+            : String((error as { message?: string })?.message ?? error);
+      }
     }
   } else {
     // Миграция не применена (или таблицы в старом виде) — пишем в
     // settings и говорим, что надо применить миграцию. Ошибкой это не
     // считаем: работать можно.
+    storageReason = schema === "missing" ? "missing-tables" : "old-tables";
     notice = schema === "missing" ? HINT_TABLE_MISSING : HINT_TABLE_OLD;
     console.warn("[carton-calc] таблицы не готовы — сохраняем в settings");
   }
@@ -811,5 +996,14 @@ export async function saveCartonCalcDatabase(
     }
   }
 
-  return { database: clean, storage, notice };
+  return {
+    database: clean,
+    storage,
+    notice,
+    ...(storageReason ? { storageReason } : {}),
+    ...(storageError ? { storageError } : {}),
+    // О пропущенных строках говорим, только когда база легла в таблицах:
+    // в settings она записалась целиком, ничего не потеряно.
+    ...(storage === "tables" && skipped.length ? { skipped } : {}),
+  };
 }
