@@ -8960,6 +8960,17 @@ body.is-col-resizing * {
   color: #fff;
 }
 
+/* Недоступный переключатель (например, «Цена» в режиме без кода) */
+.qrprint__seg-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.qrprint__seg-btn:disabled:hover {
+  background: transparent;
+  color: var(--adm-ink-soft);
+}
+
 .qrprint__seg-divider {
   width: 1px;
   align-self: stretch;
@@ -9513,6 +9524,57 @@ body.is-col-resizing * {
 .qrprint__tape-label--compact .qrprint__tape-qr {
   width: 22mm;
   height: 22mm;
+}
+
+/* ── Текстовая этикетка 40×60 (без кода) ─────────────────────────
+   Код убран — на этикетке остаётся только текст: название сверху,
+   размер снизу, а блок стоит ровно посередине этикетки (имя и размер
+   по центру, как на ценнике 6×4 см). */
+.qrprint__tape-label--plain {
+  justify-content: center;
+  gap: 1.6mm;
+  padding: 2mm 3mm;
+}
+
+/* Без кода места много — длинное название переносится на две строки,
+   а не обрезается многоточием. */
+.qrprint__tape-label--plain .qrprint__tape-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.2;
+}
+
+.qrprint__tape-label--plain .qrprint__tape-dims {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+/* Блок правки текстов этикеток 40×60 (как у этикеток ящиков на A4) */
+.qrprint__tape-edit {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--adm-border-soft);
+  border-radius: var(--adm-r);
+  background: var(--adm-card);
+}
+
+.qrprint__tape-edit__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.qrprint__tape-edit__hint {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--adm-ink-muted);
 }
 
 /* ── Печать на термоэтикетке 40×60 мм (альбомная, Xprinter XP-365B) ──

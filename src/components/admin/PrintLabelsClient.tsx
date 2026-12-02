@@ -42,6 +42,20 @@
 /* eslint-disable @next/next/no-img-element -- SVG codes must be rendered at native vector URLs for print fidelity. */
 
 import { formatProductSize } from "@/lib/product-size";
+import {
+  DEFAULT_TAPE_TEXT,
+  TAPE_FONT_LIMITS,
+  clampTapeFont,
+  loadTapeTextSettings,
+  mergeTapeOverride,
+  resetTapeOverrideFonts,
+  resolveTapeFonts,
+  resolveTapeSizes,
+  resolveTapeTitle,
+  saveTapeTextSettings,
+  type TapeTextOverride,
+  type TapeTextSettings,
+} from "@/lib/print-label-text";
 import { useEffect, useMemo, useState } from "react";
 import {
   Printer,
@@ -57,7 +71,9 @@ import {
   Barcode,
   QrCode,
   Boxes,
+  Ban,
   Loader2,
+  X,
 } from "lucide-react";
 
 type Product = {
@@ -93,8 +109,8 @@ type PrintMode = "sheet" | "tape" | "single" | "brand";
 type SingleHeight = 50 | 60 | 70;
 /** Размер этикетки на листе A4 (квадратные). */
 type SheetSize = "4x4" | "5x5" | "6x6";
-/** Какой код печатать на этикетке. */
-type CodeType = "barcode" | "qr";
+/** Какой код печатать на этикетке. «none» — без кода: только текст. */
+type CodeType = "barcode" | "qr" | "none";
 
 const fmt = (n: number) => n.toLocaleString("ru-RU");
 
@@ -215,6 +231,15 @@ export function PrintLabelsClient({
   const [batch, setBatch] = useState<number | null>(null);
   const [batchCustom, setBatchCustom] = useState("");
   const [brandCopies, setBrandCopies] = useState(1);
+  // ── Текстовая этикетка 40×60: общие кегли и правки текстов ──
+  const [tapeText, setTapeText] = useState<TapeTextSettings>(() =>
+    loadTapeTextSettings()
+  );
+  // Правки по товарам: свой текст и свой кегль у каждой этикетки —
+  // так же, как в этикетках ящиков на листе A4.
+  const [tapeOverrides, setTapeOverrides] = useState<
+    Record<string, TapeTextOverride>
+  >({});
   const [selected, setSelected] = useState<Set<string>>(() => {
     // По умолчанию отмечены все видимые и в наличии
     return new Set(
@@ -243,6 +268,35 @@ export function PrintLabelsClient({
     }
   }
 
+  /** Текст этикетки 40×60: правка человека, иначе — карточка товара. */
+  function tapeTextOf(p: Product): { title: string; sizes: string } {
+    const override = tapeOverrides[p.id];
+    return {
+      title: resolveTapeTitle(override, p.name),
+      sizes: resolveTapeSizes(override, formatDims(p) ?? ""),
+    };
+  }
+
+  /** Кегли этикетки 40×60: свои у этикетки, иначе общие. */
+  function tapeFontsOf(p: Product): { name: number; sizes: number } {
+    return resolveTapeFonts(tapeOverrides[p.id], tapeText);
+  }
+
+  function setTapeOverride(p: Product, patch: Partial<TapeTextOverride>) {
+    setTapeOverrides((prev) => ({
+      ...prev,
+      [p.id]: mergeTapeOverride(prev[p.id], patch),
+    }));
+  }
+
+  /** Вернуть общие кегли этой этикетке. */
+  function resetTapeFonts(p: Product) {
+    setTapeOverrides((prev) => ({
+      ...prev,
+      [p.id]: resetTapeOverrideFonts(prev[p.id]),
+    }));
+  }
+
   function toggle(id: string) {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -262,6 +316,11 @@ export function PrintLabelsClient({
     document.body.classList.add("qrprint-mode");
     return () => document.body.classList.remove("qrprint-mode");
   }, []);
+
+  // Кегли текстовой этикетки 40×60 переживают перезагрузку страницы.
+  useEffect(() => {
+    saveTapeTextSettings(tapeText);
+  }, [tapeText]);
 
   async function handlePrint() {
     if (printPreparing || (mode === "brand" ? brandCopies < 1 : selectedProducts.length === 0)) return;
@@ -441,6 +500,16 @@ export function PrintLabelsClient({
             >
               <QrCode size={12} /> QR-код
             </button>
+            <button
+              type="button"
+              onClick={() => setCodeType("none")}
+              className={`qrprint__seg-btn${
+                codeType === "none" ? " qrprint__seg-btn--active" : ""
+              }`}
+              title="Без кода: на этикетке остаётся только название и размер — по центру, сверху название, снизу размер"
+            >
+              <Ban size={12} /> Без кода
+            </button>
             {mode === "sheet" && (
               <>
                 <span className="qrprint__seg-divider" />
@@ -503,7 +572,12 @@ export function PrintLabelsClient({
               className={`qrprint__seg-btn${
                 showPrice ? " qrprint__seg-btn--active" : ""
               }`}
-              title="Цена на этикетке"
+              disabled={mode === "tape" && codeType === "none"}
+              title={
+                mode === "tape" && codeType === "none"
+                  ? "Без кода на этикетке печатается только название и размер — цена не выводится"
+                  : "Цена на этикетке"
+              }
             >
               <Tag size={12} /> Цена
             </button>
@@ -624,25 +698,41 @@ export function PrintLabelsClient({
         )}
         {mode === "tape" && (
           <div className="qrprint__hint">
-            <strong>
-              Этикетка 40×60 мм (альбомная, 6×4 см) — один{" "}
-              {codeType === "barcode" ? "штрихкод EAN-13" : "QR-код"} по
-              центру этикетки.
-            </strong>{" "}
-            Каждая этикетка печатается отдельной страницей ровно 60×40
-            мм: название сверху, {codeType === "barcode" ? "штрихкод" : "QR"}{" "}
-            по центру, цена под ним. В диалоге печати выберите ваш
-            термопринтер (Xprinter XP-365B / Brother / MUNBYN /
-            Mercury), бумагу <strong>60×40 мм</strong> (она же «6×4 см» в
-            драйвере), поля — <strong>«Нет»</strong>, масштаб —{" "}
-            <strong>100%</strong> (не «по размеру страницы»), колонтитулы
-            — выкл. Если этикетки «съезжают» — значит в диалоге стоит
-            масштаб или поля: поставьте как указано выше.
-            {codeType === "barcode" && (
+            {codeType === "none" ? (
               <>
-                {" "}
-                Штрихкод — тот же постоянный EAN-13, что хранится в
-                карточке товара: перепечатка этикетки не меняет сам код.
+                <strong>
+                  Этикетка 40×60 мм (альбомная, 6×4 см) — только текст:
+                  название сверху, размер снизу, блок ровно по центру
+                  этикетки.
+                </strong>{" "}
+                Штрихкод и QR не печатаются. Текст и кегль правите в
+                блоке «Тексты этикеток 40×60» ниже — так же, как у
+                этикеток ящиков на листе A4. Каждая этикетка печатается
+                отдельной страницей ровно 60×40 мм.
+              </>
+            ) : (
+              <>
+                <strong>
+                  Этикетка 40×60 мм (альбомная, 6×4 см) — один{" "}
+                  {codeType === "barcode" ? "штрихкод EAN-13" : "QR-код"} по
+                  центру этикетки.
+                </strong>{" "}
+                Каждая этикетка печатается отдельной страницей ровно 60×40
+                мм: название сверху, {codeType === "barcode" ? "штрихкод" : "QR"}{" "}
+                по центру, цена под ним. В диалоге печати выберите ваш
+                термопринтер (Xprinter XP-365B / Brother / MUNBYN /
+                Mercury), бумагу <strong>60×40 мм</strong> (она же «6×4 см» в
+                драйвере), поля — <strong>«Нет»</strong>, масштаб —{" "}
+                <strong>100%</strong> (не «по размеру страницы»), колонтитулы
+                — выкл. Если этикетки «съезжают» — значит в диалоге стоит
+                масштаб или поля: поставьте как указано выше.
+                {codeType === "barcode" && (
+                  <>
+                    {" "}
+                    Штрихкод — тот же постоянный EAN-13, что хранится в
+                    карточке товара: перепечатка этикетки не меняет сам код.
+                  </>
+                )}
               </>
             )}
           </div>
@@ -697,6 +787,186 @@ export function PrintLabelsClient({
           </label>
         ))}
       </div>
+
+      {/*
+       * ── Тексты этикеток 40×60: правка руками ──
+       * Как у этикеток ящиков на листе A4: у каждой этикетки можно
+       * поправить название и размер, а также задать свой кегль.
+       * Пустое поле = берётся из карточки товара.
+       */}
+      {mode === "tape" && (
+        <section className="qrprint__tape-edit no-print">
+          <div className="qrprint__tape-edit__head">
+            <Type size={14} />
+            <b>Тексты этикеток 40×60</b>
+            <span className="qrprint__tape-edit__hint">
+              Название и размер можно поправить руками — как у этикеток
+              ящиков на листе A4. Пустое поле = берётся из карточки товара.
+            </span>
+          </div>
+
+          <div className="boxlabel-panel__row">
+            <label className="boxlabel-field">
+              <span>Название</span>
+              <input
+                type="number"
+                min={TAPE_FONT_LIMITS.nameFontPt[0]}
+                max={TAPE_FONT_LIMITS.nameFontPt[1]}
+                value={tapeText.nameFontPt}
+                onChange={(e) =>
+                  setTapeText((prev) => ({
+                    ...prev,
+                    nameFontPt: clampTapeFont(
+                      e.currentTarget.valueAsNumber,
+                      "nameFontPt",
+                      prev.nameFontPt
+                    ),
+                  }))
+                }
+              />
+              <small>pt</small>
+            </label>
+            <label className="boxlabel-field">
+              <span>Размер</span>
+              <input
+                type="number"
+                min={TAPE_FONT_LIMITS.sizesFontPt[0]}
+                max={TAPE_FONT_LIMITS.sizesFontPt[1]}
+                value={tapeText.sizesFontPt}
+                onChange={(e) =>
+                  setTapeText((prev) => ({
+                    ...prev,
+                    sizesFontPt: clampTapeFont(
+                      e.currentTarget.valueAsNumber,
+                      "sizesFontPt",
+                      prev.sizesFontPt
+                    ),
+                  }))
+                }
+              />
+              <small>pt</small>
+            </label>
+            <button
+              type="button"
+              className="admin-btn admin-btn--outline"
+              onClick={() => setTapeText({ ...DEFAULT_TAPE_TEXT })}
+            >
+              Сбросить кегли
+            </button>
+          </div>
+
+          <div className="boxlabel-edit">
+            {selectedProducts.map((p) => {
+              const override = tapeOverrides[p.id];
+              const fonts = tapeFontsOf(p);
+              const overridden =
+                override?.nameFontPt != null || override?.sizesFontPt != null;
+              return (
+                <div key={p.id} className="boxlabel-item boxlabel-item--on">
+                  <div className="boxlabel-item__head">
+                    <span className="boxlabel-item__name">{p.name}</span>
+                    {p.sku && (
+                      <span className="admin-badge admin-badge--muted">{p.sku}</span>
+                    )}
+                    {overridden && (
+                      <span className="admin-badge">шрифт свой</span>
+                    )}
+                  </div>
+                  <div className="boxlabel-item__form">
+                    <div className="boxlabel-item__grid">
+                      <div className="admin-field" style={{ marginBottom: 0 }}>
+                        <label className="admin-label">
+                          Название на этикетке
+                        </label>
+                        <input
+                          className="admin-input"
+                          value={override?.title ?? ""}
+                          placeholder={p.name}
+                          onChange={(e) =>
+                            setTapeOverride(p, {
+                              title: e.target.value === "" ? null : e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="admin-field" style={{ marginBottom: 0 }}>
+                        <label className="admin-label">
+                          Размер на этикетке
+                        </label>
+                        <input
+                          className="admin-input"
+                          value={override?.sizes ?? ""}
+                          placeholder={formatDims(p) ?? "400×300×200 мм"}
+                          onChange={(e) =>
+                            setTapeOverride(p, {
+                              sizes: e.target.value === "" ? null : e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <details className="boxlabel-item__fonts">
+                      <summary>
+                        Шрифты этой этикетки{" "}
+                        {overridden ? "(свои)" : "(как у всех)"}
+                      </summary>
+                      <div className="boxlabel-item__fonts-row">
+                        <label className="boxlabel-field boxlabel-field--mini">
+                          <span>Название</span>
+                          <input
+                            type="number"
+                            value={fonts.name}
+                            onChange={(e) =>
+                              setTapeOverride(p, {
+                                nameFontPt: clampTapeFont(
+                                  e.currentTarget.valueAsNumber,
+                                  "nameFontPt",
+                                  tapeText.nameFontPt
+                                ),
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="boxlabel-field boxlabel-field--mini">
+                          <span>Размер</span>
+                          <input
+                            type="number"
+                            value={fonts.sizes}
+                            onChange={(e) =>
+                              setTapeOverride(p, {
+                                sizesFontPt: clampTapeFont(
+                                  e.currentTarget.valueAsNumber,
+                                  "sizesFontPt",
+                                  tapeText.sizesFontPt
+                                ),
+                              })
+                            }
+                          />
+                        </label>
+                        {overridden && (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn--outline"
+                            onClick={() => resetTapeFonts(p)}
+                          >
+                            <X size={13} /> Как у всех
+                          </button>
+                        )}
+                      </div>
+                    </details>
+                  </div>
+                </div>
+              );
+            })}
+            {!selectedProducts.length && (
+              <div className="admin-empty">
+                Выберите товары — по каждому можно поправить текст
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/*
        * ── Лист A4 (сетка) ──
@@ -805,24 +1075,35 @@ export function PrintLabelsClient({
           } as React.CSSProperties}
         >
           {selectedProducts.map((p) => {
-            const dims = showSizes ? formatDims(p) : null;
+            // Текст этикетки: правка человека, иначе — карточка товара.
+            const text = tapeTextOf(p);
+            const fonts = tapeFontsOf(p);
+            const title = text.title;
+            const dims = showSizes ? text.sizes : "";
+            // Без кода на этикетке остаётся только текст: название
+            // сверху, размер снизу, блок — ровно посередине этикетки.
+            const plain = codeType === "none";
             // Много строк (название+цена+размеры или строка партии) —
             // код чуть уменьшаем (compact), чтобы всё гарантированно
             // уместилось на 40 мм высоты и этикетки не «поползли».
-            const compact = showName && showPrice && (!!dims || batch != null);
+            const compact = !plain && showName && showPrice && (!!dims || batch != null);
             return (
             <div
               key={p.id}
               className={`qrprint__tape-label${
                 compact ? " qrprint__tape-label--compact" : ""
-              }`}
+              }${plain ? " qrprint__tape-label--plain" : ""}`}
             >
-              {showName && (
-                <div className="qrprint__tape-name" title={p.name}>
-                  {p.name}
+              {showName && title.trim() && (
+                <div
+                  className="qrprint__tape-name"
+                  title={title}
+                  style={{ fontSize: `${fonts.name}pt` }}
+                >
+                  {title}
                 </div>
               )}
-              {codeType === "barcode" ? (
+              {plain ? null : codeType === "barcode" ? (
                 // ── Штрихкод на Xprinter 6×4 см ──
                 // EAN-13 почти во всю ширину этикетки (54 мм из 60) —
                 // читается камерой и USB-сканером. SVG: на 203 dpi
@@ -848,18 +1129,28 @@ export function PrintLabelsClient({
                   height={TAPE_DIM.qrSize}
                 />
               )}
-              {showPrice && p.price != null && (
-                <div className="qrprint__tape-price">
-                  {`${fmt(p.price)} ₽`}
-                </div>
-              )}
-              {batch != null && (
-                <div className="qrprint__tape-batch">
-                  {`Партия от ${batch} шт`}
-                </div>
+              {/* Без кода печатаем только название и размер: цену и
+                  строку партии в этом режиме не выводим. */}
+              {plain ? null : (
+                <>
+                  {showPrice && p.price != null && (
+                    <div className="qrprint__tape-price">
+                      {`${fmt(p.price)} ₽`}
+                    </div>
+                  )}
+                  {batch != null && (
+                    <div className="qrprint__tape-batch">
+                      {`Партия от ${batch} шт`}
+                    </div>
+                  )}
+                </>
               )}
               {dims && (
-                <div className="qrprint__tape-dims" title={dims}>
+                <div
+                  className="qrprint__tape-dims"
+                  title={dims}
+                  style={{ fontSize: `${fonts.sizes}pt` }}
+                >
                   {dims}
                 </div>
               )}
