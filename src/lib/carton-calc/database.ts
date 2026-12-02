@@ -94,13 +94,26 @@ function uniqueId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-/** Разбор одной штанцформы из недоверенного источника. */
-export function parseDie(raw: unknown, index = 0): CartonDie | null {
+/**
+ * Разбор одной штанцформы из недоверенного источника.
+ *
+ * keepIncomplete: строку без габарита (a или b не заполнены) не
+ * отбрасываем, а оставляем как есть. Нужно при сохранении: иначе
+ * строка, которую человек ещё не заполнил, молча исчезала бы из
+ * интерфейса — и из базы вместе с ней.
+ */
+export function parseDie(
+  raw: unknown,
+  index = 0,
+  options: { keepIncomplete?: boolean } = {},
+): CartonDie | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const a = num(obj.a, 0);
   const b = num(obj.b, 0);
-  if (!(a > 0) || !(b > 0)) return null;
+  if (!(a > 0) || !(b > 0)) {
+    if (!options.keepIncomplete) return null;
+  }
   return {
     id: str(obj.id).trim() || uniqueId(`d${index}`),
     name: str(obj.name).trim() || `Форма ${index + 1}`,
@@ -116,12 +129,18 @@ export function parseDie(raw: unknown, index = 0): CartonDie | null {
  * Лист без габарита бесполезен — его выбрасываем. Цена за лист может
  * быть нулевой (цена ещё не проставлена) — такой лист оставляем.
  */
-export function parseFormat(raw: unknown, index = 0): SheetFormat | null {
+export function parseFormat(
+  raw: unknown,
+  index = 0,
+  options: { keepIncomplete?: boolean } = {},
+): SheetFormat | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const w = num(obj.w, 0);
   const l = num(obj.l, 0);
-  if (!(w > 0) || !(l > 0)) return null;
+  if (!(w > 0) || !(l > 0)) {
+    if (!options.keepIncomplete) return null;
+  }
   return {
     id: str(obj.id).trim() || uniqueId(`f${index}`),
     name: str(obj.name).trim() || `${Math.round(w)}×${Math.round(l)}`,
@@ -190,7 +209,12 @@ function detectFormat(obj: Record<string, unknown>): CartonCalcFileFormat {
  */
 export function parseDatabase(
   raw: unknown,
-  options: { allowEmpty?: boolean; fallback?: CartonCalcDatabase } = {},
+  options: {
+    allowEmpty?: boolean;
+    fallback?: CartonCalcDatabase;
+    /** Не отбрасывать строки без габарита (при сохранении). */
+    keepIncomplete?: boolean;
+  } = {},
 ): CartonCalcDatabase {
   return parseDatabaseWithReport(raw, options).database;
 }
@@ -202,7 +226,12 @@ export function parseDatabase(
  */
 export function parseDatabaseWithReport(
   raw: unknown,
-  options: { allowEmpty?: boolean; fallback?: CartonCalcDatabase } = {},
+  options: {
+    allowEmpty?: boolean;
+    fallback?: CartonCalcDatabase;
+    /** Не отбрасывать строки без габарита (при сохранении). */
+    keepIncomplete?: boolean;
+  } = {},
 ): { database: CartonCalcDatabase; report: CartonCalcImportReport } {
   const base = options.fallback ?? emptyDatabase();
   const allowEmpty = options.allowEmpty === true;
@@ -278,11 +307,16 @@ export function parseDatabaseWithReport(
     return { database: empty(), report };
   }
 
+  const keepIncomplete = options.keepIncomplete === true;
   const dies = Array.isArray(obj.dies)
-    ? obj.dies.map(parseDie).filter((d): d is CartonDie => Boolean(d))
+    ? obj.dies
+        .map((d) => parseDie(d, 0, { keepIncomplete }))
+        .filter((d): d is CartonDie => Boolean(d))
     : base.dies;
   const formats = Array.isArray(obj.formats)
-    ? obj.formats.map(parseFormat).filter((f): f is SheetFormat => Boolean(f))
+    ? obj.formats
+        .map((f) => parseFormat(f, 0, { keepIncomplete }))
+        .filter((f): f is SheetFormat => Boolean(f))
     : base.formats;
 
   report.dies = dies.length;
@@ -301,6 +335,33 @@ export function parseDatabaseWithReport(
 /** Разбор базы, где пустые списки — осознанный выбор пользователя. */
 export function parseDatabaseStrict(raw: unknown): CartonCalcDatabase {
   return parseDatabase(raw, { allowEmpty: true });
+}
+
+/**
+ * Разбор базы для сохранения.
+ *
+ * Отличие от parseDatabaseStrict: строки без габарита не отбрасываются.
+ * При сохранении человек мог ещё не заполнить размеры — такая строка
+ * должна остаться у него в интерфейсе (чтобы он её дозаполнил), а не
+ * исчезнуть вместе с кнопкой «Сохранить».
+ */
+export function parseDatabaseForSave(raw: unknown): CartonCalcDatabase {
+  return parseDatabase(raw, { allowEmpty: true, keepIncomplete: true });
+}
+
+/**
+ * Готова ли штанцформа к записи в таблицы.
+ *
+ * В базе a_mm и b_mm — NOT NULL CHECK (> 0): заготовка без габарита
+ * в расчёте не годится, и база такую строку не примет.
+ */
+export function isCompleteDie(die: CartonDie): boolean {
+  return die.a > 0 && die.b > 0;
+}
+
+/** Готов ли лист к записи в таблицы (габарит заполнен). */
+export function isCompleteFormat(format: SheetFormat): boolean {
+  return format.w > 0 && format.l > 0;
 }
 
 /** Сборка базы в строку для сохранения. */

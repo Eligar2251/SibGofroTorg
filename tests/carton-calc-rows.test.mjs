@@ -128,7 +128,12 @@ test("запись базы → строка листа: площадь и це�
   assert.equal(row.is_active, true);
 });
 
-test("лист без цены пишется как null, производные — нули", () => {
+test("лист без цены пишется нулями — в NOT NULL колонки null не пишем", () => {
+  // price_per_m2 в базе объявлена как NOT NULL DEFAULT 0. Раньше сюда
+  // писался null, и Postgres отказывал всей пачке листов: база молча
+  // уезжала в settings, а человек видел «таблицы недоступны». Поэтому
+  // в колонки без явного NULL пишем число — цену ещё не проставили,
+  // значит 0.
   const row = formatToRow(
     {
       id: "f-2",
@@ -141,8 +146,9 @@ test("лист без цены пишется как null, производны�
     0,
     NOW,
   );
-  assert.equal(row.price, null, "нулевая цена пишется как null");
-  assert.equal(row.price_per_m2, null);
+  assert.equal(row.price, 0, "нулевая цена пишется числом");
+  assert.equal(row.price_per_m2, 0, "цена за м² без цены — ноль");
+  assert.notEqual(row.price_per_m2, null, "в NOT NULL колонку null не пишем");
   assert.ok(Math.abs(row.area_m2 - 0.96) < TOL, "площадь считается всегда");
 });
 

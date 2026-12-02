@@ -49,13 +49,15 @@ import {
   formatPricePerM2,
   formatSheetPrice,
   gridLayout,
+  isCompleteDie,
+  isCompleteFormat,
   maxOnSheet,
   mixBatchBreakdown,
   mixBoxPrice,
   mixDieMaterial,
   nestDies,
   optimizeMix,
-  parseDatabaseStrict,
+  parseDatabaseForSave,
   parseDatabaseWithReport,
   parseNumber,
   serializeDatabase,
@@ -70,6 +72,7 @@ import {
   type Placement,
   type SheetFormat,
 } from "@/lib/carton-calc";
+import { calcSaveMessage } from "@/lib/carton-calc/save-message";
 import { adminErrorText, adminFetch } from "@/lib/admin-fetch";
 import "./CartonCalc.css";
 
@@ -113,6 +116,38 @@ const DEFAULT_CALC: CalcState = {
   rows: [],
 };
 
+/**
+ * Черновики строк, которых на сервере ещё нет.
+ *
+ * Строку, которую человек начал заводить, но не заполнил (габарит
+ * листа или размеры заготовки), в таблицы писать нельзя — там
+ * NOT NULL CHECK. Она остаётся у него в интерфейсе, но после
+ * перезагрузки страницы её брать больше неоткуда: на сервере её нет.
+ * Поэтому берём такие строки из локальной копии — это черновик, а не
+ * данные. Заполненные строки из локальной копии не возвращаем: они
+ * хранятся на сервере, и так удалённые строки не «оживают».
+ */
+function mergeLocalDrafts(
+  server: CartonCalcDatabase,
+  local: CartonCalcDatabase | null,
+): CartonCalcDatabase {
+  if (!local) return server;
+  const known = new Set<string>([
+    ...server.dies.map((d) => d.id),
+    ...server.formats.map((f) => f.id),
+  ]);
+  const draftDies = local.dies.filter((d) => !known.has(d.id) && !isCompleteDie(d));
+  const draftFormats = local.formats.filter(
+    (f) => !known.has(f.id) && !isCompleteFormat(f),
+  );
+  if (!draftDies.length && !draftFormats.length) return server;
+  return {
+    version: server.version,
+    dies: [...server.dies, ...draftDies],
+    formats: [...server.formats, ...draftFormats],
+  };
+}
+
 function readLocalDatabase(): CartonCalcDatabase | null {
   if (typeof window === "undefined") return null;
   try {
@@ -121,7 +156,9 @@ function readLocalDatabase(): CartonCalcDatabase | null {
     // allowEmpty: пустая база — это решение человека, а не отсутствие
     // данных. Иначе удалённые листы снова «оживали» бы из локальной
     // копии при следующем открытии.
-    return parseDatabaseStrict(raw);
+    // keepIncomplete: строка, которую человек не дозаполнил, не должна
+    // исчезать — пусть лучше останется с пустыми размерами.
+    return parseDatabaseForSave(raw);
   } catch {
     return null;
   }
@@ -251,9 +288,10 @@ export function CartonCalcClient() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(adminErrorText(body, "Не удалось загрузить базу"));
         if (cancelled) return;
-        const server = parseDatabaseStrict(body?.database);
-        setDb(server);
-        writeLocalDatabase(server);
+        const server = parseDatabaseForSave(body?.database);
+        const merged = mergeLocalDrafts(server, localDb);
+        setDb(merged);
+        writeLocalDatabase(merged);
         if (body?.storage === "tables" || body?.storage === "settings") {
           setStorage(body.storage);
         }
@@ -309,7 +347,9 @@ export function CartonCalcClient() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(adminErrorText(body, "Не удалось сохранить базу"));
-      const saved = parseDatabaseStrict(body?.database);
+      // Разбор «для сохранения»: строка, которую человек ещё не
+      // заполнил, не должна исчезнуть из интерфейса после сохранения.
+      const saved = parseDatabaseForSave(body?.database);
       setDb(saved);
       writeLocalDatabase(saved);
 
@@ -323,14 +363,26 @@ export function CartonCalcClient() {
             ? "settings"
             : null;
       if (savedTo) setStorage(savedTo);
-      const hint = body?.notice ? String(body.notice) : "";
-      setNotice({
-        kind: savedTo === "settings" ? "warn" : "ok",
-        text:
-          savedTo === "settings"
-            ? `База сохранена в настройках базы (таблицы калькулятора недоступны). Данные не потеряны.${hint ? ` ${hint}` : ""}`
-            : `База сохранена на сервере — в таблицах листов и штанцформ.${hint ? ` ${hint}` : ""}`,
+
+      // Что сказать человеку. Причина отказа от базы приходит
+      // отдельным полем: раньше на любой отказ показывалось одно
+      // «таблицы недоступны» — и человек искал миграцию, хотя дело
+      // было в его же данных.
+      const skipped = Array.isArray(body?.skipped)
+        ? (body.skipped as Array<{
+            kind?: string;
+            name?: string;
+            reason?: string;
+          }>)
+        : [];
+      const message = calcSaveMessage({
+        storage: savedTo,
+        reason: body?.storageReason ?? null,
+        error: body?.storageError ?? null,
+        notice: body?.notice ?? null,
+        skipped,
       });
+      setNotice({ kind: message.kind, text: message.text });
     } catch (error) {
       setNotice({
         kind: "err",
@@ -1640,7 +1692,7 @@ export function CartonCalcClient() {
                     void adminFetch("/api/admin/carton-calc")
                       .then((res) => res.json())
                       .then((body) => {
-                        const server = parseDatabaseStrict(body?.database);
+                        const server = parseDatabaseForSave(body?.database);
                         setDb(server);
                         writeLocalDatabase(server);
                         setNotice({ kind: "ok", text: "База перезагружена с сервера" });

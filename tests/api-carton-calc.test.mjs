@@ -24,6 +24,7 @@ const {
   STUB_DB,
   STUB_DELETES,
   STUB_FAIL_ON_COLUMNS,
+  STUB_FAIL_WRITES,
   STUB_MISSING_TABLES,
   STUB_OPS,
   resetStubDb,
@@ -363,4 +364,175 @@ test("удалённые листы не возвращаются после с�
     0,
     "после сохранения пустой базы старые листы не появляются",
   );
+});
+
+/* ── Тот самый случай: лист без цены ронял всю запись ────────────── */
+
+test("лист без цены сохраняется в таблицы — price_per_m2 не может быть null", async () => {
+  // Живой случай: колонка price_per_m2 в базе NOT NULL. Раньше сюда
+  // писался null, когда цена ещё не проставлена, — и Postgres
+  // отказывал всей пачке листов. База уезжала в settings, а человек
+  // видел «таблицы калькулятора недоступны».
+  readyTables();
+
+  const res = await PUT(
+    putRequest({
+      version: 1,
+      dies: [],
+      formats: [
+        {
+          id: "f-1",
+          name: "2050×1200",
+          boardName: "",
+          w: 2050,
+          l: 1200,
+          price: 0,
+        },
+      ],
+    }),
+  );
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.storage, "tables", "база записана в таблицы");
+  assert.equal(STUB_DB.carton_calc_sheets.rows.length, 1, "лист записан");
+  assert.equal(
+    Number(STUB_DB.carton_calc_sheets.rows[0].price_per_m2),
+    0,
+    "цены за м² нет — ноль, а не null",
+  );
+  assert.notEqual(STUB_DB.carton_calc_sheets.rows[0].price, null);
+});
+
+test("лист с ценой по-прежнему пишет цену за м²", async () => {
+  readyTables();
+
+  await PUT(putRequest(BASE));
+
+  const sheet = STUB_DB.carton_calc_sheets.rows.find((r) => r.client_id === "f-1");
+  assert.ok(sheet, "лист записан");
+  assert.equal(Number(sheet.price), 420);
+  assert.equal(Number(sheet.price_per_m2), 420 / (2050 * 1200 / 1e6));
+});
+
+/* ── Незаполненные строки ────────────────────────────────────────── */
+
+test("незаполненная штанцформа не исчезает и не пишется в таблицы", async () => {
+  readyTables();
+
+  const res = await PUT(
+    putRequest({
+      version: 1,
+      dies: [{ id: "d-1", name: "Новая штанцформа", a: 0, b: 0, note: "" }],
+      formats: [
+        {
+          id: "f-1",
+          name: "2050×1200",
+          boardName: "",
+          w: 2050,
+          l: 1200,
+          price: 100,
+        },
+      ],
+    }),
+  );
+  const body = await res.json();
+
+  assert.equal(body.storage, "tables", "остальная база записана");
+  assert.equal(body.database.dies.length, 1, "строка осталась у человека");
+  assert.equal(body.database.dies[0].a, 0, "размеры не выдуманы");
+  assert.equal(
+    STUB_DB.carton_calc_dies.rows.length,
+    0,
+    "в таблицы строка без габарита не пишется",
+  );
+  assert.ok(Array.isArray(body.skipped), "человеку сказано, что не записано");
+  assert.equal(body.skipped.length, 1);
+  assert.equal(body.skipped[0].kind, "die");
+  assert.equal(body.skipped[0].name, "Новая штанцформа");
+});
+
+test("незаполненный лист остаётся в интерфейсе и попадает в резервную копию", async () => {
+  readyTables();
+
+  const res = await PUT(
+    putRequest({
+      version: 1,
+      dies: [],
+      formats: [
+        { id: "f-1", name: "Новый лист", boardName: "", w: 0, l: 0, price: 0 },
+      ],
+    }),
+  );
+  const body = await res.json();
+
+  assert.equal(body.database.formats.length, 1, "строка не исчезла");
+  assert.equal(STUB_DB.carton_calc_sheets.rows.length, 0);
+  assert.equal(body.skipped[0].kind, "sheet");
+
+  // В резервной копии (settings) строка остаётся: данные не теряются.
+  const saved = STUB_DB.settings.rows.find((r) => r.key === "carton_calc_database");
+  const parsed = JSON.parse(String(saved.value));
+  assert.equal(parsed.formats.length, 1, "в настройках строка есть");
+});
+
+test("строка без габарита не удаляет из базы ранее записанную", async () => {
+  // В таблице уже есть штанцформа. Человек добавил новую, но габарит
+  // не заполнил. Прежняя запись обязана остаться на месте.
+  readyTables();
+  await PUT(putRequest(BASE));
+  assert.equal(STUB_DB.carton_calc_dies.rows.length, 2);
+
+  await PUT(
+    putRequest({
+      version: 1,
+      dies: [
+        { id: "d-1", name: "Коробка 300×200", a: 300, b: 200, note: "" },
+        { id: "d-2", name: "Крышка", a: 500, b: 300, note: "" },
+        { id: "d-3", name: "Новая штанцформа", a: 0, b: 0, note: "" },
+      ],
+      formats: BASE.formats,
+    }),
+  );
+
+  assert.equal(
+    STUB_DB.carton_calc_dies.rows.length,
+    2,
+    "прежние штанцформы на месте",
+  );
+});
+
+/* ── Честная причина отказа ──────────────────────────────────────── */
+
+test("причина отказа базы возвращается, а не «таблицы недоступны»", async () => {
+  readyTables();
+  STUB_FAIL_WRITES.push("carton_calc_sheets");
+
+  const res = await PUT(putRequest(BASE));
+  const body = await res.json();
+
+  assert.equal(res.status, 200, "сохранение не должно падать");
+  assert.equal(body.storage, "settings", "база уехала в настройки");
+  assert.equal(body.storageReason, "write-error", "причина — отказ базы");
+  assert.match(String(body.storageError), /permission denied/);
+  assert.equal(
+    STUB_DB.settings.rows.find((r) => r.key === "carton_calc_database")
+      ? 1
+      : 0,
+    1,
+    "данные записаны в настройки",
+  );
+});
+
+test("неприменённая миграция объясняется миграцией, а не ошибкой базы", async () => {
+  resetStubDb({ settings: [] });
+  STUB_MISSING_TABLES.push("carton_calc_sheets", "carton_calc_dies");
+
+  const res = await PUT(putRequest(BASE));
+  const body = await res.json();
+
+  assert.equal(body.storage, "settings");
+  assert.equal(body.storageReason, "missing-tables");
+  assert.equal(body.storageError, undefined, "ошибки базы нет — нужна миграция");
+  assert.ok(body.notice, "есть подсказка про миграцию");
 });

@@ -96,6 +96,14 @@ export async function PUT(request: NextRequest) {
       database: saved.database,
       storage: saved.storage,
       ...(saved.notice ? { notice: saved.notice } : {}),
+      // Причина, по которой база оказалась в settings. Без неё
+      // интерфейс выдавал одно и то же «таблицы недоступны» и на
+      // отсутствие миграции, и на ошибку в самих данных.
+      ...(saved.storageReason ? { storageReason: saved.storageReason } : {}),
+      ...(saved.storageError ? { storageError: saved.storageError } : {}),
+      // Строки, которые не удалось записать в таблицы (не заполнены
+      // размеры) — человек увидит их у себя в интерфейсе.
+      ...(saved.skipped ? { skipped: saved.skipped } : {}),
     });
   } catch (error) {
     console.error("Carton-calc write error:", error);

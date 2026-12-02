@@ -51,6 +51,34 @@ export const STUB_FAIL_ON_COLUMNS: string[] = [];
 /** Таблицы, для которых имитируется PGRST205 («таблицы ещё нет — миграция не применена»). */
 export const STUB_MISSING_TABLES: string[] = [];
 
+/**
+ * Колонки NOT NULL — стенд отвечает так же, как Postgres.
+ *
+ * Без этого тесты проходили бы там, где настоящая база отказала бы.
+ * Живой пример: price_per_m2 в carton_calc_sheets объявлена NOT NULL,
+ * и запись null в неё роняла запись всей пачки листов — база молча
+ * уезжала в settings, а человек видел «таблицы недоступны».
+ */
+export const STUB_NOT_NULL: Record<string, string[]> = {
+  carton_calc_sheets: [
+    "name",
+    "board_name",
+    "w_mm",
+    "l_mm",
+    "area_m2",
+    "price_per_m2",
+    "sort_order",
+    "is_active",
+  ],
+  carton_calc_dies: ["name", "a_mm", "b_mm", "sort_order", "is_active"],
+};
+
+/**
+ * Таблицы, в которые запись падает с произвольной ошибкой — как от
+ * прав доступа или от неожиданного отказа базы.
+ */
+export const STUB_FAIL_WRITES: string[] = [];
+
 export function resetStubDb(data: Record<string, Record<string, unknown>[]>) {
   for (const key of Object.keys(STUB_DB)) STUB_DB[key].rows = [];
   for (const [table, rows] of Object.entries(data)) {
@@ -63,6 +91,7 @@ export function resetStubDb(data: Record<string, Record<string, unknown>[]>) {
   STUB_OPS.length = 0;
   STUB_FAIL_ON_COLUMNS.length = 0;
   STUB_MISSING_TABLES.length = 0;
+  STUB_FAIL_WRITES.length = 0;
 }
 
 type Predicate = (row: Record<string, unknown>) => boolean;
@@ -139,6 +168,27 @@ class StubQuery implements PromiseLike<StubResult> {
           code: "PGRST204",
           message: `Could not find the '${column}' column of '${this.table}' in the schema cache`,
         };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * NULL в колонке NOT NULL — как отдаёт Postgres: код 23502.
+   */
+  private notNullError(): StubDbError | null {
+    const columns = STUB_NOT_NULL[this.table];
+    if (!columns) return null;
+    for (const row of this.inserted) {
+      for (const column of columns) {
+        if (!(column in row)) continue;
+        const value = row[column];
+        if (value === null || value === undefined) {
+          return {
+            code: "23502",
+            message: `null value in column "${column}" of relation "${this.table}" violates not-null constraint`,
+          };
+        }
       }
     }
     return null;
@@ -254,6 +304,17 @@ class StubQuery implements PromiseLike<StubResult> {
     if (this.mode === "insert" || this.mode === "upsert") {
       const missing = this.missingColumn();
       if (missing) return { data: null, error: missing };
+      const notNull = this.notNullError();
+      if (notNull) return { data: null, error: notNull };
+      if (STUB_FAIL_WRITES.includes(this.table)) {
+        return {
+          data: null,
+          error: {
+            code: "42501",
+            message: `permission denied for table ${this.table}`,
+          },
+        };
+      }
     }
     if (this.mode === "insert") {
       const table = (STUB_DB[this.table] ||= { rows: [] });
