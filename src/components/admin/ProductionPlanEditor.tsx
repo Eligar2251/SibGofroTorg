@@ -26,6 +26,8 @@ import {
   type ProductionPlan,
 } from "@/lib/production-plan";
 import { ProductionPlanSheet } from "@/components/admin/ProductionPlanSheet";
+import { ProductNameInput } from "@/components/admin/ProductNameInput";
+import type { PickerProduct } from "@/components/admin/ProductPicker";
 
 /** Ключ черновика в браузере. */
 const DRAFT_KEY = "sgt:production-plan-manual-draft:v1";
@@ -88,7 +90,14 @@ function saveDraft(draft: ManualDraft): void {
   }
 }
 
-export function ProductionPlanEditor({ onDone }: { onDone?: () => void }) {
+export function ProductionPlanEditor({
+  onDone,
+  products = [],
+}: {
+  onDone?: () => void;
+  /** Товары из базы — подсказки в поле «наименование». */
+  products?: PickerProduct[];
+}) {
   const [draft, setDraft] = useState<ManualDraft>(() => loadDraft());
   const [printPlan, setPrintPlan] = useState<ProductionPlan | null>(null);
 
@@ -191,7 +200,9 @@ export function ProductionPlanEditor({ onDone }: { onDone?: () => void }) {
           <p className="admin-modal__desc">
             Заполните, что нужно изготовить и сколько листов расходуется.
             Листы по позициям посчитаются сами — пропорционально
-            количеству. Черновик сохраняется в этом браузере.
+            количеству. Позиции и сырьё можно выбрать из базы или вписать
+            руками; пустые строки тоже попадут в бланк — на них допишут
+            в цеху. Черновик сохраняется в этом браузере.
           </p>
 
           <div
@@ -272,13 +283,17 @@ export function ProductionPlanEditor({ onDone }: { onDone?: () => void }) {
                 {draft.items.map((item, index) => (
                   <tr key={index}>
                     <td>
-                      <input
+                      <ProductNameInput
+                        products={products}
                         value={item.name}
-                        placeholder="Например: Коробка 600×400"
-                        onChange={(e) =>
-                          updateItem(index, { name: e.target.value })
+                        placeholder="Выберите из базы или впишите своё"
+                        onChange={(value) => updateItem(index, { name: value })}
+                        onPick={(picked) =>
+                          updateItem(index, {
+                            name: picked.name,
+                            sku: picked.sku ?? "",
+                          })
                         }
-                        style={cellStyle}
                       />
                     </td>
                     <td>
@@ -347,10 +362,11 @@ export function ProductionPlanEditor({ onDone }: { onDone?: () => void }) {
           >
             Пустая колонка «Листов» — считается автоматически по сырью.
             Вписал число — считается как написано.
-            {plan.rows.length ? (
+            {plan.rows.some((row) => row.name) ? (
               <>
                 {" Сейчас: "}
                 {plan.rows
+                  .filter((row) => row.name)
                   .map((row) => `${row.name} — ${row.sheetsSpent} шт.`)
                   .join("; ")}
                 .
@@ -391,13 +407,17 @@ export function ProductionPlanEditor({ onDone }: { onDone?: () => void }) {
                 {draft.spent.map((item, index) => (
                   <tr key={index}>
                     <td>
-                      <input
+                      <ProductNameInput
+                        products={products}
                         value={item.name}
-                        placeholder="Например: Лист 1200×2000"
-                        onChange={(e) =>
-                          updateSpent(index, { name: e.target.value })
+                        placeholder="Выберите из базы или впишите своё"
+                        onChange={(value) => updateSpent(index, { name: value })}
+                        onPick={(picked) =>
+                          updateSpent(index, {
+                            name: picked.name,
+                            sku: picked.sku ?? "",
+                          })
                         }
-                        style={cellStyle}
                       />
                     </td>
                     <td>
@@ -485,7 +505,7 @@ export function ProductionPlanEditor({ onDone }: { onDone?: () => void }) {
                 title={
                   plan.rows.length
                     ? "Открыть печатный бланк"
-                    : "Сначала добавьте хотя бы одну позицию"
+                    : "Сначала добавьте хотя бы одну строку"
                 }
               >
                 <Printer size={15} /> Печать

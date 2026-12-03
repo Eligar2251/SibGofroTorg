@@ -26,10 +26,8 @@ import {
   AlertTriangle,
   X,
 } from "lucide-react";
-import {
-  ProductPicker,
-  type PickerProduct,
-} from "@/components/admin/ProductPicker";
+import { type PickerProduct } from "@/components/admin/ProductPicker";
+import { ProductNameInput } from "@/components/admin/ProductNameInput";
 import { ModalPortal } from "@/components/admin/ModalPortal";
 import { ProductionPlanSheet } from "@/components/admin/ProductionPlanSheet";
 import { ProductionPlanEditor } from "@/components/admin/ProductionPlanEditor";
@@ -50,38 +48,52 @@ import {
 
 interface SpentDraftRow {
   rowId: string;
+  /**
+   * Складской товар. Пустой productId — строка вписана руками:
+   * она печатается в плане, но склад не трогает.
+   */
   productId: string;
+  /** Наименование ручной строки. */
+  name: string;
+  /** Артикул ручной строки. */
+  sku: string;
   quantity: string;
 }
 
 interface ProducedDraftRow {
   rowId: string;
+  /** Складской товар. Пустой productId — строка вписана руками. */
   productId: string;
+  /** Наименование ручной строки. */
+  name: string;
+  /** Артикул ручной строки. */
+  sku: string;
   quantity: string;
   unitPrice: string;
   isManualPrice: boolean;
 }
 
-function makeSpentRow(productId = "", quantity = ""): SpentDraftRow {
+function makeSpentRow(init: Partial<SpentDraftRow> = {}): SpentDraftRow {
   return {
     rowId: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    productId,
-    quantity,
+    productId: init.productId ?? "",
+    name: init.name ?? "",
+    sku: init.sku ?? "",
+    quantity: init.quantity ?? "",
   };
 }
 
 function makeProducedRow(
-  productId = "",
-  quantity = "",
-  unitPrice = "",
-  isManualPrice = false
+  init: Partial<ProducedDraftRow> = {}
 ): ProducedDraftRow {
   return {
     rowId: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    productId,
-    quantity,
-    unitPrice,
-    isManualPrice,
+    productId: init.productId ?? "",
+    name: init.name ?? "",
+    sku: init.sku ?? "",
+    quantity: init.quantity ?? "",
+    unitPrice: init.unitPrice ?? "",
+    isManualPrice: init.isManualPrice ?? false,
   };
 }
 
@@ -111,17 +123,128 @@ function fmtDate(iso: string): string {
   return `${d}.${m}.${y}`;
 }
 
+/**
+ * Позиция в строке комплектации.
+ *
+ * Два варианта:
+ *   • товар со склада — тогда строка реально списывается/приходуется;
+ *   • позиция, вписанная руками — склад не трогает, строка только
+ *     печатается в плане на изготовление.
+ *
+ * Подсказки берутся из складской базы: вписал название или артикул —
+ * позиция нашлась, выбрал её — и строка стала складской.
+ */
+function AssemblyRowPosition({
+  product,
+  name,
+  sku,
+  products,
+  placeholder,
+  onNameChange,
+  onSkuChange,
+  onPick,
+  onClear,
+}: {
+  product: PickerProduct | null;
+  name: string;
+  sku: string;
+  products: PickerProduct[];
+  placeholder: string;
+  onNameChange: (value: string) => void;
+  onSkuChange: (value: string) => void;
+  onPick: (product: PickerProduct) => void;
+  onClear: () => void;
+}) {
+  if (product) {
+    return (
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "8px 10px",
+          borderRadius: 8,
+          background: "var(--adm-surface, #fff)",
+          border: "1px solid var(--adm-border, rgba(0,0,0,0.12))",
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{product.name}</div>
+          <div
+            style={{ fontSize: 11.5, color: "var(--adm-muted, #666)" }}
+          >
+            {product.sku ? `Арт. ${product.sku} · ` : ""}
+            На складе сейчас: <b>{fmtNum(product.stockQty)} шт.</b>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="admin-btn admin-btn--ghost admin-btn--sm"
+          onClick={onClear}
+          title="Выбрать другой товар"
+        >
+          Сменить
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <ProductNameInput
+            products={products}
+            value={name}
+            onChange={onNameChange}
+            onPick={onPick}
+            placeholder={placeholder}
+          />
+        </div>
+        <input
+          type="text"
+          className="admin-input"
+          value={sku}
+          onChange={(e) => onSkuChange(e.target.value)}
+          placeholder="Арт."
+          title="Артикул (можно вписать руками)"
+          style={{ width: 92, fontSize: 12.5 }}
+        />
+      </div>
+      <div
+        style={{
+          fontSize: 11.5,
+          color: "var(--adm-muted, #666)",
+          marginTop: 4,
+        }}
+      >
+        {name
+          ? "Вписано руками — печатается в плане, склад не меняется"
+          : "Выберите товар со склада или впишите позицию руками"}
+      </div>
+    </div>
+  );
+}
+
 interface AssemblyEditorProps {
   products: PickerProduct[];
   presets: AssemblyPreset[];
   latestSupplierPrices?: Record<string, LatestSupplierReceiptPrice>;
   initialKind?: AssemblyOperationKind;
-  initialSpent?: Array<{ productId: string; quantity: number }>;
+  initialSpent?: Array<{
+    productId: string;
+    quantity: number;
+    name?: string;
+    sku?: string | null;
+  }>;
   initialProduced?: Array<{
     productId: string;
     quantity: number;
     unitPrice?: number | null;
     isManualPrice?: boolean;
+    name?: string;
+    sku?: string | null;
   }>;
   initialComment?: string;
   onSuccess: (created: WarehouseAssembly) => void;
@@ -143,31 +266,46 @@ function AssemblyEditorForm({
   const [date, setDate] = useState<string>(todayIsoDate);
   const [spentRows, setSpentRows] = useState<SpentDraftRow[]>(() =>
     initialSpent && initialSpent.length > 0
-      ? initialSpent.map((r) => makeSpentRow(r.productId, String(r.quantity)))
+      ? initialSpent.map((r) =>
+          makeSpentRow({
+            productId: r.productId,
+            quantity: String(r.quantity),
+            name: r.name ?? "",
+            sku: r.sku ?? "",
+          })
+        )
       : [makeSpentRow()]
   );
   const [producedRows, setProducedRows] = useState<ProducedDraftRow[]>(() =>
     initialProduced && initialProduced.length > 0
       ? initialProduced.map((r) =>
-          makeProducedRow(
-            r.productId,
-            String(r.quantity),
-            r.unitPrice != null && r.isManualPrice ? String(r.unitPrice) : "",
-            Boolean(r.isManualPrice)
-          )
+          makeProducedRow({
+            productId: r.productId,
+            quantity: String(r.quantity),
+            name: r.name ?? "",
+            sku: r.sku ?? "",
+            unitPrice:
+              r.unitPrice != null && r.isManualPrice ? String(r.unitPrice) : "",
+            isManualPrice: Boolean(r.isManualPrice),
+          })
         )
       : [makeProducedRow()]
   );
   const [boxesPerSheetInput, setBoxesPerSheetInput] = useState<string>(() => {
+    const initialSpentReal = (initialSpent ?? []).filter((r) => r.productId);
+    const initialProducedReal = (initialProduced ?? []).filter(
+      (r) => r.productId
+    );
     if (
-      initialSpent?.length === 1 &&
-      initialProduced?.length === 1 &&
-      initialSpent[0].quantity > 0 &&
-      initialProduced[0].quantity > 0
+      initialSpentReal.length === 1 &&
+      initialProducedReal.length === 1 &&
+      initialSpentReal[0].quantity > 0 &&
+      initialProducedReal[0].quantity > 0
     ) {
       const ratio =
         Math.round(
-          (initialProduced[0].quantity / initialSpent[0].quantity) * 10000
+          (initialProducedReal[0].quantity / initialSpentReal[0].quantity) *
+            10000
         ) / 10000;
       return ratio > 0 ? String(ratio) : "";
     }
@@ -195,10 +333,16 @@ function AssemblyEditorForm({
   function applyPreset(preset: AssemblyPreset) {
     setKind(preset.kind);
     setSpentRows([
-      makeSpentRow(preset.spentProductId, String(preset.lastSpentQty)),
+      makeSpentRow({
+        productId: preset.spentProductId,
+        quantity: String(preset.lastSpentQty),
+      }),
     ]);
     setProducedRows([
-      makeProducedRow(preset.producedProductId, String(preset.lastProducedQty)),
+      makeProducedRow({
+        productId: preset.producedProductId,
+        quantity: String(preset.lastProducedQty),
+      }),
     ]);
     setBoxesPerSheetInput(preset.ratio > 0 ? String(preset.ratio) : "");
     setError("");
@@ -206,10 +350,24 @@ function AssemblyEditorForm({
 
   function swapSides() {
     setSpentRows(
-      producedRows.map((r) => makeSpentRow(r.productId, r.quantity))
+      producedRows.map((r) =>
+        makeSpentRow({
+          productId: r.productId,
+          name: r.name,
+          sku: r.sku,
+          quantity: r.quantity,
+        })
+      )
     );
     setProducedRows(
-      spentRows.map((r) => makeProducedRow(r.productId, r.quantity))
+      spentRows.map((r) =>
+        makeProducedRow({
+          productId: r.productId,
+          name: r.name,
+          sku: r.sku,
+          quantity: r.quantity,
+        })
+      )
     );
     setKind((prev) => (prev === "assembly" ? "disassembly" : "assembly"));
     setBoxesPerSheetInput((prev) => {
@@ -222,6 +380,18 @@ function AssemblyEditorForm({
     setError("");
   }
 
+  /**
+   * Индексы строк со НАСТОЯЩИМ складским товаром.
+   * Ручные строки в расчёте листов и цен не участвуют.
+   */
+  function realSpentIndexes(rows: SpentDraftRow[]): number[] {
+    return rows.map((r, i) => (r.productId ? i : -1)).filter((i) => i >= 0);
+  }
+
+  function realProducedIndexes(rows: ProducedDraftRow[]): number[] {
+    return rows.map((r, i) => (r.productId ? i : -1)).filter((i) => i >= 0);
+  }
+
   function handleSpentQtyChange(index: number, nextVal: string) {
     setSpentRows((prev) =>
       prev.map((row, idx) =>
@@ -229,62 +399,63 @@ function AssemblyEditorForm({
       )
     );
     const ratio = Number(String(boxesPerSheetInput).replace(",", "."));
-    if (
-      Number.isFinite(ratio) &&
-      ratio > 0 &&
-      spentRows.length === 1 &&
-      producedRows.length === 1 &&
-      index === 0
-    ) {
-      const parsed = Number(String(nextVal).replace(",", "."));
-      if (Number.isFinite(parsed) && parsed > 0) {
-        const autoOut = roundQty(parsed * ratio);
-        setProducedRows((prev) =>
-          prev.map((row, idx) =>
-            idx === 0 ? { ...row, quantity: String(autoOut) } : row
-          )
-        );
-      }
-    }
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    // Автоподстановка выхода — только когда складская пара одна-единственная.
+    const spentReal = realSpentIndexes(spentRows);
+    const producedReal = realProducedIndexes(producedRows);
+    if (spentReal.length !== 1 || producedReal.length !== 1) return;
+    if (spentReal[0] !== index) return;
+    const parsed = Number(String(nextVal).replace(",", "."));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    const autoOut = roundQty(parsed * ratio);
+    const targetIdx = producedReal[0];
+    setProducedRows((prev) =>
+      prev.map((row, idx) =>
+        idx === targetIdx ? { ...row, quantity: String(autoOut) } : row
+      )
+    );
   }
 
   function handleBoxesPerSheetChange(nextVal: string) {
     setBoxesPerSheetInput(nextVal);
     const ratio = Number(String(nextVal).replace(",", "."));
-    if (
-      Number.isFinite(ratio) &&
-      ratio > 0 &&
-      spentRows.length === 1 &&
-      producedRows.length === 1
-    ) {
-      const spentQty = Number(String(spentRows[0].quantity).replace(",", "."));
-      if (Number.isFinite(spentQty) && spentQty > 0) {
-        const autoOut = roundQty(spentQty * ratio);
-        setProducedRows((prev) =>
-          prev.map((row, idx) =>
-            idx === 0 ? { ...row, quantity: String(autoOut) } : row
-          )
-        );
-      }
-    }
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    const spentReal = realSpentIndexes(spentRows);
+    const producedReal = realProducedIndexes(producedRows);
+    if (spentReal.length !== 1 || producedReal.length !== 1) return;
+    const spentQty = Number(
+      String(spentRows[spentReal[0]].quantity).replace(",", ".")
+    );
+    if (!Number.isFinite(spentQty) || spentQty <= 0) return;
+    const autoOut = roundQty(spentQty * ratio);
+    const targetIdx = producedReal[0];
+    setProducedRows((prev) =>
+      prev.map((row, idx) =>
+        idx === targetIdx ? { ...row, quantity: String(autoOut) } : row
+      )
+    );
   }
 
   function handleProducedQtyChange(index: number, nextVal: string) {
     setProducedRows((prev) =>
       prev.map((r, i) => (i === index ? { ...r, quantity: nextVal } : r))
     );
-    if (spentRows.length === 1 && producedRows.length === 1 && index === 0) {
-      const spentQty = Number(String(spentRows[0].quantity).replace(",", "."));
-      const outQty = Number(String(nextVal).replace(",", "."));
-      if (
-        Number.isFinite(spentQty) &&
-        spentQty > 0 &&
-        Number.isFinite(outQty) &&
-        outQty > 0
-      ) {
-        const ratio = Math.round((outQty / spentQty) * 10000) / 10000;
-        setBoxesPerSheetInput(String(ratio));
-      }
+    const spentReal = realSpentIndexes(spentRows);
+    const producedReal = realProducedIndexes(producedRows);
+    if (spentReal.length !== 1 || producedReal.length !== 1) return;
+    if (producedReal[0] !== index) return;
+    const spentQty = Number(
+      String(spentRows[spentReal[0]].quantity).replace(",", ".")
+    );
+    const outQty = Number(String(nextVal).replace(",", "."));
+    if (
+      Number.isFinite(spentQty) &&
+      spentQty > 0 &&
+      Number.isFinite(outQty) &&
+      outQty > 0
+    ) {
+      const ratio = Math.round((outQty / spentQty) * 10000) / 10000;
+      setBoxesPerSheetInput(String(ratio));
     }
   }
 
@@ -318,14 +489,21 @@ function AssemblyEditorForm({
       return { prod, qty, before, after, unitCost, lineCost, receiptInfo };
     });
 
+    // Расчёт цены и листов — только по НАСТОЯЩИМ складским позициям.
+    // Ручные строки в формулу не входят: у них нет товара и цены.
+    const realSpentPreviews = spentPreview.filter((p) => p.prod);
+    const realProducedCount = producedRows.filter((r) => r.productId).length;
+
     const totalProducedQty = producedRows.reduce((s, r) => {
+      if (!r.productId) return s;
       const q = roundQty(
         Math.max(0, Number(String(r.quantity).replace(",", ".")) || 0)
       );
       return s + q;
     }, 0);
 
-    const singleSpent = spentPreview.length === 1 ? spentPreview[0] : null;
+    const singleSpent =
+      realSpentPreviews.length === 1 ? realSpentPreviews[0] : null;
     const explicitRatio = Number(String(boxesPerSheetInput).replace(",", "."));
 
     const producedPreview = producedRows.map((row) => {
@@ -345,8 +523,11 @@ function AssemblyEditorForm({
             : null;
 
       let autoUnitCost: number | null = null;
-      if (
-        producedRows.length === 1 &&
+      if (!prod) {
+        // Ручная строка: прихода на склад нет — цена ей не нужна.
+        autoUnitCost = null;
+      } else if (
+        realProducedCount === 1 &&
         singleSpent?.unitCost != null &&
         ratioForFormula != null &&
         ratioForFormula > 0
@@ -358,7 +539,7 @@ function AssemblyEditorForm({
         });
       } else if (totalSpentCost > 0 && totalProducedQty > 0 && qty > 0) {
         const rawShare =
-          producedRows.length === 1
+          realProducedCount === 1
             ? totalSpentCost / qty
             : totalSpentCost / totalProducedQty;
         autoUnitCost = roundMoney(rawShare + effectiveSurcharge);
@@ -417,12 +598,26 @@ function AssemblyEditorForm({
     e.preventDefault();
     setError("");
 
+    // Складские строки: реальный товар + количество.
+    // Ручные строки (без товара): уходят в документ как есть — они
+    // печатаются в плане, но склад не трогают.
     const spent = spentRows
-      .map((r) => ({
-        productId: r.productId.trim(),
-        quantity: roundQty(Number(String(r.quantity).replace(",", ".")) || 0),
-      }))
-      .filter((r) => r.productId && r.quantity > 0);
+      .map((r) => {
+        const productId = r.productId.trim();
+        const quantity = roundQty(
+          Number(String(r.quantity).replace(",", ".")) || 0
+        );
+        if (!productId) {
+          return {
+            productId: "",
+            name: r.name.trim(),
+            sku: r.sku.trim() || null,
+            quantity,
+          };
+        }
+        return { productId, quantity };
+      })
+      .filter((r) => (r.productId ? r.quantity > 0 : true));
 
     const produced = producedRows
       .map((r, idx) => {
@@ -430,6 +625,14 @@ function AssemblyEditorForm({
         const quantity = roundQty(
           Number(String(r.quantity).replace(",", ".")) || 0
         );
+        if (!productId) {
+          return {
+            productId: "",
+            name: r.name.trim(),
+            sku: r.sku.trim() || null,
+            quantity,
+          };
+        }
         const parsedManual = Number(String(r.unitPrice).replace(",", "."));
         const hasManual =
           r.isManualPrice &&
@@ -445,13 +648,13 @@ function AssemblyEditorForm({
           ...(finalPrice !== undefined ? { unitPrice: finalPrice } : {}),
         };
       })
-      .filter((r) => r.productId && r.quantity > 0);
+      .filter((r) => (r.productId ? r.quantity > 0 : true));
 
-    if (spent.length === 0) {
+    if (!spent.some((r) => r.productId)) {
       setError("Выберите исходный товар и введите потраченное количество");
       return;
     }
-    if (produced.length === 0) {
+    if (!produced.some((r) => r.productId)) {
       setError("Выберите получаемую позицию и введите количество выхода");
       return;
     }
@@ -652,63 +855,50 @@ function AssemblyEditorForm({
               >
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    {pInfo?.prod ? (
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                          padding: "8px 10px",
-                          borderRadius: 8,
-                          background: "var(--adm-surface, #fff)",
-                          border:
-                            "1px solid var(--adm-border, rgba(0,0,0,0.12))",
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                            {pInfo.prod.name}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 11.5,
-                              color: "var(--adm-muted, #666)",
-                            }}
-                          >
-                            {pInfo.prod.sku ? `Арт. ${pInfo.prod.sku} · ` : ""}
-                            На складе сейчас: <b>{fmtNum(pInfo.before)} шт.</b>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn--ghost admin-btn--sm"
-                          onClick={() => {
-                            setSpentRows((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, productId: "" } : r
-                              )
-                            );
-                          }}
-                          title="Выбрать другой товар"
-                        >
-                          Сменить
-                        </button>
-                      </div>
-                    ) : (
-                      <ProductPicker
-                        products={stockProducts}
-                        allowCreate={false}
-                        onPick={(picked) => {
-                          setSpentRows((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, productId: picked.id } : r
-                            )
-                          );
-                        }}
-                        placeholder="Выберите исходный товар (напр. лист картона)…"
-                      />
-                    )}
+                    <AssemblyRowPosition
+                      product={pInfo?.prod ?? null}
+                      name={row.name}
+                      sku={row.sku}
+                      products={stockProducts}
+                      placeholder="Выберите исходный товар (напр. лист картона)…"
+                      onNameChange={(value) =>
+                        setSpentRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, name: value, sku: "" } : r
+                          )
+                        )
+                      }
+                      onSkuChange={(value) =>
+                        setSpentRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, sku: value } : r
+                          )
+                        )
+                      }
+                      onPick={(picked) =>
+                        setSpentRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? {
+                                  ...r,
+                                  productId: picked.id,
+                                  name: picked.name,
+                                  sku: picked.sku ?? "",
+                                }
+                              : r
+                          )
+                        )
+                      }
+                      onClear={() =>
+                        setSpentRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? { ...r, productId: "", name: "", sku: "" }
+                              : r
+                          )
+                        )
+                      }
+                    />
                   </div>
                   {spentRows.length > 1 && (
                     <button
@@ -763,9 +953,9 @@ function AssemblyEditorForm({
                   )}
                 </div>
 
-                {spentRows.length === 1 &&
-                  producedRows.length === 1 &&
-                  idx === 0 && (
+                {spentRows.filter((r) => r.productId).length === 1 &&
+                  producedRows.filter((r) => r.productId).length === 1 &&
+                  idx === spentRows.findIndex((r) => r.productId) && (
                     <div
                       style={{
                         display: "flex",
@@ -922,70 +1112,57 @@ function AssemblyEditorForm({
               >
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    {pInfo?.prod ? (
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                          padding: "8px 10px",
-                          borderRadius: 8,
-                          background: "var(--adm-surface, #fff)",
-                          border:
-                            "1px solid var(--adm-border, rgba(0,0,0,0.12))",
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                            {pInfo.prod.name}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 11.5,
-                              color: "var(--adm-muted, #666)",
-                            }}
-                          >
-                            {pInfo.prod.sku ? `Арт. ${pInfo.prod.sku} · ` : ""}
-                            На складе сейчас: <b>{fmtNum(pInfo.before)} шт.</b>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn--ghost admin-btn--sm"
-                          onClick={() => {
-                            setProducedRows((prev) =>
-                              prev.map((r, i) =>
-                                i === idx
-                                  ? {
-                                      ...r,
-                                      productId: "",
-                                      unitPrice: "",
-                                      isManualPrice: false,
-                                    }
-                                  : r
-                              )
-                            );
-                          }}
-                          title="Выбрать другой товар"
-                        >
-                          Сменить
-                        </button>
-                      </div>
-                    ) : (
-                      <ProductPicker
-                        products={stockProducts}
-                        allowCreate={false}
-                        onPick={(picked) => {
-                          setProducedRows((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, productId: picked.id } : r
-                            )
-                          );
-                        }}
-                        placeholder="Выберите получаемую позицию (напр. коробка)…"
-                      />
-                    )}
+                    <AssemblyRowPosition
+                      product={pInfo?.prod ?? null}
+                      name={row.name}
+                      sku={row.sku}
+                      products={stockProducts}
+                      placeholder="Выберите получаемую позицию (напр. коробка)…"
+                      onNameChange={(value) =>
+                        setProducedRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, name: value, sku: "" } : r
+                          )
+                        )
+                      }
+                      onSkuChange={(value) =>
+                        setProducedRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, sku: value } : r
+                          )
+                        )
+                      }
+                      onPick={(picked) =>
+                        setProducedRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? {
+                                  ...r,
+                                  productId: picked.id,
+                                  name: picked.name,
+                                  sku: picked.sku ?? "",
+                                }
+                              : r
+                          )
+                        )
+                      }
+                      onClear={() =>
+                        setProducedRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? {
+                                  ...r,
+                                  productId: "",
+                                  name: "",
+                                  sku: "",
+                                  unitPrice: "",
+                                  isManualPrice: false,
+                                }
+                              : r
+                          )
+                        )
+                      }
+                    />
                   </div>
                   {producedRows.length > 1 && (
                     <button
@@ -1040,62 +1217,77 @@ function AssemblyEditorForm({
                   )}
                 </div>
 
-                {/* Редактируемая цена прихода с автоформулой (цена листа / выход + 2 ₽) */}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <label style={{ fontSize: 12.5, fontWeight: 600 }}>
-                    Цена прихода (себестоимость), ₽/шт.:
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    inputMode="decimal"
-                    className="admin-input"
-                    style={{ width: 120, fontWeight: 700 }}
-                    placeholder="Авто по формуле"
-                    value={displayedPrice}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setProducedRows((prev) =>
-                        prev.map((r, i) =>
-                          i === idx
-                            ? {
-                                ...r,
-                                unitPrice: val,
-                                isManualPrice: val.trim() !== "",
-                              }
-                            : r
-                        )
-                      );
+                {/* Редактируемая цена прихода с автоформулой (цена листа / выход + 2 ₽).
+                    У ручной строки цены нет: её не приходуют на склад. */}
+                {!row.productId ? (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: "var(--adm-muted, #555)",
+                      background: "rgba(0,0,0,0.04)",
+                      padding: "5px 8px",
+                      borderRadius: 6,
                     }}
-                  />
-                  {row.isManualPrice && pInfo?.autoUnitCost != null && (
-                    <button
-                      type="button"
-                      className="admin-btn admin-btn--ghost admin-btn--sm"
-                      style={{ fontSize: 11.5, padding: "3px 8px" }}
-                      onClick={() =>
+                  >
+                    Ручная позиция — прихода на склад нет, цена не нужна.
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <label style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      Цена прихода (себестоимость), ₽/шт.:
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      className="admin-input"
+                      style={{ width: 120, fontWeight: 700 }}
+                      placeholder="Авто по формуле"
+                      value={displayedPrice}
+                      onChange={(e) => {
+                        const val = e.target.value;
                         setProducedRows((prev) =>
                           prev.map((r, i) =>
                             i === idx
-                              ? { ...r, unitPrice: "", isManualPrice: false }
+                              ? {
+                                  ...r,
+                                  unitPrice: val,
+                                  isManualPrice: val.trim() !== "",
+                                }
                               : r
                           )
-                        )
-                      }
-                      title="Вернуть автоматический расчёт по стандартной формуле"
-                    >
-                      ↺ Авто ({fmtMoney(pInfo.autoUnitCost)} ₽)
-                    </button>
-                  )}
-                </div>
+                        );
+                      }}
+                    />
+                    {row.isManualPrice && pInfo?.autoUnitCost != null && (
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn--ghost admin-btn--sm"
+                        style={{ fontSize: 11.5, padding: "3px 8px" }}
+                        onClick={() =>
+                          setProducedRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? { ...r, unitPrice: "", isManualPrice: false }
+                                : r
+                            )
+                          )
+                        }
+                        title="Вернуть автоматический расчёт по стандартной формуле"
+                      >
+                        ↺ Авто ({fmtMoney(pInfo.autoUnitCost)} ₽)
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {(pInfo?.effectiveUnitCost != null ||
                   pInfo?.autoUnitCost != null) && (
@@ -1433,12 +1625,19 @@ export function WarehouseAssemblies({
   const [repeatSeed, setRepeatSeed] = useState<{
     key: number;
     kind: AssemblyOperationKind;
-    spent: Array<{ productId: string; quantity: number }>;
+    spent: Array<{
+      productId: string;
+      quantity: number;
+      name?: string;
+      sku?: string | null;
+    }>;
     produced: Array<{
       productId: string;
       quantity: number;
       unitPrice?: number | null;
       isManualPrice?: boolean;
+      name?: string;
+      sku?: string | null;
     }>;
     comment: string;
   } | null>(null);
@@ -1590,12 +1789,16 @@ export function WarehouseAssemblies({
       spent: doc.spentItems.map((i) => ({
         productId: i.productId,
         quantity: i.quantity,
+        name: i.name,
+        sku: i.sku,
       })),
       produced: doc.producedItems.map((i) => ({
         productId: i.productId,
         quantity: i.quantity,
         unitPrice: i.unitCost,
         isManualPrice: Boolean(i.isManualPrice),
+        name: i.name,
+        sku: i.sku,
       })),
       comment: doc.comment || "",
     });
@@ -1763,7 +1966,10 @@ export function WarehouseAssemblies({
       {/* План без комплектации: позиции и сырьё вводятся руками. */}
       {standalonePlan && (
         <ModalPortal>
-          <ProductionPlanEditor onDone={() => setStandalonePlan(false)} />
+          <ProductionPlanEditor
+            products={products}
+            onDone={() => setStandalonePlan(false)}
+          />
         </ModalPortal>
       )}
 
@@ -1901,12 +2107,23 @@ export function WarehouseAssemblies({
                       <td>
                         {doc.spentItems.map((it, idx) => (
                           <div key={idx} style={{ fontSize: 13 }}>
-                            <span>{it.name}</span>{" "}
+                            <span>
+                              {it.name || <span className="admin-muted">—</span>}
+                            </span>{" "}
                             <strong
                               style={{ color: "var(--adm-rust, #b83a24)" }}
                             >
                               −{fmtNum(it.quantity)} шт.
                             </strong>
+                            {it.printOnly ? (
+                              <span
+                                className="admin-badge admin-badge--muted"
+                                style={{ fontSize: 10.5, marginLeft: 5 }}
+                                title="Вписано руками: склад не меняется, только печатается в плане"
+                              >
+                                вручную
+                              </span>
+                            ) : null}
                             {it.unitCost != null && (
                               <span
                                 className="admin-muted"
@@ -1934,12 +2151,23 @@ export function WarehouseAssemblies({
                       <td>
                         {doc.producedItems.map((it, idx) => (
                           <div key={idx} style={{ fontSize: 13 }}>
-                            <span>{it.name}</span>{" "}
+                            <span>
+                              {it.name || <span className="admin-muted">—</span>}
+                            </span>{" "}
                             <strong
                               style={{ color: "var(--adm-pine, #2c5e4f)" }}
                             >
                               +{fmtNum(it.quantity)} шт.
                             </strong>
+                            {it.printOnly ? (
+                              <span
+                                className="admin-badge admin-badge--muted"
+                                style={{ fontSize: 10.5, marginLeft: 5 }}
+                                title="Вписано руками: склад не меняется, только печатается в плане"
+                              >
+                                вручную
+                              </span>
+                            ) : null}
                             {it.unitCost != null && (
                               <span
                                 className="admin-muted"

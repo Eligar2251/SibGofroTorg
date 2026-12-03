@@ -45,6 +45,37 @@ export interface AssemblyLineItem {
   sourceSupplier?: string | null;
   /** Предыдущая закупочная цена карточки товара (для корректного сторно). */
   previousPurchasePrice?: number | null;
+  /**
+   * Строка вписана руками: за ней НЕТ складского товара.
+   *
+   * Такая строка печатается в плане на изготовление (работник видит, что
+   * надо сделать), но склад не трогает: списывать и приходовать нечего.
+   * У неё пустой `productId` — поэтому она автоматически не попадает
+   * ни в движения остатков, ни в приход поставки ПО-….
+   */
+  printOnly?: boolean;
+}
+
+/**
+ * Ручная (печатная) строка: её нет на складе.
+ *
+ * Проверка двойная — по явной пометке `printOnly` и по пустому
+ * `productId`. Второе условие страхует от забытой пометки: строка без
+ * товара всё равно не может двигать остатки.
+ */
+export function isPrintOnlyLine(
+  item: { productId?: string | null; printOnly?: boolean } | null | undefined
+): boolean {
+  if (!item) return false;
+  if (item.printOnly === true) return true;
+  return !String(item.productId || "").trim();
+}
+
+/** Складские строки документа — те, что реально двигают остатки. */
+export function warehouseLines<T extends { productId?: string | null; printOnly?: boolean }>(
+  lines: T[] | null | undefined
+): T[] {
+  return (lines ?? []).filter((line) => !isPrintOnlyLine(line));
 }
 
 export interface WarehouseAssembly {
@@ -87,6 +118,13 @@ export interface AssemblyDraftLine {
    * `(цена_листа_из_последнего_прихода / коробок_с_листа) + 2 ₽`.
    */
   unitPrice?: number | null;
+  /**
+   * Наименование строки, вписанной руками (когда `productId` пустой).
+   * Такая строка попадает в печатный план, но не двигает склад.
+   */
+  name?: string | null;
+  /** Артикул строки, вписанной руками. */
+  sku?: string | null;
 }
 
 export interface AssemblyProductSnapshot {
@@ -222,6 +260,55 @@ function normalizeDraftLines(lines: AssemblyDraftLine[]): NormalizedDraftLine[] 
   }));
 }
 
+/**
+ * Строка, вписанная руками: печатается в плане, но склад не трогает.
+ *
+ * Пустое наименование — не ошибка: это «пустая строка бланка», на которой
+ * работник допишет от руки.
+ */
+function buildPrintLine(raw: any): AssemblyLineItem {
+  return {
+    productId: "",
+    name: String(raw?.name ?? "").trim(),
+    sku: raw?.sku ? String(raw.sku) : null,
+    quantity: roundQty(Number(raw?.quantity) || 0),
+    unitCost: null,
+    lineCost: 0,
+    printOnly: true,
+  };
+}
+
+/**
+ * Собирает строки документа в том же порядке, в каком их ввёл человек.
+ *
+ * Складские строки берутся из подготовленного плана (там уже посчитаны
+ * цены и слияны дубли), ручные — из исходных данных как есть.
+ */
+function mergeOrderedLines(
+  raw: any,
+  prepared: AssemblyLineItem[]
+): AssemblyLineItem[] {
+  const byProduct = new Map<string, AssemblyLineItem>();
+  for (const line of prepared) byProduct.set(line.productId, line);
+
+  const used = new Set<string>();
+  const out: AssemblyLineItem[] = [];
+  for (const entry of Array.isArray(raw) ? raw : []) {
+    if (!entry || typeof entry !== "object") continue;
+    const productId = String(entry?.productId || "").trim();
+    if (!productId) {
+      out.push(buildPrintLine(entry));
+      continue;
+    }
+    const line = byProduct.get(productId);
+    // Повтор того же товара уже слит в подготовленном плане.
+    if (!line || used.has(productId)) continue;
+    used.add(productId);
+    out.push(line);
+  }
+  return out;
+}
+
 function lookupSupplierPrice(
   source:
     | Map<string, LatestSupplierReceiptPrice>
@@ -237,8 +324,16 @@ function lookupSupplierPrice(
 export interface PreparedAssemblyPlan {
   kind: AssemblyOperationKind;
   date: string;
+  /** Складские строки списания (те, что реально списываются со склада). */
   spentItems: AssemblyLineItem[];
+  /** Складские строки прихода (те, что реально приходуются). */
   producedItems: AssemblyLineItem[];
+  /**
+   * Строки документа в исходном порядке: складские + вписанные руками.
+   * Именно они сохраняются в комплектации и попадают в печатный план.
+   */
+  spentLines: AssemblyLineItem[];
+  producedLines: AssemblyLineItem[];
   /** Себестоимость потраченного сырья (листов) без надбавки. */
   totalCost: number;
   /** Суммарная стоимость оприходования выпуска (с учётом +2 ₽ или ручных цен). */
@@ -504,6 +599,8 @@ export function prepareAssemblyPlan(params: {
     date,
     spentItems,
     producedItems,
+    spentLines: mergeOrderedLines(params.spent, spentItems),
+    producedLines: mergeOrderedLines(params.produced, producedItems),
     totalCost,
     producedTotalCost,
     boxesPerSheet,
@@ -531,6 +628,8 @@ export function computeAssemblyStockDeltas(
 ): Array<{ productId: string; delta: number }> {
   const byProduct = new Map<string, number>();
   for (const item of assembly.spentItems || []) {
+    // Ручные строки (без складского товара) склад не двигают.
+    if (isPrintOnlyLine(item)) continue;
     const qty = roundQty(Number(item.quantity) || 0);
     if (!item.productId || qty <= 0) continue;
     byProduct.set(
@@ -540,6 +639,7 @@ export function computeAssemblyStockDeltas(
   }
   if (!options?.spentOnly) {
     for (const item of assembly.producedItems || []) {
+      if (isPrintOnlyLine(item)) continue;
       const qty = roundQty(Number(item.quantity) || 0);
       if (!item.productId || qty <= 0) continue;
       byProduct.set(
@@ -557,7 +657,24 @@ function normalizeLineItem(raw: any): AssemblyLineItem | null {
   if (!raw || typeof raw !== "object") return null;
   const productId = String(raw.productId || raw.product_id || "").trim();
   const quantity = roundQty(Number(raw.quantity) || 0);
-  if (!productId || quantity <= 0) return null;
+  const printOnly =
+    raw.printOnly === true || raw.print_only === true || !productId;
+
+  if (printOnly) {
+    // Ручная строка: печатается в плане, склад не трогает.
+    // Пустое наименование допустимо — это пустая строка бланка.
+    return {
+      productId: "",
+      name: String(raw.name ?? "").trim(),
+      sku: raw.sku ? String(raw.sku) : null,
+      quantity,
+      unitCost: null,
+      lineCost: 0,
+      printOnly: true,
+    };
+  }
+
+  if (quantity <= 0) return null;
   const unitCostRaw = raw.unitCost ?? raw.unit_cost;
   const unitCost =
     unitCostRaw != null &&
@@ -619,7 +736,11 @@ export function normalizeWarehouseAssembly(raw: any): WarehouseAssembly | null {
     .map(normalizeLineItem)
     .filter((x: AssemblyLineItem | null): x is AssemblyLineItem => x !== null);
 
-  if (spentItems.length === 0 || producedItems.length === 0) return null;
+  // Комплектация — складская операция: в документе должна быть хотя бы по
+  // одной настоящей складской позиции с каждой стороны. Ручные строки
+  // (вписанные от руки) складскими не являются и документ не создают.
+  if (warehouseLines(spentItems).length === 0) return null;
+  if (warehouseLines(producedItems).length === 0) return null;
 
   const totalCostRaw = raw.totalCost ?? raw.total_cost;
   const totalCost =
@@ -724,20 +845,23 @@ export function extractAssemblyPresets(
 ): AssemblyPreset[] {
   const map = new Map<string, AssemblyPreset>();
   const sorted = [...(assemblies || [])]
-    .filter(
-      (doc) =>
-        doc.status === "posted" &&
-        doc.spentItems.length === 1 &&
-        doc.producedItems.length === 1
-    )
+    .filter((doc) => {
+      if (doc.status !== "posted") return false;
+      // Пресет — это связка настоящих складских позиций.
+      // Ручные строки в неё не входят.
+      return (
+        warehouseLines(doc.spentItems).length === 1 &&
+        warehouseLines(doc.producedItems).length === 1
+      );
+    })
     .sort((a, b) => {
       if (a.date !== b.date) return b.date.localeCompare(a.date);
       return b.number - a.number;
     });
 
   for (const doc of sorted) {
-    const spent = doc.spentItems[0];
-    const prod = doc.producedItems[0];
+    const spent = warehouseLines(doc.spentItems)[0];
+    const prod = warehouseLines(doc.producedItems)[0];
     const key = `${doc.kind}:${spent.productId}->${prod.productId}`;
     const existing = map.get(key);
     if (existing) {
@@ -810,7 +934,7 @@ export function summarizeProductAssemblies(
     for (const spent of doc.spentItems) {
       if (spent.productId !== id) continue;
       assembledOutQty = roundQty(assembledOutQty + spent.quantity);
-      const outSummary = doc.producedItems
+      const outSummary = warehouseLines(doc.producedItems)
         .map((p) => `${p.name} (+${p.quantity} шт.)`)
         .join(", ");
       events.push({
@@ -834,7 +958,7 @@ export function summarizeProductAssemblies(
       if (!doc.linkedReceiptId) {
         unreceiptedInQty = roundQty(unreceiptedInQty + prod.quantity);
       }
-      const inSummary = doc.spentItems
+      const inSummary = warehouseLines(doc.spentItems)
         .map((s) => `${s.name} (−${s.quantity} шт.)`)
         .join(", ");
       const receiptSuffix = doc.linkedReceiptNumber
