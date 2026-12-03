@@ -7,7 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sgt-full-backup-'));
 process.env.SGT_DATA_DIR = temp;
-const { validateFullSnapshot, captureFullSnapshot, restoreFullSnapshot, runFullReplication, fullBackupStatus } = await import('../src/lib/full-backup.ts');
+const { validateFullSnapshot, captureFullSnapshot, restoreFullSnapshot, runFullReplication, fullBackupStatus, resolveMirrorTargets, markReplicaCopied } = await import('../src/lib/full-backup.ts');
 const { saveFullBackupSettings, readFullBackupSettings } = await import('../src/lib/full-backup-settings.ts');
 const { saveDbRuntimeConfig } = await import('../src/lib/db-runtime-config.ts');
 const { getLocalJsonDbClient, getLocalDbSummary, importLocalDbSnapshot } = await import('../src/lib/local-json-db.ts');
@@ -81,6 +81,28 @@ test('server local snapshot and restore are disabled while old data is retained'
   assert.ok(getLocalDbSummary().pendingMutationsCount > 0);
   const bad = structuredClone(snapshot); delete bad.tables.products[0].name;
   assert.throws(() => validateFullSnapshot(bad), /неполные строки/);
+});
+
+test('the mirror always writes into the database that is not the working one', () => {
+  const settings = (targets) => ({ enabled: true, intervalSec: 150, targets: { local: false, ...targets } });
+  // Рабочая база #1 — копия идёт в #2.
+  assert.deepEqual(resolveMirrorTargets(settings({ primary: false, secondary: true }), 'primary'), ['secondary']);
+  assert.deepEqual(resolveMirrorTargets(settings({ primary: true, secondary: false }), 'primary'), ['secondary']);
+  // После переключения рабочей базы зеркало продолжает обновлять вторую.
+  assert.deepEqual(resolveMirrorTargets(settings({ primary: false, secondary: true }), 'secondary'), ['primary']);
+  assert.deepEqual(resolveMirrorTargets(settings({ primary: true, secondary: false }), 'secondary'), ['primary']);
+  // Без разрешения зеркалирования копирования нет.
+  assert.deepEqual(resolveMirrorTargets(settings({ primary: false, secondary: false }), 'primary'), []);
+  // Локальная JSON-БД в копировании не участвует.
+  assert.deepEqual(resolveMirrorTargets(settings({ primary: true, secondary: true }), 'local'), []);
+});
+
+test('a completed transfer marks the copy as confirmed for a later switch of the working database', async () => {
+  saveDbRuntimeConfig({ activeBackend: 'primary', autoFailover: true });
+  markReplicaCopied('secondary', 'primary', 'Перенос из Supabase #1: 10 строк');
+  const status = fullBackupStatus();
+  assert.equal(status.targets.secondary.state, 'ok');
+  assert.equal(status.targets.secondary.source, 'primary');
 });
 
 test('snapshot replication copies inserts and deletions and protects concurrently modified local data', async () => {

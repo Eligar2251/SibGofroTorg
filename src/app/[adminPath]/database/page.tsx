@@ -9,6 +9,7 @@ import { hasPermission, verifySession } from "@/lib/auth";
 import { canAccessDatabase } from "@/lib/admin-rbac";
 import { DatabaseBrowser } from "@/components/admin/DatabaseBrowser";
 import { DatabaseBackendSwitcher } from "@/components/admin/DatabaseBackendSwitcher";
+import { DatabaseTransferPanel } from "@/components/admin/DatabaseTransferPanel";
 import { isPcLocalServer } from "@/lib/pc-local-runtime";
 import { PcLocalReadOnlyPanel } from "@/components/admin/PcLocalReadOnlyPanel";
 import { PcScheduledFullBackupPanel } from "@/components/admin/PcScheduledFullBackup";
@@ -47,6 +48,7 @@ export default async function AdminDatabasePage({
       {session.role === "owner" && <PcLocalReadOnlyPanel adminPath={ADMIN_PATH} />}
       {session.role === "owner" && <PcScheduledFullBackupPanel username={session.username} />}
       {session.role === "owner" && <SqlDataDumpPanel />}
+      {session.role === "owner" && <DatabaseTransferPanel />}
       <DatabaseBackendSwitcher pcLocalSite={isPcLocalServer()} ownerUsername={session.role === "owner" ? session.username : undefined} />
       <DatabaseBrowser />
     </div>

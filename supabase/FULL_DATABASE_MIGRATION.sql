@@ -6,6 +6,10 @@
 --   Полное развёртывание ИЛИ обновление схемы БД в 1 запуск для переезда
 --   на облачный Supabase (Supabase Cloud) или любой self-hosted Supabase.
 --
+--   Файл одинаков для ОБЕИХ баз (основной и резервной, например на Beget).
+--   Он сам создаёт недостающие роли и функцию auth.role(), поэтому
+--   применяется и к обычному PostgreSQL без установленного Supabase.
+--
 -- Включает абсолютно ВСЕ миграции проекта (schema.sql + все 80 файла
 -- migration_*.sql, включая прошлые и текущие пул-реквесты/мержи):
 --   • Все 58 таблиц проекта (каталог, связки карточек product_link_groups,
@@ -32,6 +36,46 @@
 -- =====================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ---------------------------------------------------------------------
+-- ПЕРЕНОСИМОСТЬ: роли и auth.role()
+--
+-- Файл должен одинаково применяться к обеим базам (основной и резервной,
+-- например на Beget). В Supabase роли anon / authenticated / service_role
+-- и функция auth.role() уже есть, поэтому всё создаётся условно и
+-- ничего не перезаписывается. На обычном PostgreSQL без Supabase эти
+-- роли и функция нужны для политик RLS и для выдачи прав на функции
+-- копирования, поэтому они создаются здесь.
+--
+-- Итог: обе базы получают одну и ту же схему и одинаковый набор функций.
+-- ---------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    CREATE ROLE anon NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    CREATE ROLE authenticated NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN;
+  END IF;
+END $$;
+
+-- auth.role() в Supabase читает роль из JWT. На обычном PostgreSQL
+-- вызовов через PostgREST нет, поэтому возвращаем service_role —
+-- политики RLS для служебных таблиц остаются закрытыми для anon.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'auth') THEN
+    CREATE SCHEMA auth;
+  END IF;
+  -- Внутри DO-блока нельзя использовать dollar-quoting: такой маркер закрыл бы
+  -- блок досрочно. Поэтому текст функции передаётся обычной строкой.
+  IF to_regprocedure('auth.role()') IS NULL THEN
+    EXECUTE 'CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS ''SELECT ''''service_role''''::text''';
+  END IF;
+END $$;
 
 
 -- =====================================================================
