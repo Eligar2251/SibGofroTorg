@@ -30,6 +30,7 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 const ROOT = process.cwd();
 const RESET = path.join(ROOT, "supabase/migration_carton_calc_reset.sql");
 const MIGRATION = path.join(ROOT, "supabase/migration_carton_calc.sql");
+const CHECK = path.join(ROOT, "supabase/check_carton_calc.sql");
 
 /** Базовая схема: функция триггера и таблица настроек. */
 const BASE_SCHEMA = `
@@ -227,12 +228,18 @@ test("пересборка идемпотентна: повторный запу
   }
 });
 
-test("без резервной копии в настройках таблицы просто пустеют — без ошибки", { timeout: 60000 }, async () => {
+test("без копии в настройках база возвращается из копии таблиц", { timeout: 60000 }, async () => {
+  // Копии в настройках нет — но данные лежат в самих таблицах.
+  // Пустые таблицы хуже, чем восстановленные: поэтому пересборка
+  // берёт копию таблиц (схлопывая одинаковые идентификаторы).
   const db = await freshDb({ backup: null });
   try {
     await applyReset(db);
     const sheets = await rows(db, "carton_calc_sheets");
-    assert.equal(sheets.length, 0, "листов нет, но пересборка не упала");
+    assert.equal(sheets.length, 1, "строка из таблиц вернулась");
+    assert.equal(sheets[0].client_id, "f-1");
+    const dies = await rows(db, "carton_calc_dies");
+    assert.equal(dies.length, 1, "штанцформа из таблиц вернулась");
   } finally {
     await db.close();
   }
@@ -243,7 +250,8 @@ test("битая копия в настройках не роняет перес
   try {
     await applyReset(db);
     const sheets = await rows(db, "carton_calc_sheets");
-    assert.equal(sheets.length, 0, "мусор в настройках не превращается в строки");
+    assert.equal(sheets.length, 1, "мусор в настройках не превращается в строки");
+    assert.equal(sheets[0].client_id, "f-1", "вернулась строка из копии таблиц");
   } finally {
     await db.close();
   }
@@ -273,6 +281,132 @@ test("пересборка даёт ту же схему, что и основн
       sheetsBefore,
       "набор колонок после пересборки совпадает с основной миграцией",
     );
+  } finally {
+    await db.close();
+  }
+});
+
+test("пересборка проходит даже на таблицах старой схемы", { timeout: 60000 }, async () => {
+  // Раньше копия читалась прямыми обращениями к колонкам
+  // (client_id, board_name, price). На старой схеме такой отказ
+  // уводил в откат ВСЮ пересборку: восстановиться было нечем —
+  // скрипт не мог починить базу, которую сам же и сломал.
+  // Теперь копия снимается через to_jsonb(строка) и не зависит от
+  // набора колонок.
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  try {
+    await db.exec(BASE_SCHEMA);
+    await db.exec(`
+      CREATE TABLE carton_calc_sheets (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        name TEXT NOT NULL,
+        w_mm NUMERIC(10,2) NOT NULL,
+        l_mm NUMERIC(10,2) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE TABLE carton_calc_dies (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        name TEXT NOT NULL,
+        a_mm NUMERIC(10,2) NOT NULL,
+        b_mm NUMERIC(10,2) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      INSERT INTO carton_calc_sheets (name, w_mm, l_mm) VALUES ('2050×1200', 2050, 1200);
+      INSERT INTO carton_calc_dies (name, a_mm, b_mm) VALUES ('Коробка 300×200', 300, 200);
+    `);
+    await db.query(
+      "INSERT INTO settings (key, value) VALUES ('carton_calc_database', $1)",
+      [JSON.stringify(BACKUP)],
+    );
+
+    await applyReset(db);
+
+    const cols = await db.query(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='carton_calc_sheets'`,
+    );
+    assert.ok(
+      cols.rows.some((r) => r.column_name === "client_id"),
+      "таблица пересобрана в новой схеме (с client_id)",
+    );
+    const sheets = await rows(db, "carton_calc_sheets");
+    assert.equal(sheets.length, 2, "база из настроек вернулась");
+    const backup = await db.query(
+      "SELECT value FROM settings WHERE key = 'carton_calc_database_before_reset'",
+    );
+    assert.equal(backup.rows.length, 1, "копия прежних таблиц есть");
+    const doc = JSON.parse(String(backup.rows[0].value));
+    assert.equal(doc.formats.length, 1, "старая строка тоже сохранена");
+  } finally {
+    await db.close();
+  }
+});
+
+test("строка, которой нет в настройках, тоже возвращается из копии таблиц", { timeout: 60000 }, async () => {
+  // Копия в настройках может отставать от таблиц: например, строку
+  // добавили в базу, а копию обновить не успели (запись падала).
+  // Такая строка не должна исчезнуть при пересборке — она лежит в
+  // копии таблиц, снятой на первом шаге.
+  const db = await freshDb();
+  try {
+    await db.exec(`
+      INSERT INTO carton_calc_sheets (name, w_mm, l_mm, client_id)
+      VALUES ('Лист только из таблиц', 1000, 700, 'f-9');
+    `);
+    await applyReset(db);
+    const sheets = await rows(db, "carton_calc_sheets");
+    const only = sheets.find((r) => r.client_id === "f-9");
+    assert.ok(only, "строка из таблиц вернулась");
+    assert.equal(only.name, "Лист только из таблиц");
+    // И база из настроек на месте.
+    assert.ok(
+      sheets.some((r) => r.client_id === "f-1"),
+      "строка из настроек тоже на месте",
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("при одинаковом идентификаторе побеждают настройки", { timeout: 60000 }, async () => {
+  // В таблицах строка называлась «старое название», в настройках —
+  // «новое название». Настройки — источник истины (туда пишет
+  // приложение), значит, после пересборки должно остаться новое.
+  const db = await freshDb();
+  try {
+    await db.exec(`
+      UPDATE carton_calc_sheets SET name = 'старое название'
+       WHERE client_id = 'f-1';
+    `);
+    await applyReset(db);
+    const sheets = await rows(db, "carton_calc_sheets");
+    const sheet = sheets.find((r) => r.client_id === "f-1");
+    assert.ok(sheet, "лист f-1 на месте");
+    assert.equal(sheet.name, "2050×1200", "название взято из настроек");
+  } finally {
+    await db.close();
+  }
+});
+
+/* ── диагностика ──────────────────────────────────────────────────── */
+
+test("диагностика базы выполняется и не падает на сломанной базе", { timeout: 60000 }, async () => {
+  // Скрипт диагностики должен работать всегда: и когда таблиц нет,
+  // и когда в настройках битый JSON. Иначе «проверка базы» сама
+  // становится источником проблем.
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  try {
+    await db.exec(BASE_SCHEMA);
+    // 1. Таблиц калькулятора вообще нет.
+    await db.exec(fs.readFileSync(CHECK, "utf8"));
+
+    // 2. Таблицы есть, в настройках битый JSON.
+    await db.exec(BROKEN_TABLES);
+    await db.query(
+      "INSERT INTO settings (key, value) VALUES ('carton_calc_database', $1)",
+      ["{ это не json"],
+    );
+    await db.exec(fs.readFileSync(CHECK, "utf8"));
   } finally {
     await db.close();
   }

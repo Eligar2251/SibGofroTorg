@@ -880,6 +880,56 @@ async function releaseDuplicateClients(
   }
 }
 
+/**
+ * Освобождает client_id, которые держат ЧУЖИЕ строки.
+ *
+ * Вызывается, когда база отказала по уникальности: перечитываем
+ * таблицу целиком (данные могли измениться между чтением и записью)
+ * и снимаем client_id со строк, которые держат наш идентификатор,
+ * но имеют другой id. Данные строки при этом не теряются — мы
+ * ставим NULL, а её содержимое перезапишет строка приложения.
+ *
+ * Возвращает, сколько идентификаторов освобождено.
+ */
+async function freeConflictingClients(
+  table: string,
+  prepared: PreparedRow[],
+): Promise<number> {
+  const ourClients = new Set<string>();
+  const ourIds = new Set<string>();
+  for (const row of prepared) {
+    if (row.clientId) ourClients.add(row.clientId);
+    ourIds.add(row.id);
+  }
+  if (!ourClients.size) return 0;
+
+  const fresh = await readExistingIndex(table);
+  const release: string[] = [];
+  for (const [id, client] of fresh.clientById) {
+    if (!ourClients.has(client)) continue;
+    if (ourIds.has(id)) continue; // это наша строка — её не трогаем
+    release.push(id);
+  }
+  if (!release.length) return 0;
+
+  const db = getAdminDb();
+  for (let i = 0; i < release.length; i += DELETE_CHUNK) {
+    const chunk = release.slice(i, i + DELETE_CHUNK);
+    const { error } = await db
+      .from(table)
+      .update({ client_id: null })
+      .in("id", chunk);
+    if (error) {
+      console.warn(
+        `[carton-calc] не удалось освободить конфликтующий client_id в ${table}:`,
+        error.message || error,
+      );
+      return 0;
+    }
+  }
+  return release.length;
+}
+
 /** Строка, готовая к записи: свой id в базе и идентификатор приложения. */
 interface PreparedRow {
   id: string;
@@ -1131,7 +1181,7 @@ async function replaceTable(
   table: string,
   rows: Record<string, unknown>[],
   options: { preserveClientIds?: string[] } = {},
-): Promise<void> {
+): Promise<{ duplicatesReleased: number }> {
   const existing = await readExistingIndex(table);
 
   // Кто уже держит наши client_id? Общий список строк мог быть
@@ -1157,14 +1207,34 @@ async function replaceTable(
   // владели две строки) — иначе запись упала бы на ограничении.
   await releaseDuplicateClients(table, prepared, existing);
 
+  let duplicatesReleased = 0;
   if (prepared.length) {
     try {
       await upsertRows(table, prepared, true);
     } catch (error) {
-      // Колонки client_id может не быть (старая миграция) — пишем без
-      // неё, идентичность строк всё равно держится на id.
-      if (schemaProblem(error) !== "column") throw error;
-      await upsertRows(table, prepared, false);
+      if (schemaProblem(error) === "column") {
+        // Колонки client_id может не быть (старая миграция) — пишем без
+        // неё, идентичность строк всё равно держится на id.
+        await upsertRows(table, prepared, false);
+      } else if (isDuplicateClientIdError(error)) {
+        // База всё-таки отказала по идентификатору: значит, кто-то
+        // держит наш client_id другой строкой, и мы её не увидели
+        // (строка появилась между чтением и записью, или её не было в
+        // списке из-за обрезанного ответа базы).
+        //
+        // Не сдаёмся: перечитываем таблицу целиком, освобождаем
+        // конфликтующие идентификаторы (ставим NULL — данные строки
+        // остаются) и пробуем записать ещё раз. Человеку в такой
+        // ситуации не нужно ни пересобирать таблицы, ни терять базу.
+        duplicatesReleased = await freeConflictingClients(table, prepared);
+        if (!duplicatesReleased) throw error;
+        console.warn(
+          `[carton-calc] в ${table} освобождено ${duplicatesReleased} конфликтующих client_id — повторяем запись`,
+        );
+        await upsertRows(table, prepared, true);
+      } else {
+        throw error;
+      }
     }
   }
 
@@ -1178,6 +1248,7 @@ async function replaceTable(
   }
 
   await deleteStaleRows(table, existing.ids, [...keep]);
+  return { duplicatesReleased };
 }
 
 /**
@@ -1252,6 +1323,8 @@ export async function saveCartonCalcDatabase(
   storageError?: string;
   /** Строки, которые не удалось записать в таблицы (не заполнены размеры). */
   skipped?: SkippedCalcRow[];
+  /** Сколько одинаковых client_id освободили, чтобы запись прошла. */
+  duplicatesReleased?: number;
 }> {
   // Разбор с keepIncomplete: строка, которую человек ещё не заполнил,
   // не должна исчезать из интерфейса после сохранения.
@@ -1299,6 +1372,7 @@ export async function saveCartonCalcDatabase(
   ];
 
   const schema = await cartonCalcSchemaState();
+  let duplicatesReleased = 0;
   if (schema === "ready") {
     const diePayload = dieRows.map((d, i) => dieToRow(d, i, now));
     const sheetPayload = formatRows.map((f, i) => formatToRow(f, i, now));
@@ -1307,7 +1381,7 @@ export async function saveCartonCalcDatabase(
       // пишем ни одну — чтобы база не осталась наполовину обновлённой.
       validateTableRows("carton_calc_dies", diePayload);
       validateTableRows("carton_calc_sheets", sheetPayload);
-      await replaceTable(
+      const dies = await replaceTable(
         "carton_calc_dies",
         diePayload,
         {
@@ -1318,7 +1392,7 @@ export async function saveCartonCalcDatabase(
             .map((d) => d.id),
         },
       );
-      await replaceTable(
+      const sheets = await replaceTable(
         "carton_calc_sheets",
         sheetPayload,
         {
@@ -1327,6 +1401,7 @@ export async function saveCartonCalcDatabase(
             .map((f) => f.id),
         },
       );
+      duplicatesReleased = dies.duplicatesReleased + sheets.duplicatesReleased;
       storage = "tables";
     } catch (error) {
       // Таблицы есть, но записать в них не вышло: старая схема, RLS или
@@ -1353,6 +1428,8 @@ export async function saveCartonCalcDatabase(
           notice = HINT_RESET_CALC_TABLES;
         }
       }
+      // Дубликаты, которые мы починили сами, попадут в ответ
+      // (duplicatesReleased): человек увидит, что копии строк были.
     }
   } else {
     // Миграция не применена (или таблицы в старом виде) — пишем в
@@ -1406,5 +1483,9 @@ export async function saveCartonCalcDatabase(
     // О пропущенных строках говорим, только когда база легла в таблицах:
     // в settings она записалась целиком, ничего не потеряно.
     ...(storage === "tables" && skipped.length ? { skipped } : {}),
+    // Сколько одинаковых идентификаторов пришлось освободить, чтобы
+    // запись прошла. Человеку полезно знать: значит, в таблицах были
+    // копии строк.
+    ...(duplicatesReleased ? { duplicatesReleased } : {}),
   };
 }

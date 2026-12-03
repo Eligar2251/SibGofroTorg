@@ -9436,38 +9436,42 @@ body.is-col-resizing * {
 }
 
 .qrprint__tape-qr {
-  /* QR строго по центру этикетки, фиксированный квадрат 26×26 мм
-     (26 мм при 203 dpi ≈ 208 px — API отдаёт 280 px, чёткости
-     хватает с запасом). */
+  /* QR строго по центру этикетки. Размер задаёт компонент
+     (--tape-code): под каждый размер этикетки свой — на крупной
+     этикетке 4×6″ код должен быть крупнее, иначе с камеры не
+     читается. Для 60×40 мм это 26×26 мм (26 мм при 203 dpi ≈
+     208 px — API отдаёт 280 px, чёткости хватает с запасом). */
   display: block;
-  width: 26mm;
-  height: 26mm;
+  width: var(--tape-code, 26mm);
+  height: var(--tape-code, 26mm);
   flex: 0 0 auto;
   object-fit: contain;
   background: #fff;
 }
 
-/* Штрихкод на термоэтикетке 60×40 мм (Xprinter): EAN-13 почти во
-   всю ширину (54 из 60 мм) — такой размер гарантированно читается
-   и камерой, и USB-сканером. max-height не даёт вылезти за
-   этикетку, когда на ней ещё цена и габариты (compact). */
+/* Штрихкод на термоэтикетке (Xprinter): EAN-13 почти во всю
+   ширину этикетки — такой размер гарантированно читается и камерой,
+   и USB-сканером. Ширину и предел высоты задаёт компонент
+   (--tape-bc-w / --tape-bc-max) под размер этикетки. max-height не
+   даёт вылезти за этикетку, когда на ней ещё цена и габариты
+   (compact). */
 .qrprint__tape-bc {
   display: block;
-  /* 54 мм — почти вся ширина этикетки (60 мм минус поля). SVG от
-     API (height=18) имеет пропорцию ~1.8:1, поэтому реальный
-     размер решает max-height: 24 мм высоты × ~43 мм ширины —
-     уверенно читается камерой и USB-сканером. При клэмпе движок
-     пересчитывает ширину с сохранением пропорции штрихов. */
-  width: 54mm;
+  /* Для 60×40 мм — 54 мм, то есть почти вся ширина (60 мм минус
+     поля). SVG от API (height=18) имеет пропорцию ~1.8:1, поэтому
+     реальный размер решает max-height: 24 мм высоты × ~43 мм
+     ширины — уверенно читается камерой и USB-сканером. При клэмпе
+     движок пересчитывает ширину с сохранением пропорции штрихов. */
+  width: var(--tape-bc-w, 54mm);
   height: auto;
-  max-height: 24mm;
+  max-height: var(--tape-bc-max, 24mm);
   flex: 0 0 auto;
   object-fit: contain;
   background: #fff;
 }
 
 .qrprint__tape-label--compact .qrprint__tape-bc {
-  max-height: 18mm;
+  max-height: calc(var(--tape-bc-max, 24mm) * 0.75);
 }
 
 .qrprint__tape-name {
@@ -9485,7 +9489,7 @@ body.is-col-resizing * {
 }
 
 .qrprint__tape-price {
-  font-size: 9pt;
+  font-size: calc(9pt * var(--tape-fs, 1));
   font-weight: 800;
   color: #000;
   white-space: nowrap;
@@ -9507,7 +9511,7 @@ body.is-col-resizing * {
 /* Строка «Партия от N шт» на термоэтикетке 40×60 — под ценой,
    жирная, чтобы читалась на термобумаге. */
 .qrprint__tape-batch {
-  font-size: 7.5pt;
+  font-size: calc(7.5pt * var(--tape-fs, 1));
   font-weight: 800;
   color: #000;
   white-space: nowrap;
@@ -9515,15 +9519,15 @@ body.is-col-resizing * {
 }
 
 /* Компактная раскладка: выбраны ВСЕ поля (название+цена+размеры).
-   QR уменьшаем до 22 мм, чтобы суммарная высота гарантированно
-   уместилась в 40 мм этикетки (иначе этикетки «поползут»). */
+   QR уменьшаем (--tape-code-compact), чтобы суммарная высота
+   гарантированно уместилась в этикетку (иначе этикетки «поползут»). */
 .qrprint__tape-label--compact {
   gap: 0.6mm;
 }
 
 .qrprint__tape-label--compact .qrprint__tape-qr {
-  width: 22mm;
-  height: 22mm;
+  width: var(--tape-code-compact, 22mm);
+  height: var(--tape-code-compact, 22mm);
 }
 
 /* ── Текстовая этикетка 40×60 (без кода) ─────────────────────────
@@ -9666,22 +9670,31 @@ body.is-col-resizing * {
   /* В режиме печати у ленты убираем рамки и тень превью */
   body.qrprint-mode .qrprint__tape {
     display: block !important;
-    width: 60mm !important;
+    width: var(--tape-w, 60mm) !important;
     margin: 0 !important;
     border: none !important;
     box-shadow: none !important;
   }
 
-  /* Каждая этикетка — отдельная страница 60×40 мм:
+  /* Каждая этикетка — отдельная страница (размер выбранного рулона):
      1) break-inside: avoid — этикетку нельзя рвать пополам;
      2) break-after: page — следующая этикетка стартует с новой
         страницы (для драйвера принтера = новая физическая этикетка);
      3) у последней разрыв убираем, иначе принтер прогонит
         пустую этикетку в конце;
      4) экранный пунктир убираем — край отрывной этикетки и так виден;
-     5) размер этикетки — ровно страница (60×40 мм), содержимое
-        центрируется (см. .qrprint__tape-label). */
+     5) содержимое центрируется (см. .qrprint__tape-label).
+
+     ВАЖНО про высоту: этикетка в печати чуть КОРОЧЕ страницы
+     (на 0.5 мм). Если она ровно равна странице, её нижний край
+     совпадает с границей страницы, и принудительный разрыв
+     break-after: page складывается с естественным — между
+     этикетками появляется ПУСТАЯ страница (на термопринтере — пустая
+     этикетка). С запасом в полмиллиметра разрыв всегда один, и
+     пустых листов между этикетками нет. */
   body.qrprint-mode .qrprint__tape-label {
+    width: var(--tape-w, 60mm) !important;
+    height: calc(var(--tape-h, 40mm) - 0.5mm) !important;
     page-break-inside: avoid;
     break-inside: avoid;
     page-break-after: always;
@@ -15930,6 +15943,10 @@ a.client-card__contact:hover {
   }
 
   body.qrprint-mode .qrprint__brand-label {
+    /* Как и у «tape»: этикетка чуть короче страницы — иначе
+       принудительный разрыв совпадает с естественным и между
+       этикетками появляются пустые листы. */
+    height: calc(40mm - 0.5mm) !important;
     page-break-inside: avoid;
     break-inside: avoid;
     page-break-after: always;

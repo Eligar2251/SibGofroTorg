@@ -14,6 +14,7 @@ import test from "node:test";
 
 import {
   calcSaveMessage,
+  duplicatesFixedText,
   skippedRowsText,
   storageReasonText,
 } from "../src/lib/carton-calc/save-message.ts";
@@ -93,4 +94,42 @@ test("список незаписанных строк собирается в �
   assert.match(text, /штанцформа «Форма»/);
   assert.equal(skippedRowsText([]), "");
   assert.equal(skippedRowsText(null), "");
+});
+
+/* ── сообщение о починенных дубликатах ──────────────────────────── */
+
+test("о починенных копиях строк сказано прямо", () => {
+  const msg = calcSaveMessage({
+    storage: "tables",
+    duplicatesReleased: 2,
+  });
+  assert.equal(msg.kind, "ok", "запись удалась — это не ошибка");
+  assert.match(msg.text, /2 лишние копии строк/, "человек видит, что было чинить");
+  assert.match(
+    msg.text,
+    /migration_carton_calc_reset\.sql/,
+    "и понимает, что делать, если это повторится",
+  );
+});
+
+test("одна копия — тоже говорим", () => {
+  const msg = calcSaveMessage({ storage: "tables", duplicatesReleased: 1 });
+  assert.match(msg.text, /1 лишняя копия строк/);
+  assert.match(msg.text, /идентификатором/);
+});
+
+test("пять и больше — правильная форма слова", () => {
+  const many = calcSaveMessage({ storage: "tables", duplicatesReleased: 5 });
+  assert.match(many.text, /5 лишних копий строк/);
+  const eleven = calcSaveMessage({ storage: "tables", duplicatesReleased: 11 });
+  assert.match(eleven.text, /11 лишних копий строк/);
+});
+
+test("без починенных копий лишнего текста нет", () => {
+  const msg = calcSaveMessage({ storage: "tables" });
+  assert.doesNotMatch(msg.text, /лишних копий/);
+  assert.equal(duplicatesFixedText(0), "");
+  assert.equal(duplicatesFixedText(null), "");
+  assert.equal(duplicatesFixedText(undefined), "");
+  assert.equal(duplicatesFixedText(-1), "");
 });

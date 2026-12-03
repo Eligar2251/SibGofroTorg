@@ -45,6 +45,8 @@ export interface CalcSaveMessageInput {
   notice?: string | null;
   /** Строки, которые остались незаписанными. */
   skipped?: CalcSkippedRow[] | null;
+  /** Сколько одинаковых идентификаторов освободили при записи. */
+  duplicatesReleased?: number | null;
 }
 
 export interface CalcSaveMessage {
@@ -87,6 +89,26 @@ export function skippedRowsText(
 }
 
 /**
+ * Текст про дубликаты, которые приложение починило само.
+ *
+ * В таблицах лежали строки с одинаковым идентификатором — из-за
+ * этого запись сначала отказывала. Приложение освобождает их и
+ * записывает заново, но человек должен знать, что это произошло:
+ * иначе копии строк будут копиться дальше.
+ */
+export function duplicatesFixedText(count: number | null | undefined): string {
+  const n = Number(count ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  // Русские числительные: 1 копия, 2 копии, 5 копий — и согласованное
+  // с ними прилагательное.
+  const one = n % 10 === 1 && n % 100 !== 11;
+  const few = !one && n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20);
+  const noun = one ? "копия" : few ? "копии" : "копий";
+  const adj = one ? "лишняя" : few ? "лишние" : "лишних";
+  return ` В таблицах было ${n} ${adj} ${noun} строк с одинаковым идентификатором — приложение их убрало. Если это повторяется — выполните в Supabase → SQL Editor файл supabase/migration_carton_calc_reset.sql (пересборка таблиц калькулятора).`;
+}
+
+/**
  * Сообщение после сохранения базы.
  *
  * kind «warn» — база записана, но не туда, куда хотелось (или часть
@@ -97,6 +119,7 @@ export function calcSaveMessage(
 ): CalcSaveMessage {
   const hint = String(input.notice ?? "").trim();
   const hintText = hint ? ` ${hint}` : "";
+  const fixedText = duplicatesFixedText(input.duplicatesReleased);
 
   if (input.storage === "settings") {
     const reason = storageReasonText(input.reason, input.error);
@@ -109,6 +132,6 @@ export function calcSaveMessage(
 
   return {
     kind: "ok",
-    text: `База сохранена на сервере — в таблицах листов и штанцформ.${skippedRowsText(input.skipped)}${hintText}`,
+    text: `База сохранена на сервере — в таблицах листов и штанцформ.${skippedRowsText(input.skipped)}${fixedText}${hintText}`,
   };
 }

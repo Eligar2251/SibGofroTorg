@@ -21,28 +21,41 @@
 --   2. УДАЛЯЕТ таблицы калькулятора вместе с индексами и триггерами.
 --   3. Создаёт их заново — ровно той же схемы, что и
 --      migration_carton_calc.sql.
---   4. Возвращает базу из резервной копии в настройках
---      (settings['carton_calc_database']) — с проверкой на
---      повторяющиеся идентификаторы: одинаковые id схлопываются в
---      одну строку (остаётся последняя).
+--   4. Возвращает базу: источник истины — settings
+--      ['carton_calc_database'] (туда приложение пишет всегда, даже
+--      когда запись в таблицы не удалась). Если этой копии нет или
+--      она битая — берём копию таблиц, снятую на шаге 1, чтобы
+--      таблицы не остались пустыми. Повторяющиеся идентификаторы
+--      схлопываются в одну строку (остаётся последняя).
 --
 -- ДАННЫЕ НЕ ТЕРЯЮТСЯ
 --   • копия в settings остаётся на месте и служит источником;
 --   • перед удалением содержимое таблиц сохраняется отдельно;
---   • если копии в settings нет, таблицы просто останутся пустыми —
---     калькулятор покажет стартовый набор, а человек заведёт свой.
+--   • если копии в settings нет или она битая — база берётся из
+--     копии таблиц (то, что было в базе до пересборки);
+--   • строки, которых нет в копии в settings, тоже возвращаются —
+--     из копии таблиц.
 --
 -- АТОМНАЛЬНО
 --   Весь скрипт выполняется в одной транзакции. Если на любом шаге
 --   случится ошибка (упало удаление, не создалась таблица, не
---   разобралась копия) — откатится ВСЁ: и таблицы, и резервная копия
---   останутся ровно такими, какими были до запуска. База не остаётся
---   наполовину пересобранной.
+--   разобралась копия) — откатится ВСЁ: и таблицы, и резервная
+--   копия останутся ровно такими, какими были до запуска. База не
+--   остаётся наполовину пересобранной.
+--
+-- РАБОТАЕТ С ЛЮБОЙ СХЕМОЙ ТАБЛИЦ
+--   Копия читается через to_jsonb(строка) и достаёт поля по именам,
+--   поэтому скрипт не сломается, даже если таблицы остались в
+--   старом виде (нет client_id или board_name). Раньше такой отказ
+--   уводил в откат всю пересборку — восстановиться было нечем.
 --
 -- ИДЕМПОТЕНТНО: файл можно запускать повторно — он каждый раз
 -- пересобирает таблицы заново и снова возвращает базу из настроек.
 --
 -- ЗАПУСК: Supabase → SQL Editor → вставить целиком → Run.
+-- ПЕРЕД ЭТИМ (не обязательно, но полезно): выполнить
+-- supabase/check_carton_calc.sql — он покажет, что именно в таблицах
+-- накопилось.
 -- =========================================================
 
 BEGIN;
@@ -73,11 +86,15 @@ $guard$;
 -- ── 1. Резервная копия текущих таблиц ──────────────────────────────
 -- Содержимое таблиц сохраняем в settings ДО удаления: если резервная
 -- копия в настройках отстала, данные всё равно останутся в базе.
+--
+-- Читаем через to_jsonb(строка) — так копия снимается с ЛЮБОЙ схемы
+-- таблицы: нет колонки — просто не будет этого поля, а не ошибка.
 DO $backup$
 DECLARE
   doc JSONB;
   sheets_doc JSONB;
   dies_doc JSONB;
+  dupes INTEGER := 0;
 BEGIN
   IF to_regclass('public.carton_calc_sheets') IS NULL
      AND to_regclass('public.carton_calc_dies') IS NULL THEN
@@ -87,31 +104,36 @@ BEGIN
 
   IF to_regclass('public.carton_calc_sheets') IS NOT NULL THEN
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
-             'id', client_id,
-             'name', name,
-             'boardName', board_name,
-             'w', w_mm,
-             'l', l_mm,
-             'price', price
-           ) ORDER BY sort_order, name), '[]'::jsonb)
+             'id', NULLIF(j->>'client_id', ''),
+             'name', COALESCE(NULLIF(j->>'name', ''), 'Лист'),
+             'boardName', COALESCE(j->>'board_name', ''),
+             'w', CASE WHEN (j->>'w_mm') ~ '^-?[0-9]+(\.[0-9]+)?$'
+                       THEN (j->>'w_mm')::numeric ELSE 0 END,
+             'l', CASE WHEN (j->>'l_mm') ~ '^-?[0-9]+(\.[0-9]+)?$'
+                       THEN (j->>'l_mm')::numeric ELSE 0 END,
+             'price', CASE WHEN (j->>'price') ~ '^-?[0-9]+(\.[0-9]+)?$'
+                       THEN (j->>'price')::numeric ELSE NULL END
+           ) ORDER BY j->>'sort_order', j->>'name'), '[]'::jsonb)
       INTO sheets_doc
-      FROM carton_calc_sheets
-     WHERE is_active;
+      FROM (SELECT to_jsonb(s) AS j FROM carton_calc_sheets s) t
+     WHERE COALESCE(NULLIF(t.j->>'is_active', 'false'), 'true') <> 'false';
   ELSE
     sheets_doc := '[]'::jsonb;
   END IF;
 
   IF to_regclass('public.carton_calc_dies') IS NOT NULL THEN
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
-             'id', client_id,
-             'name', name,
-             'a', a_mm,
-             'b', b_mm,
-             'note', note
-           ) ORDER BY sort_order, name), '[]'::jsonb)
+             'id', NULLIF(j->>'client_id', ''),
+             'name', COALESCE(NULLIF(j->>'name', ''), 'Форма'),
+             'a', CASE WHEN (j->>'a_mm') ~ '^-?[0-9]+(\.[0-9]+)?$'
+                       THEN (j->>'a_mm')::numeric ELSE 0 END,
+             'b', CASE WHEN (j->>'b_mm') ~ '^-?[0-9]+(\.[0-9]+)?$'
+                       THEN (j->>'b_mm')::numeric ELSE 0 END,
+             'note', COALESCE(j->>'note', '')
+           ) ORDER BY j->>'sort_order', j->>'name'), '[]'::jsonb)
       INTO dies_doc
-      FROM carton_calc_dies
-     WHERE is_active;
+      FROM (SELECT to_jsonb(s) AS j FROM carton_calc_dies s) t
+     WHERE COALESCE(NULLIF(t.j->>'is_active', 'false'), 'true') <> 'false';
   ELSE
     dies_doc := '[]'::jsonb;
   END IF;
@@ -123,7 +145,23 @@ BEGIN
     VALUES ('carton_calc_database_before_reset', doc::text, NOW())
     ON CONFLICT (key) DO UPDATE
       SET value = EXCLUDED.value, updated_at = NOW();
-    RAISE NOTICE 'Калькулятор картона: текущие таблицы сохранены в settings[carton_calc_database_before_reset]';
+    RAISE NOTICE 'Калькулятор картона: текущие таблицы сохранены в settings[carton_calc_database_before_reset] — листов %, штанцформ %',
+      jsonb_array_length(sheets_doc), jsonb_array_length(dies_doc);
+  END IF;
+
+  -- Сколько идентификаторов встречается дважды: именно из-за этого
+  -- база и отказывала принимать запись. Показываем, что было чинить.
+  IF to_regclass('public.carton_calc_sheets') IS NOT NULL THEN
+    SELECT COUNT(*)::int INTO dupes FROM (
+      SELECT j->>'client_id' AS cid
+        FROM (SELECT to_jsonb(s) AS j FROM carton_calc_sheets s) t
+       WHERE NULLIF(t.j->>'client_id', '') IS NOT NULL
+       GROUP BY t.j->>'client_id'
+      HAVING COUNT(*) > 1
+    ) d;
+    IF dupes > 0 THEN
+      RAISE NOTICE 'Калькулятор картона: одинаковых идентификаторов в листах — % (будут схлопнуты)', dupes;
+    END IF;
   END IF;
 END
 $backup$;
@@ -162,7 +200,7 @@ CREATE TABLE IF NOT EXISTS carton_calc_sheets (
 
   -- название: «1200×800», «2050×1200» …
   name TEXT NOT NULL,
-  -- марка картона: «Т22 B», «Т32 BC»
+  -- марка картона: «T22 B», «Т32 BC»
   board_name TEXT NOT NULL DEFAULT '',
   -- ширина листа, мм
   w_mm NUMERIC(10,2) NOT NULL CHECK (w_mm > 0),
@@ -207,13 +245,27 @@ CREATE TRIGGER trg_carton_calc_dies_updated BEFORE UPDATE ON carton_calc_dies
 ALTER TABLE carton_calc_sheets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE carton_calc_dies ENABLE ROW LEVEL SECURITY;
 
--- ── 4. Возвращаем базу из резервной копии в настройках ──────────────
+-- ── 4. Возвращаем базу ─────────────────────────────────────────────
+-- Источник истины — settings['carton_calc_database']: туда приложение
+-- пишет всегда, даже когда запись в таблицы не удалась (в том числе
+-- в текущей поломке). Значит, настройки — самая свежая база.
+--
+-- Копия таблиц (шаг 1) добавляется к ней: строки, которых нет в
+-- настройках, тоже возвращаются — ничего не выбрасывается. При
+-- одинаковом идентификаторе побеждают настройки (они идут вторыми).
+--
+-- Если настроек нет или они битые — берём копию таблиц: лучше
+-- восстановленные строки, чем пустые таблицы.
+--
 -- Повторяющиеся идентификаторы схлопываются: остаётся последняя
 -- строка с таким id (иначе уникальный индекс снова бы отказал).
 DO $reload$
 DECLARE
   raw TEXT;
+  backup_raw TEXT;
   doc JSONB;
+  backup_doc JSONB;
+  merged JSONB;
   item JSONB;
   cid TEXT;
   w NUMERIC;
@@ -228,6 +280,7 @@ BEGIN
   END IF;
 
   SELECT value INTO raw FROM settings WHERE key = 'carton_calc_database' LIMIT 1;
+  SELECT value INTO backup_raw FROM settings WHERE key = 'carton_calc_database_before_reset' LIMIT 1;
 
   -- Разбираем JSON осторожно: мусор в настройках не должен ронять
   -- пересборку таблиц.
@@ -236,14 +289,38 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     doc := NULL;
   END;
+  BEGIN
+    backup_doc := backup_raw::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+    backup_doc := NULL;
+  END;
 
-  IF doc IS NULL OR jsonb_typeof(doc) <> 'object' THEN
+  IF doc IS NOT NULL AND jsonb_typeof(doc) <> 'object' THEN
+    doc := NULL;
+  END IF;
+  IF backup_doc IS NOT NULL AND jsonb_typeof(backup_doc) <> 'object' THEN
+    backup_doc := NULL;
+  END IF;
+
+  -- Настроек нет или они битые — возвращаем то, что было в таблицах.
+  IF doc IS NULL THEN
+    IF backup_doc IS NOT NULL THEN
+      doc := backup_doc;
+      RAISE NOTICE 'Калькулятор картона: настройки пустые или битые — база возвращена из копии таблиц';
+    END IF;
+  END IF;
+
+  IF doc IS NULL THEN
     RAISE NOTICE 'Калькулятор картона: в настройках нет базы — таблицы останутся пустыми';
     RETURN;
   END IF;
 
-  -- штанцформы
-  IF jsonb_typeof(doc->'dies') = 'array' THEN
+  -- штанцформы: сначала копия таблиц, потом настройки — при равном
+  -- идентификаторе побеждает последняя (то есть настройки).
+  IF jsonb_typeof(doc->'dies') = 'array'
+     OR jsonb_typeof(COALESCE(backup_doc->'dies', '[]'::jsonb)) = 'array' THEN
+    merged := COALESCE(backup_doc->'dies', '[]'::jsonb)
+           || COALESCE(doc->'dies', '[]'::jsonb);
     FOR item IN
       SELECT DISTINCT ON (s.cid) s.value
       FROM (
@@ -254,7 +331,7 @@ BEGIN
             PARTITION BY NULLIF(e.value->>'id', '')
             ORDER BY e.ord DESC
           ) AS rn
-        FROM jsonb_array_elements(doc->'dies') WITH ORDINALITY AS e(value, ord)
+        FROM jsonb_array_elements(merged) WITH ORDINALITY AS e(value, ord)
       ) s
       WHERE s.rn = 1 AND s.cid IS NOT NULL
       ORDER BY s.cid
@@ -281,8 +358,11 @@ BEGIN
   END IF;
 
   -- листы
-  IF jsonb_typeof(doc->'formats') = 'array' THEN
+  IF jsonb_typeof(doc->'formats') = 'array'
+     OR jsonb_typeof(COALESCE(backup_doc->'formats', '[]'::jsonb)) = 'array' THEN
     ord := 0;
+    merged := COALESCE(backup_doc->'formats', '[]'::jsonb)
+           || COALESCE(doc->'formats', '[]'::jsonb);
     FOR item IN
       SELECT DISTINCT ON (s.cid) s.value
       FROM (
@@ -293,7 +373,7 @@ BEGIN
             PARTITION BY NULLIF(e.value->>'id', '')
             ORDER BY e.ord DESC
           ) AS rn
-        FROM jsonb_array_elements(doc->'formats') WITH ORDINALITY AS e(value, ord)
+        FROM jsonb_array_elements(merged) WITH ORDINALITY AS e(value, ord)
       ) s
       WHERE s.rn = 1 AND s.cid IS NOT NULL
       ORDER BY s.cid
@@ -326,7 +406,7 @@ BEGIN
     END LOOP;
   END IF;
 
-  RAISE NOTICE 'Калькулятор картона: база возвращена из резервной копии в настройках';
+  RAISE NOTICE 'Калькулятор картона: база возвращена из резервных копий';
 END
 $reload$;
 
@@ -335,14 +415,28 @@ DO $summary$
 DECLARE
   d INTEGER := 0;
   s INTEGER := 0;
+  dupes INTEGER := 0;
 BEGIN
   IF to_regclass('public.carton_calc_dies') IS NOT NULL THEN
     SELECT COUNT(*)::int INTO d FROM carton_calc_dies;
+    SELECT COUNT(*)::int INTO dupes FROM (
+      SELECT client_id FROM carton_calc_dies
+       WHERE client_id IS NOT NULL GROUP BY client_id HAVING COUNT(*) > 1
+    ) x;
   END IF;
   IF to_regclass('public.carton_calc_sheets') IS NOT NULL THEN
     SELECT COUNT(*)::int INTO s FROM carton_calc_sheets;
+    SELECT COUNT(*)::int INTO dupes FROM (
+      SELECT client_id FROM carton_calc_sheets
+       WHERE client_id IS NOT NULL GROUP BY client_id HAVING COUNT(*) > 1
+    ) x;
   END IF;
   RAISE NOTICE 'Калькулятор картона: таблицы пересобраны — штанцформ %, листов %', d, s;
+  IF dupes > 0 THEN
+    RAISE WARNING 'Калькулятор картона: остались одинаковые идентификаторы — %', dupes;
+  ELSE
+    RAISE NOTICE 'Калькулятор картона: одинаковых идентификаторов не осталось — база готова к работе';
+  END IF;
 END
 $summary$;
 

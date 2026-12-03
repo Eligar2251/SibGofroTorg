@@ -381,6 +381,7 @@ export function CartonCalcClient() {
         error: body?.storageError ?? null,
         notice: body?.notice ?? null,
         skipped,
+        duplicatesReleased: Number(body?.duplicatesReleased ?? 0),
       });
       setNotice({ kind: message.kind, text: message.text });
     } catch (error) {
