@@ -5,7 +5,11 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
 test('consolidated SQL includes every individual migration and PC backup dependencies in order',()=>{
  const sql=fs.readFileSync('supabase/FULL_DATABASE_MIGRATION.sql','utf8');
- const files=fs.readdirSync('supabase').filter(x=>x.startsWith('migration_')&&x.endsWith('.sql'));
+ // migration_carton_calc_reset.sql — сервисный файл для боевой базы
+ // (удаляет таблицы калькулятора и собирает их заново). В полную
+ // миграцию он не входит: чистая установка идёт по основной миграции
+ // калькулятора, а пересборка переносила бы только часть данных.
+ const files=fs.readdirSync('supabase').filter(x=>x.startsWith('migration_')&&x.endsWith('.sql')&&x!=='migration_carton_calc_reset.sql');
  for(const file of files)assert.ok(sql.includes(`-- МИГРАЦИЯ: ${file}`),`${file} is missing`);
  assert.ok(sql.indexOf('-- МИГРАЦИЯ: migration_complete_app_backup.sql')<sql.indexOf('-- МИГРАЦИЯ: migration_pc_incremental_backup.sql'));
 });

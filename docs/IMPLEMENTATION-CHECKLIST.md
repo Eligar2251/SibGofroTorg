@@ -29,5 +29,6 @@
 - [ ] Испытания на реальных Beget и supabase.com, Windows, сетевом Z:/SMB, потере питания, параллельных процессах на разных ПК и производительности больших JSON-файлов.
 - [ ] Установка/проверка миграций и ключей, готовности Beget, прав папок и развёртывания в рабочей среде. Реальные базы в рамках разработки не изменялись.
 - [ ] На боевой базе не применена `supabase/migration_carton_calc.sql` из PR #164 (`arena/ca503689-sibgofrotorg`): без неё база калькулятора гофрокартона остаётся в `settings`, файл старой программы (legacy v2) не переносится в таблицы, а колонки `client_id` нет. Чек-лист применения — в [APPLY_MIGRATIONS.md](../supabase/APPLY_MIGRATIONS.md). Плану на изготовление миграции не нужны.
+- [ ] Если запись базы калькулятора отказывает с «duplicate key value violates unique constraint "idx_carton_calc_sheets_client_id"» — выполнить `supabase/migration_carton_calc_reset.sql` (пересборка таблиц калькулятора с возвратом базы из резервной копии в `settings`); порядок и проверки — в [APPLY_MIGRATIONS.md](../supabase/APPLY_MIGRATIONS.md).
 
 Подробнее об условиях и ограничениях: [DATABASES.md](DATABASES.md), [PC-SCHEDULED-ARCHIVES.md](PC-SCHEDULED-ARCHIVES.md), [FULL-BACKUP.md](FULL-BACKUP.md).

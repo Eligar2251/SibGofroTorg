@@ -53,6 +53,15 @@ import type { CartonDie, SheetFormat } from "./carton-calc/types";
 /** Максимальный размер базы в символах (защита от абсурдных данных). */
 const MAX_DB_CHARS = 400_000;
 
+/**
+ * Сколько client_id искать за один запрос.
+ *
+ * PostgREST отдаёт не больше db-max-rows строк за ответ, поэтому
+ * идентификаторы ищем порциями — иначе часть держателей осталась бы
+ * незамеченной, и запись снова вставила бы вторую строку.
+ */
+const HOLDER_CHUNK = 50;
+
 export class CartonCalcDbError extends Error {
   status: number;
   /** Исходная ошибка базы — по ней видно, чего именно не хватило. */
@@ -73,6 +82,63 @@ export const HINT_TABLE_MISSING =
 /** Таблицы есть, но в старом виде (нет новых колонок) — нужна миграция. */
 export const HINT_TABLE_OLD =
   "Таблицы калькулятора картона в базе старой версии. Выполните supabase/migration_carton_calc.sql в Supabase → SQL Editor — он доведёт их до нужного вида.";
+
+/**
+ * В таблицах скопились строки с одинаковым идентификатором.
+ *
+ * Такое бывает после неудачной записи или ручной правки: уникальный
+ * индекс по client_id не даёт базе принять новую строку. Помогает
+ * пересборка: файл supabase/migration_carton_calc_reset.sql удаляет
+ * таблицы калькулятора, создаёт их заново и возвращает базу из
+ * резервной копии в настройках.
+ */
+export const HINT_RESET_CALC_TABLES =
+  "В таблицах калькулятора скопились строки с одинаковым идентификатором. Выполните в Supabase → SQL Editor файл supabase/migration_carton_calc_reset.sql — он удалит таблицы калькулятора, создаст их заново и вернёт базу из резервной копии в настройках.";
+
+/**
+ * Текст ошибки базы — вместе с подробностями.
+ *
+ * PostgREST отдаёт в message короткую причину («duplicate key value
+ * violates unique constraint …»), а в details — что именно совпало
+ * («Key (client_id)=(f-1) already exists.»). Человеку нужен весь
+ * текст: по одному message непонятно, какая строка мешает.
+ */
+export function dbErrorText(error: unknown): string {
+  const source =
+    error instanceof CartonCalcDbError && error.cause ? error.cause : error;
+  const message =
+    error instanceof Error
+      ? error.message
+      : String((source as { message?: unknown })?.message ?? error ?? "");
+  const details = String((source as { details?: unknown })?.details ?? "").trim();
+  const hint = String((source as { hint?: unknown })?.hint ?? "").trim();
+  const parts = [String(message ?? "").trim()];
+  if (details && !parts[0].includes(details)) parts.push(details);
+  if (hint && !parts.join(" ").includes(hint)) parts.push(hint);
+  return parts.filter(Boolean).join(" — ");
+}
+
+/**
+ * Отказ базы именно из-за одинакового client_id.
+ *
+ * Сообщение Postgres: «duplicate key value violates unique constraint
+ * "idx_carton_calc_sheets_client_id"». По нему мы понимаем, что
+ * нужна пересборка таблиц, а не миграция.
+ */
+export function isDuplicateClientIdError(error: unknown): boolean {
+  const source =
+    error instanceof CartonCalcDbError && error.cause ? error.cause : error;
+  const text = [
+    String((error as { message?: unknown })?.message ?? ""),
+    String((source as { message?: unknown })?.message ?? ""),
+    String((source as { details?: unknown })?.details ?? ""),
+    String((source as { hint?: unknown })?.hint ?? ""),
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (!text.includes("duplicate key")) return false;
+  return text.includes("client_id") || text.includes("idx_carton_calc");
+}
 
 /**
  * Какая именно нехватка в схеме:
@@ -511,6 +577,8 @@ interface ExistingIndex {
   byClient: Map<string, string>;
   /** id всех строк, которые сейчас лежат в таблице. */
   ids: string[];
+  /** id строки → её client_id. Нужно, чтобы освободить занятый client_id. */
+  clientById: Map<string, string>;
 }
 
 /**
@@ -520,6 +588,7 @@ interface ExistingIndex {
 async function readExistingIndex(table: string): Promise<ExistingIndex> {
   const byClient = new Map<string, string>();
   const ids: string[] = [];
+  const clientById = new Map<string, string>();
   const db = getAdminDb();
 
   let res = await db.from(table).select("id,client_id");
@@ -546,9 +615,148 @@ async function readExistingIndex(table: string): Promise<ExistingIndex> {
       typeof row.client_id === "string" ? row.client_id.trim() : "";
     if (!client) continue;
     if (!byClient.has(client)) byClient.set(client, id);
+    clientById.set(id, client);
   }
 
-  return { byClient, ids };
+  return { byClient, ids, clientById };
+}
+
+/**
+ * Ищет строки, которые УЖЕ держат наши client_id.
+ *
+ * Зачем: общий список строк таблицы может быть прочитан не полностью
+ * (PostgREST отдаёт не больше max-rows строк за раз) или измениться
+ * между чтением и записью. Тогда строка с тем же client_id не
+ * попадала в existing.byClient — и запись вставляла НОВУЮ строку с
+ * тем же client_id. А база отвечала отказом:
+ *
+ *   duplicate key value violates unique constraint
+ *   "idx_carton_calc_sheets_client_id"
+ *
+ * Точечный поиск по client_id находит держателя: он обновляет
+ * именно его, и строка остаётся той же строкой, а не плодит копию.
+ *
+ * Идентификаторы ищем порциями: PostgREST режет ответ по числу строк
+ * (db-max-rows), и большой запрос вернул бы не все строки — часть
+ * держателей снова осталась бы незамеченной.
+ */
+async function readHolders(
+  table: string,
+  clientIds: string[],
+): Promise<Array<{ id: string; client_id: string }>> {
+  const wanted = [
+    ...new Set(clientIds.map((c) => c.trim()).filter((c) => c.length > 0)),
+  ];
+  if (!wanted.length) return [];
+
+  const db = getAdminDb();
+  const found: Array<{ id: string; client_id: string }> = [];
+
+  for (let i = 0; i < wanted.length; i += HOLDER_CHUNK) {
+    const chunk = wanted.slice(i, i + HOLDER_CHUNK);
+    const res = await db
+      .from(table)
+      .select("id,client_id")
+      .in("client_id", chunk);
+    if (res.error) {
+      // В старой таблице колонки client_id нет — искать нечего.
+      if (schemaProblem(res.error) === "column") return [];
+      throw new CartonCalcDbError(
+        res.error.message || `Не удалось прочитать таблицу ${table}`,
+        500,
+        res.error,
+      );
+    }
+    for (const row of (res.data ?? []) as Array<{
+      id?: unknown;
+      client_id?: unknown;
+    }>) {
+      const id = typeof row.id === "string" ? row.id : "";
+      const client =
+        typeof row.client_id === "string" ? row.client_id.trim() : "";
+      if (id && client) found.push({ id, client_id: client });
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Дописывает найденных держателей client_id в общий список строк.
+ *
+ * Возвращает строки, которые держат client_id, но ещё не попали в
+ * индекс: по ним видно дубликаты (одним client_id владели две
+ * строки) — их надо освободить перед записью.
+ */
+function mergeHolders(
+  existing: ExistingIndex,
+  holders: Array<{ id: string; client_id: string }>,
+): Array<{ id: string; client_id: string }> {
+  const extra: Array<{ id: string; client_id: string }> = [];
+  for (const holder of holders) {
+    if (!existing.ids.includes(holder.id)) {
+      existing.ids.push(holder.id);
+      extra.push(holder);
+    }
+    // Первая строка на client_id — главная: её и будем обновлять.
+    if (!existing.byClient.has(holder.client_id)) {
+      existing.byClient.set(holder.client_id, holder.id);
+    }
+    if (!existing.clientById.has(holder.id)) {
+      existing.clientById.set(holder.id, holder.client_id);
+    }
+  }
+  return extra;
+}
+
+/**
+ * Освобождает client_id, который держит НЕ та строка.
+ *
+ * Уникальный индекс не даёт двум строкам иметь один client_id. Если
+ * такой «дубликат» остался в таблице (от прежней миграции, от сбоя
+ * записи или от ручной правки), новая строка с тем же client_id база
+ * не примет — и откажет всей записи.
+ *
+ * Освобождаем client_id у лишних строк (ставим NULL): данные не
+ * теряются — строка остаётся в таблице, а её содержание перезапишет
+ * строка приложения с тем же client_id. NULL уникальным индексом не
+ * считается, поэтому ограничение больше не мешает.
+ */
+async function releaseDuplicateClients(
+  table: string,
+  prepared: PreparedRow[],
+  existing: ExistingIndex,
+): Promise<void> {
+  const targetByClient = new Map<string, string>();
+  for (const row of prepared) {
+    if (row.clientId && !targetByClient.has(row.clientId)) {
+      targetByClient.set(row.clientId, row.id);
+    }
+  }
+  if (!targetByClient.size) return;
+
+  const release: string[] = [];
+  for (const [id, client] of existing.clientById) {
+    const target = targetByClient.get(client);
+    if (!target) continue; // этот client_id никому не нужен
+    if (target === id) continue; // это наша строка — её не трогаем
+    release.push(id);
+  }
+  if (!release.length) return;
+
+  const db = getAdminDb();
+  const { error } = await db
+    .from(table)
+    .update({ client_id: null })
+    .in("id", release);
+  if (error) {
+    // Не смогли освободить — не ломаем запись: база сама скажет,
+    // если ограничение мешает (сообщение будет точным).
+    console.warn(
+      `[carton-calc] не удалось освободить client_id в ${table}:`,
+      error.message || error,
+    );
+  }
 }
 
 /** Строка, готовая к записи: свой id в базе и идентификатор приложения. */
@@ -568,35 +776,60 @@ interface PreparedRow {
  *      из таблицы, значит id базы ей уже знаком);
  *   3. иначе — устойчивый UUID из идентификатора приложения: тот же
  *      самый при каждой записи.
+ *
+ * ГЛАВНОЕ (бывшая ошибка): id, взятый у существующей строки в шаге 1,
+ * НЕЛЬЗЯ тут же считать «занятым» и заменять на новый.
+ *
+ * Раньше для этого был один общий набор claimedIds: шаг 1 клал в него
+ * id найденной строки, а второй шаг видел «id уже занят» и подставлял
+ * СЛУЧАЙНЫЙ UUID. В итоге приложение вставляло НОВУЮ строку с тем же
+ * client_id, а старая строка оставалась в базе — и Postgres отвечал:
+ *
+ *   duplicate key value violates unique constraint
+ *   "idx_carton_calc_sheets_client_id"
+ *
+ * То есть первая запись проходила (в базе ещё не было строк с
+ * client_id), а все следующие — нет. Теперь наборы разные: claimed —
+ * id'ы, взятые у существующих строк (шаг 1), used — id'ы, занятые
+ * именно в этой пачке (шаг 2).
  */
 function prepareRows(
   rows: Record<string, unknown>[],
   existing: ExistingIndex,
 ): PreparedRow[] {
-  const claimedIds = new Set<string>();
   const usedClients = new Set<string>();
   const prepared: PreparedRow[] = [];
 
   // Шаг 1: строки, которые уже есть в базе.
   const idByClient = new Map<string, string>();
+  const claimed = new Set<string>();
   for (const row of rows) {
     const client = typeof row.client_id === "string" ? row.client_id.trim() : "";
     if (!client || idByClient.has(client)) continue;
     const existingId = existing.byClient.get(client);
-    if (!existingId || claimedIds.has(existingId)) continue;
-    claimedIds.add(existingId);
+    if (!existingId || claimed.has(existingId)) continue;
+    claimed.add(existingId);
     idByClient.set(client, existingId);
   }
+
+  // id'ы, занятые в этой пачке: каждый — только один раз.
+  const used = new Set<string>();
 
   rows.forEach((row, index) => {
     const rawClient =
       typeof row.client_id === "string" ? row.client_id.trim() : "";
     let clientId: string | null = rawClient || null;
+    // id из шага 1 — это id НАШЕЙ строки, его не отвергаем.
     let id: string | null = idByClient.get(rawClient) ?? null;
 
     if (!id) {
       const rawId = typeof row.id === "string" ? row.id : "";
-      if (UUID_RE.test(rawId) && !claimedIds.has(rawId)) id = rawId;
+      // Свой id базы (строка пришла из таблицы) — но только если он
+      // не занят ни другой строкой этой пачки, ни существующей
+      // строкой, за которой закреплён другой client_id.
+      if (UUID_RE.test(rawId) && !used.has(rawId) && !claimed.has(rawId)) {
+        id = rawId;
+      }
     }
     if (!id) {
       const seed = clientId
@@ -604,8 +837,8 @@ function prepareRows(
         : `row:${index}:${String(row.name ?? "")}`;
       id = stableUuid(seed);
     }
-    if (claimedIds.has(id)) {
-      // Такой id уже занят в этой же пачке — берём другой.
+    if (used.has(id)) {
+      // Такой id уже занят другой строкой ЭТОЙ пачки — берём другой.
       id = randomUuid();
     }
     if (clientId && usedClients.has(clientId)) {
@@ -614,7 +847,7 @@ function prepareRows(
       clientId = null;
     }
 
-    claimedIds.add(id);
+    used.add(id);
     if (clientId) usedClients.add(clientId);
 
     prepared.push({
@@ -774,11 +1007,29 @@ async function replaceTable(
   options: { preserveClientIds?: string[] } = {},
 ): Promise<void> {
   const existing = await readExistingIndex(table);
+
+  // Кто уже держит наши client_id? Общий список строк мог быть
+  // прочитан не полностью, и тогда запись вставила бы вторую строку
+  // с тем же client_id — а база отвечала бы «duplicate key value
+  // violates unique constraint idx_carton_calc_sheets_client_id».
+  // Точечный поиск находит держателя, и мы обновляем именно его.
+  const holders = await readHolders(
+    table,
+    rows.map((row) =>
+      typeof row.client_id === "string" ? row.client_id : "",
+    ),
+  );
+  mergeHolders(existing, holders);
+
   const prepared = prepareRows(rows, existing);
 
   // Свои правила проверяем ДО записи: база отказала бы всей пачкой
   // строк, а человек не понял бы, какую именно надо исправить.
   validateTableRows(table, rows);
+
+  // Освобождаем client_id у строк-дубликатов (одним client_id
+  // владели две строки) — иначе запись упала бы на ограничении.
+  await releaseDuplicateClients(table, prepared, existing);
 
   if (prepared.length) {
     try {
@@ -818,6 +1069,26 @@ export interface SkippedCalcRow {
   name: string;
   /** Чего не хватает. */
   reason: string;
+}
+
+/**
+ * Убирает строки с одинаковым идентификатором.
+ *
+ * Идентификатор строки (client_id) в базе уникален: две строки с
+ * одним идентификатором база не примет — отказ «duplicate key value
+ * violates unique constraint idx_carton_calc_sheets_client_id».
+ * Такое возможно, если в базу попал файл с повторяющимися
+ * идентификаторами. Оставляем последнюю версию строки — та, что
+ * была в интерфейсе последней.
+ */
+export function dedupeById<T extends { id: string }>(rows: T[]): T[] {
+  const byId = new Map<string, T>();
+  for (const row of rows) {
+    const id = String(row.id ?? "").trim();
+    if (!id) continue;
+    byId.set(id, row);
+  }
+  return [...byId.values()];
 }
 
 /**
@@ -882,8 +1153,8 @@ export async function saveCartonCalcDatabase(
   // Строки без размеров в таблицы не пишем (там NOT NULL CHECK), но
   // сообщаем о них: человек увидит, что строка осталась у него в
   // интерфейсе незаписанной, и дозаполнит её.
-  const dieRows = clean.dies.filter(isCompleteDie);
-  const formatRows = clean.formats.filter(isCompleteFormat);
+  const dieRows = dedupeById(clean.dies.filter(isCompleteDie));
+  const formatRows = dedupeById(clean.formats.filter(isCompleteFormat));
   const skipped: SkippedCalcRow[] = [
     ...clean.formats
       .filter((f) => !isCompleteFormat(f))
@@ -947,10 +1218,14 @@ export async function saveCartonCalcDatabase(
         notice = HINT_TABLE_MISSING;
       } else {
         storageReason = "write-error";
-        storageError =
-          error instanceof Error
-            ? error.message
-            : String((error as { message?: string })?.message ?? error);
+        storageError = dbErrorText(error);
+        // Отказ по уникальности client_id — единственный случай, когда
+        // нужна не миграция, а пересборка таблиц: в них скопились
+        // строки с одинаковым идентификатором. Говорим человеку, что
+        // именно сделать.
+        if (isDuplicateClientIdError(error)) {
+          notice = HINT_RESET_CALC_TABLES;
+        }
       }
     }
   } else {

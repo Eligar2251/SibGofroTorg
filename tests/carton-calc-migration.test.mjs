@@ -315,6 +315,8 @@ test("другие миграции не трогают таблицы каль�
       (f) =>
         f.endsWith(".sql") &&
         f !== "migration_carton_calc.sql" &&
+        // Пересборка таблиц — отдельный файл, он их по заданию удаляет.
+        f !== "migration_carton_calc_reset.sql" &&
         f !== "FULL_DATABASE_MIGRATION.sql",
     );
 
@@ -331,6 +333,34 @@ test("другие миграции не трогают таблицы каль�
       );
     }
   }
+});
+
+test("пересборка таблиц живёт в отдельном файле и возвращает базу из настроек", () => {
+  // Файл пересборки — единственный, кто по заданию удаляет таблицы
+  // калькулятора. Он обязателен: без него человек, у которого в
+  // таблицах скопились строки с одинаковым client_id, не смог бы
+  // вернуть базу из резервной копии в настройках.
+  const reset = path.join(ROOT, "supabase/migration_carton_calc_reset.sql");
+  assert.ok(fs.existsSync(reset), "файл пересборки должен существовать");
+  const text = fs.readFileSync(reset, "utf8");
+  for (const table of ["carton_calc_dies", "carton_calc_sheets"]) {
+    assert.ok(
+      new RegExp(`DROP\\s+TABLE\\s+IF\\s+EXISTS\\s+${table}\\s+CASCADE`, "i").test(
+        text,
+      ),
+      `пересборка должна удалять таблицу ${table}`,
+    );
+    assert.ok(
+      new RegExp(`CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${table}`, "i").test(
+        text,
+      ),
+      `пересборка должна создавать таблицу ${table} заново`,
+    );
+  }
+  assert.ok(
+    text.includes("carton_calc_database"),
+    "пересборка должна возвращать базу из резервной копии в настройках",
+  );
 });
 
 test("миграция калькулятора не конфликтует с миграцией резки (products)", () => {

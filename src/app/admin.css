@@ -9577,8 +9577,8 @@ body.is-col-resizing * {
   color: var(--adm-ink-muted);
 }
 
-/* ── Печать на термоэтикетке 40×60 мм (альбомная, Xprinter XP-365B) ──
-   Формула «1 этикетка = 1 страница = 1 QR по центру»:
+/* ── Печать этикеток: термоэтикетка 40×60 мм (альбомная, Xprinter XP-365B) ──
+   Формула «1 этикетка = 1 страница = 1 код по центру»:
      • @page = ровно 60×40 мм без полей (инъектируется из
        PrintLabelsClient.tsx);
      • этикетка занимает страницу целиком, break-after: page
@@ -9586,10 +9586,47 @@ body.is-col-resizing * {
        чтобы не прогонять пустую этикетку);
      • ПОЛНЫЙ сброс отступов у ВСЕХ предков (admin-shell/admin-main
        имеют padding 16px/72px и др.) — иначе страница смещалась,
-       этикетки «ползли» по ленте и QR уходил из центра. Скоуп
+       этикетки «ползли» по ленте и код уходил из центра. Скоуп
        через body.qrprint-mode (класс вешает PrintLabelsClient),
-       чтобы не ломать печать бланков доставки/ревизии и др. */
+       чтобы не ломать печать бланков доставки/ревизии и др.
+
+   ЧТО БЫЛО НЕ ТАК (пустые листы между этикетками)
+     Раньше область печати ставилась position: absolute, а остальное
+     содержимое страницы «скрывалось» через visibility: hidden.
+     Скрытые блоки остаются в потоке и занимают высоту, поэтому
+     лента начиналась не с края страницы, а ниже — и этикетка (ровно
+     40 мм высоты, то есть ровно страница) не влезала в остаток.
+     Chromium переносил её на следующую страницу, а принудительный
+     разрыв добавлял ещё одну — получалось «надпись, пустой лист,
+     надпись». Плюс absolute-блок Chromium вообще разрывает по
+     страницам как попало.
+
+   КАК ТЕПЕРЬ
+     • в потоке печати остаётся ТОЛЬКО область печати: всё остальное
+       убирается через display: none (не visibility: hidden) — скрытое
+       не занимает место и не создаёт пустых страниц;
+     • область печати — обычный блок (position: static), поэтому
+       break-after: page работает как задумано: одна этикетка — одна
+       страница печати, без пустых листов между ними. */
 @media print {
+  /* 1. Из потока печати убираем всё, кроме области печати.
+        display: none, а не visibility: hidden: скрытые блоки иначе
+        остаются в потоке, занимают высоту и сдвигают ленты вниз. */
+  body.qrprint-mode .admin-shell > *:not(.admin-content),
+  body.qrprint-mode .admin-content > *:not(.admin-main),
+  body.qrprint-mode .admin-main > *:not(.qrprint-page),
+  body.qrprint-mode .qrprint-page > *:not(.qrprint),
+  body.qrprint-mode .qrprint > *:not(.qrprint__tape):not(.qrprint__brand):not(.qrprint__single):not(.qrprint__sheet),
+  body.qrprint-mode .no-print,
+  body.qrprint-mode .admin-mobile-bar,
+  body.qrprint-mode .admin-sidebar,
+  body.qrprint-mode .admin-sidebar-handle,
+  body.qrprint-mode .admin-notify {
+    display: none !important;
+  }
+
+  /* 2. Обёртки — простые блоки: без отступов, без ограничений и без
+        прокрутки. Иначе страница смещается или обрезается. */
   body.qrprint-mode,
   body.qrprint-mode .admin-shell,
   body.qrprint-mode .admin-content,
@@ -9597,37 +9634,30 @@ body.is-col-resizing * {
   body.qrprint-mode .qrprint-page,
   body.qrprint-mode .qrprint {
     display: block !important;
+    position: static !important;
+    float: none !important;
     width: auto !important;
     max-width: none !important;
     min-height: 0 !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
     background: #fff !important;
   }
 
-  /* Печатаем только саму сетку/ленту. Явная изоляция защищает от
-     тем, раскладок админки и contain/overflow у внешних контейнеров —
-     именно из-за них Chromium иногда показывал пустой белый лист. */
-  body.qrprint-mode * {
-    visibility: hidden !important;
-  }
-  body.qrprint-mode .qrprint__sheet,
-  body.qrprint-mode .qrprint__sheet *,
-  body.qrprint-mode .qrprint__tape,
-  body.qrprint-mode .qrprint__tape *,
-  body.qrprint-mode .qrprint__single,
-  body.qrprint-mode .qrprint__single *,
-  body.qrprint-mode .qrprint__brand,
-  body.qrprint-mode .qrprint__brand * {
-    visibility: visible !important;
-    opacity: 1 !important;
-  }
+  /* 3. Область печати — обычный блок в потоке (НЕ absolute).
+        Именно absolute ломал разбиение на страницы: часть этикеток
+        терялась, между ними появлялись пустые листы. */
   body.qrprint-mode .qrprint__sheet,
   body.qrprint-mode .qrprint__tape,
   body.qrprint-mode .qrprint__single,
   body.qrprint-mode .qrprint__brand {
-    position: absolute !important;
-    inset: 0 auto auto 0 !important;
+    position: static !important;
+    inset: auto !important;
+    float: none !important;
+    margin: 0 !important;
+    background: #fff !important;
   }
   body.qrprint-mode .qrprint__sheet {
     display: grid !important;
@@ -9648,7 +9678,9 @@ body.is-col-resizing * {
         страницы (для драйвера принтера = новая физическая этикетка);
      3) у последней разрыв убираем, иначе принтер прогонит
         пустую этикетку в конце;
-     4) экранный пунктир убираем — край отрывной этикетки и так виден. */
+     4) экранный пунктир убираем — край отрывной этикетки и так виден;
+     5) размер этикетки — ровно страница (60×40 мм), содержимое
+        центрируется (см. .qrprint__tape-label). */
   body.qrprint-mode .qrprint__tape-label {
     page-break-inside: avoid;
     break-inside: avoid;

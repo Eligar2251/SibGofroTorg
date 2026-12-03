@@ -120,10 +120,27 @@ const ORDERED_MIGRATIONS = [
   "migration_realtime_admin.sql",
 ];
 
+/**
+ * Файлы, которые НЕ входят в полную миграцию.
+ *
+ * migration_carton_calc_reset.sql — сервисный файл для БОЕВОЙ базы:
+ * он удаляет таблицы калькулятора и собирает их заново. В полной
+ * миграции ему не место: чистая установка идёт по основной миграции
+ * калькулятора, а пересборка потом залила бы поверх неё только часть
+ * данных (файл старой программы — legacy v2 — переносится основной
+ * миграцией, а не пересборкой).
+ */
+const EXCLUDED_FROM_FULL = new Set(["migration_carton_calc_reset.sql"]);
+
 // Проверяем, что ни один файл migration_*.sql не забыт
 const allMigrationFiles = fs
   .readdirSync(SUPABASE_DIR)
-  .filter((f) => f.startsWith("migration_") && f.endsWith(".sql"))
+  .filter(
+    (f) =>
+      f.startsWith("migration_") &&
+      f.endsWith(".sql") &&
+      !EXCLUDED_FROM_FULL.has(f),
+  )
   .sort();
 
 const orderedSet = new Set(ORDERED_MIGRATIONS);

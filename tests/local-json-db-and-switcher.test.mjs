@@ -306,7 +306,15 @@ test("supabase/FULL_DATABASE_MIGRATION.sql содержит все 58 табли
   // Проверяем, что ВСЕ инкрементальные миграции из supabase/ продублированы в едином файле
   const allMigrations = fs
     .readdirSync(path.join(process.cwd(), "supabase"))
-    .filter((f) => f.startsWith("migration_") && f.endsWith(".sql"));
+    .filter(
+      (f) =>
+        f.startsWith("migration_") &&
+        f.endsWith(".sql") &&
+        // Пересборка таблиц калькулятора — сервисный файл для боевой
+        // базы (удаляет таблицы и собирает их заново), в полную
+        // миграцию он не входит.
+        f !== "migration_carton_calc_reset.sql",
+    );
 
   assert.ok(allMigrations.length >= 73);
   for (const mig of allMigrations) {
