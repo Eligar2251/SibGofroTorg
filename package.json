@@ -25,7 +25,7 @@
     "test:carton-calc-local": "node --experimental-strip-types --import ./tests/local-db-register.mjs --test tests/carton-calc-local-db.test.mjs",
     "test:product-name-search": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/product-name-search.test.mjs",
     "test:production-plan": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/production-plan.test.mjs",
-    "test:print-labels": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/print-label-text.test.mjs",
+    "test:print-labels": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/print-label-text.test.mjs tests/print-labels-font-input.test.mjs",
     "test:carton-calc-save-message": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/carton-calc-save-message.test.mjs",
     "test:duty-schedule": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/duty-schedule-cell-editing.test.mjs",
     "test:payments": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/payment-export.test.mjs",

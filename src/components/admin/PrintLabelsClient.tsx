@@ -813,16 +813,18 @@ export function PrintLabelsClient({
                 min={TAPE_FONT_LIMITS.nameFontPt[0]}
                 max={TAPE_FONT_LIMITS.nameFontPt[1]}
                 value={tapeText.nameFontPt}
-                onChange={(e) =>
+                onChange={(e) => {
+                  // Значение читаем СРАЗУ: React обнуляет currentTarget
+                  // после обработчика, а функция-обновление состояния
+                  // выполняется позже (в фазе рендера) — внутри неё
+                  // currentTarget уже null, и страница падала с
+                  // «Раздел не загрузился» (TypeError: currentTarget is null).
+                  const raw = e.currentTarget.valueAsNumber;
                   setTapeText((prev) => ({
                     ...prev,
-                    nameFontPt: clampTapeFont(
-                      e.currentTarget.valueAsNumber,
-                      "nameFontPt",
-                      prev.nameFontPt
-                    ),
-                  }))
-                }
+                    nameFontPt: clampTapeFont(raw, "nameFontPt", prev.nameFontPt),
+                  }));
+                }}
               />
               <small>pt</small>
             </label>
@@ -833,16 +835,14 @@ export function PrintLabelsClient({
                 min={TAPE_FONT_LIMITS.sizesFontPt[0]}
                 max={TAPE_FONT_LIMITS.sizesFontPt[1]}
                 value={tapeText.sizesFontPt}
-                onChange={(e) =>
+                onChange={(e) => {
+                  // См. выше: currentTarget читаем сразу, до обновления состояния.
+                  const raw = e.currentTarget.valueAsNumber;
                   setTapeText((prev) => ({
                     ...prev,
-                    sizesFontPt: clampTapeFont(
-                      e.currentTarget.valueAsNumber,
-                      "sizesFontPt",
-                      prev.sizesFontPt
-                    ),
-                  }))
-                }
+                    sizesFontPt: clampTapeFont(raw, "sizesFontPt", prev.sizesFontPt),
+                  }));
+                }}
               />
               <small>pt</small>
             </label>
@@ -917,15 +917,18 @@ export function PrintLabelsClient({
                           <input
                             type="number"
                             value={fonts.name}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              // Значение читаем сразу — currentTarget после
+                              // обработчика обнуляется (см. общие кегли выше).
+                              const raw = e.currentTarget.valueAsNumber;
                               setTapeOverride(p, {
                                 nameFontPt: clampTapeFont(
-                                  e.currentTarget.valueAsNumber,
+                                  raw,
                                   "nameFontPt",
                                   tapeText.nameFontPt
                                 ),
-                              })
-                            }
+                              });
+                            }}
                           />
                         </label>
                         <label className="boxlabel-field boxlabel-field--mini">
@@ -933,15 +936,18 @@ export function PrintLabelsClient({
                           <input
                             type="number"
                             value={fonts.sizes}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              // Значение читаем сразу — currentTarget после
+                              // обработчика обнуляется (см. общие кегли выше).
+                              const raw = e.currentTarget.valueAsNumber;
                               setTapeOverride(p, {
                                 sizesFontPt: clampTapeFont(
-                                  e.currentTarget.valueAsNumber,
+                                  raw,
                                   "sizesFontPt",
                                   tapeText.sizesFontPt
                                 ),
-                              })
-                            }
+                              });
+                            }}
                           />
                         </label>
                         {overridden && (
