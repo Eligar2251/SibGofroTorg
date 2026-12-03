@@ -103,6 +103,20 @@ export function setStubMaxRows(value: number | null): void {
 }
 
 /**
+ * Строки, которые ПОЯВЛЯЮТСЯ в таблице в момент записи — как будто
+ * их вставила другая сессия между чтением и записью.
+ *
+ * Нужны, чтобы проверить гонку: приложение прочитало таблицу, не
+ * увидело этих строк, а запись упёрлась в занятый client_id. На
+ * настоящей базе так ведёт себя второй администратор или фоновая
+ * задача.
+ */
+export const STUB_GHOST_ROWS: Array<{
+  table: string;
+  row: Record<string, unknown>;
+}> = [];
+
+/**
  * Уникальные индексы по client_id — как в боевой базе.
  *
  * Без этого стенд принимал запись, которую настоящая база отвергала:
@@ -130,6 +144,7 @@ export function resetStubDb(data: Record<string, Record<string, unknown>[]>) {
   STUB_FAIL_WRITES.length = 0;
   STUB_FAIL_DUPLICATE_CLIENT_ID.length = 0;
   STUB_MAX_ROWS = null;
+  STUB_GHOST_ROWS.length = 0;
 }
 
 type Predicate = (row: Record<string, unknown>) => boolean;
@@ -396,6 +411,14 @@ class StubQuery implements PromiseLike<StubResult> {
       if (missing) return { data: null, error: missing };
       const notNull = this.notNullError();
       if (notNull) return { data: null, error: notNull };
+      // Строки «извне»: появляются именно в момент записи — как будто
+      // их вставила другая сессия, пока приложение читало таблицу.
+      for (const ghost of STUB_GHOST_ROWS) {
+        if (ghost.table !== this.table) continue;
+        const table = (STUB_DB[ghost.table] ||= { rows: [] });
+        if (table.rows.some((r) => r.id === ghost.row.id)) continue;
+        table.rows.push({ ...ghost.row });
+      }
       if (STUB_FAIL_DUPLICATE_CLIENT_ID.includes(this.table)) {
         return {
           data: null,

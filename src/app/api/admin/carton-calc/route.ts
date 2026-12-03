@@ -104,6 +104,11 @@ export async function PUT(request: NextRequest) {
       // Строки, которые не удалось записать в таблицы (не заполнены
       // размеры) — человек увидит их у себя в интерфейсе.
       ...(saved.skipped ? { skipped: saved.skipped } : {}),
+      // Сколько одинаковых идентификаторов пришлось освободить, чтобы
+      // запись прошла: в таблицах были копии строк.
+      ...(saved.duplicatesReleased
+        ? { duplicatesReleased: saved.duplicatesReleased }
+        : {}),
     });
   } catch (error) {
     console.error("Carton-calc write error:", error);

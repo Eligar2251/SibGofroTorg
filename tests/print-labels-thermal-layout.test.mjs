@@ -77,20 +77,28 @@ function printRules(selectorPart) {
 
 /* ── @page термоэтикетки ─────────────────────────────────────────── */
 
-test("размер страницы термоэтикетки — 60×40 мм без полей", () => {
-  // Достаём чистую функцию pageCss из компонента и зовём её напрямую.
+/** Чистая функция pageCss из компонента (вместе с размерами рулонов). */
+function loadPageCss() {
   const source = fs.readFileSync(COMPONENT, "utf8");
-  const start = source.indexOf("function pageCss(");
-  assert.ok(start > 0, "в компоненте должна быть функция pageCss");
-  const end = source.indexOf("\n}\n", start);
-  assert.ok(end > start, "не удалось найти конец функции pageCss");
-  const snippet = source.slice(start, end + 3);
+  const start = source.indexOf("export type TapeSize");
+  assert.ok(start > 0, "в компоненте должен быть тип размера рулона");
+  const fnStart = source.indexOf("function pageCss(");
+  assert.ok(fnStart > start, "в компоненте должна быть функция pageCss");
+  const end = source.indexOf("\n}\n", fnStart);
+  assert.ok(end > fnStart, "не удалось найти конец функции pageCss");
+  // Вырезаем кусок с типами и константами — транспилятор уберёт
+  // «export», а new Function его не понимает.
+  const snippet = source.slice(start, end + 3).replace("export type", "type");
   const js = ts.transpileModule(snippet, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  const pageCss = new Function(`${js}; return pageCss;`)();
+  return new Function(`${js}; return pageCss;`)();
+}
 
-  const tape = pageCss("tape");
+test("размер страницы термоэтикетки — по размеру рулона, без полей", () => {
+  const pageCss = loadPageCss();
+
+  const tape = pageCss("tape", "60x40");
   assert.match(tape, /@page\s*\{[^}]*size:\s*60mm\s+40mm/, "страница 60×40 мм");
   assert.match(tape, /@page\s*\{[^}]*margin:\s*0/, "поля страницы — ноль");
   assert.match(tape, /@media\s+print/, "правило действует только при печати");
@@ -99,6 +107,74 @@ test("размер страницы термоэтикетки — 60×40 мм �
   assert.match(pageCss("brand"), /@page\s*\{[^}]*size:\s*60mm\s+40mm/);
   // Лист A4 — отдельный размер.
   assert.match(pageCss("sheet"), /@page\s*\{[^}]*size:\s*A4/);
+});
+
+test("размер рулона выбирается: 4×6 дюйма печатаются своей страницей", () => {
+  // Человек печатает на маленьком термопринтере с крупной этикеткой
+  // 4×6″ (102×152 мм) — страница печати должна быть ровно такой.
+  const pageCss = loadPageCss();
+  const big = pageCss("tape", "102x152");
+  assert.match(
+    big,
+    /@page\s*\{[^}]*size:\s*102mm\s+152mm/,
+    "страница 102×152 мм (4×6 дюйма)",
+  );
+  assert.match(big, /@page\s*\{[^}]*margin:\s*0/);
+
+  // И другая лента — 58×40 мм.
+  const narrow = pageCss("tape", "58x40");
+  assert.match(narrow, /@page\s*\{[^}]*size:\s*58mm\s+40mm/);
+});
+
+/* ── пустых листов быть не должно ────────────────────────────────── */
+
+test("этикетка в печати строго короче страницы — пустых листов не будет", () => {
+  // Ровно та причина «надпись, пустой лист, надпись»: если этикетка
+  // ровно равна странице, её нижний край совпадает с границей
+  // страницы, и принудительный разрыв break-after: page складывается
+  // с естественным — между этикетками появляется пустая страница
+  // (на термопринтере — пустая этикетка).
+  //
+  // Спасение — этикетка чуть короче страницы: запас в полмиллиметра
+  // гарантирует, что разрыв всегда ровно один.
+  const label = printRules(".qrprint__tape-label");
+  assert.match(
+    label,
+    /height:\s*calc\(var\(--tape-h[^)]*\)\s*-\s*0\.5mm\)/,
+    "высота этикетки в печати = высота рулона минус 0.5 мм",
+  );
+
+  const brand = printRules(".qrprint__brand-label");
+  assert.match(
+    brand,
+    /height:\s*calc\(40mm\s*-\s*0\.5mm\)/,
+    "фирменная этикетка — тоже чуть короче страницы",
+  );
+});
+
+test("размер этикетки и ленты берётся из переменных, а не зашит в CSS", () => {
+  // Размер рулона выбирает человек — значит, печать обязана
+  // подстраиваться под него, а не печатать 60×40 всегда.
+  const tape = printRules(".qrprint__tape");
+  assert.match(
+    tape,
+    /width:\s*var\(--tape-w/,
+    "ширина ленты в печати — из --tape-w",
+  );
+  const label = printRules(".qrprint__tape-label");
+  assert.match(
+    label,
+    /width:\s*var\(--tape-w/,
+    "ширина этикетки в печати — из --tape-w",
+  );
+
+  // И размеры кода/штрихкода тоже подстраиваются.
+  const qr = css.match(/\.qrprint__tape-qr\s*\{[^}]*\}/);
+  assert.ok(qr, "нужно правило .qrprint__tape-qr");
+  assert.match(qr[0], /width:\s*var\(--tape-code/, "сторона QR — из --tape-code");
+  const bc = css.match(/\.qrprint__tape-bc\s*\{[^}]*\}/);
+  assert.ok(bc, "нужно правило .qrprint__tape-bc");
+  assert.match(bc[0], /width:\s*var\(--tape-bc-w/, "ширина штрихкода — из --tape-bc-w");
 });
 
 /* ── разбиение на страницы ───────────────────────────────────────── */

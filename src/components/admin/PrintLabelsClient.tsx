@@ -155,16 +155,83 @@ const SHEET_DIM: Record<
   "6x6": { sideCm: 6, cols: 3, rows: 4, qrSize: 250, bcHeight: 42, bcMainMm: 26 },
 };
 
-// ── Размер этикетки на термопринтере (Xprinter XP-365B) ──
-// Отрывная этикетка 40×60 мм (6×4 см), печать в АЛЬБОМНОЙ ориентации:
-// ширина 60 мм × высота 40 мм. Раскладка — колонка по центру:
-// название сверху, код по центру, цена под кодом.
-// Код — штрихкод EAN-13 (по умолчанию) или QR, см. переключатель
-// «Код». Оба приходят в SVG: на термопечати 203 dpi вектор даёт
-// идеально ровные штрихи/модули, поэтому код пробивается с первого
-// раза. qrSize — только width/height атрибуты <img> для резервирования
-// места в лейауте (этикетки не «прыгают» до загрузки картинки).
-// См. .qrprint__tape-qr / .qrprint__tape-bc в admin.css.
+// ── Размеры отрывной этикетки на термопринтере (Xprinter XP-365B) ──
+// Отрывная этикетка печатается АЛЬБОМНО: ширина × высота.
+//
+// Каждая этикетка — ОТДЕЛЬНАЯ физическая: страница печати ровно по
+// размеру этикетки, поля 0, содержимое по центру, один товар на одну
+// этикетку. Размер выбирает человек — под свой рулон:
+//
+//   6×4 см (40×60 мм) — обычная наклейка Xprinter/Brother/MUNBYN;
+//   58×40 мм          — вторая по популярности лента;
+//   4×6 дюйма         — крупная этикетка (102×152 мм) на маленьком
+//                       термопринтере: там нужен большой код.
+//
+// Раскладка — колонка по центру: название сверху, код по центру,
+// цена под кодом. Код — штрихкод EAN-13 (по умолчанию) или QR, см.
+// переключатель «Код». Оба приходят в SVG: на термопечати 203 dpi
+// вектор даёт идеально ровные штрихи/модули, поэтому код пробивается
+// с первого раза. qrSize — только width/height атрибуты <img> для
+// резервирования места в лейауте (этикетки не «прыгают» до загрузки
+// картинки). См. .qrprint__tape-qr / .qrprint__tape-bc в admin.css.
+export type TapeSize = "60x40" | "58x40" | "102x152";
+
+const TAPE_SIZES: Record<
+  TapeSize,
+  {
+    /** Подпись в переключателе размера. */
+    label: string;
+    /** Что показываем в подсказке: «40×60 мм». */
+    sizeText: string;
+    widthMm: number;
+    heightMm: number;
+    /** Сторона QR-кода, мм. */
+    codeMm: number;
+    /** Сторона QR-кода, когда на этикетке много текста, мм. */
+    codeCompactMm: number;
+    /** Ширина штрихкода, мм. */
+    bcWidthMm: number;
+    /** Максимальная высота штрихкода, мм. */
+    bcMaxMm: number;
+    /** Во сколько раз больше кегль текста. */
+    fontScale: number;
+  }
+> = {
+  "60x40": {
+    label: "6×4 см",
+    sizeText: "40×60 мм",
+    widthMm: 60,
+    heightMm: 40,
+    codeMm: 26,
+    codeCompactMm: 22,
+    bcWidthMm: 54,
+    bcMaxMm: 24,
+    fontScale: 1,
+  },
+  "58x40": {
+    label: "58×40 мм",
+    sizeText: "58×40 мм",
+    widthMm: 58,
+    heightMm: 40,
+    codeMm: 24,
+    codeCompactMm: 20,
+    bcWidthMm: 52,
+    bcMaxMm: 22,
+    fontScale: 1,
+  },
+  "102x152": {
+    label: "4×6 дюйма",
+    sizeText: "102×152 мм (4×6 дюйма)",
+    widthMm: 102,
+    heightMm: 152,
+    codeMm: 52,
+    codeCompactMm: 44,
+    bcWidthMm: 92,
+    bcMaxMm: 48,
+    fontScale: 1.8,
+  },
+};
+
 const TAPE_DIM = {
   widthMm: 60,
   heightMm: 40,
@@ -180,12 +247,15 @@ const BATCH_PRESETS = [1, 1000, 2000, 3, 4, 5];
 // admin.css не умеет переключаться между режимами (второй @page
 // всегда перебивал первый и ломал A4-печать).
 //   sheet → лист A4 с полями 8 мм (несколько этикеток на листе)
-//   tape  → страница = ровно одна этикетка 60×40 мм, поля 0,
-//           а разрывы страниц гарантируют 1 QR на 1 этикетку.
-//   brand → фирменная этикетка: тоже ровно 60×40 мм (альбомная,
-//           как и «tape»), 1 этикетка = 1 страница.
-function pageCss(mode: PrintMode): string {
-  if (mode === "tape") return "@media print { @page { size: 60mm 40mm; margin: 0; } }";
+//   tape  → страница = ровно одна этикетка выбранного размера,
+//           поля 0, а разрывы страниц гарантируют 1 код на 1 этикетку.
+//   brand → фирменная этикетка: 60×40 мм (альбомная, как и «tape»),
+//           1 этикетка = 1 страница.
+function pageCss(mode: PrintMode, tapeSize: TapeSize = "60x40"): string {
+  const tape = TAPE_SIZES[tapeSize] ?? TAPE_SIZES["60x40"];
+  if (mode === "tape") {
+    return `@media print { @page { size: ${tape.widthMm}mm ${tape.heightMm}mm; margin: 0; } }`;
+  }
   // Фирменная этикетка — тоже альбомная (горизонтальная) 60×40 мм:
   // вертикальная 40×60 выходила боком относительно ленты, поэтому
   // страница и сама этикетка совпадают по ориентации с «tape».
@@ -207,6 +277,9 @@ export function PrintLabelsClient({
   const [q, setQ] = useState<string>(initialQ);
   const [mode, setMode] = useState<PrintMode>("sheet");
   const [size, setSize] = useState<SheetSize>("4x4");
+  /** Размер отрывной этикетки на термопринтере — под свой рулон. */
+  const [tapeSize, setTapeSize] = useState<TapeSize>("60x40");
+  const tapeDim = TAPE_SIZES[tapeSize] ?? TAPE_SIZES["60x40"];
   // ── Режим «одна на лист» (wide strip 194×N мм) ──
   // Одна этикетка = одна страница A4. Внутри — только то, что
   // включено тумблерами: название обязательно, цена/размеры/штрихкод —
@@ -372,7 +445,7 @@ export function PrintLabelsClient({
           60×40 мм (термоэтикетка, ровно 1 код на страницу/этикетку).
           Статический @page в admin.css так переключать нельзя —
           поэтому инъектируем отсюда. */}
-      <style>{pageCss(mode)}</style>
+      <style>{pageCss(mode, tapeSize)}</style>
       <div className="qrprint__filters no-print">
           <div className="qrprint__filter-row" style={{ display: mode === "brand" ? "none" : undefined }}>
           <div className="qrprint__filter">
@@ -547,6 +620,28 @@ export function PrintLabelsClient({
                 ))}
               </>
             )}
+            {mode === "tape" && (
+              <>
+                {/* ── Размер отрывной этикетки: под свой рулон ──
+                    Страница печати равна размеру этикетки, поэтому
+                    размер выбирает человек, а не приложение. */}
+                <span className="qrprint__seg-divider" />
+                <span className="qrprint__seg-label">Размер:</span>
+                {(Object.keys(TAPE_SIZES) as TapeSize[]).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTapeSize(key)}
+                    className={`qrprint__seg-btn${
+                      tapeSize === key ? " qrprint__seg-btn--active" : ""
+                    }`}
+                    title={`Этикетка ${TAPE_SIZES[key].sizeText} — отдельная страница печати на каждую этикетку`}
+                  >
+                    {TAPE_SIZES[key].label}
+                  </button>
+                ))}
+              </>
+            )}
               </>
             )}
           </div>
@@ -701,35 +796,45 @@ export function PrintLabelsClient({
             {codeType === "none" ? (
               <>
                 <strong>
-                  Этикетка 40×60 мм (альбомная, 6×4 см) — только текст:
+                  Этикетка {tapeDim.sizeText} (альбомная) — только текст:
                   название сверху, размер снизу, блок ровно по центру
                   этикетки.
                 </strong>{" "}
                 Штрихкод и QR не печатаются. Текст и кегль правите в
                 блоке «Тексты этикеток 40×60» ниже — так же, как у
                 этикеток ящиков на листе A4. Каждая этикетка печатается
-                отдельной страницей ровно 60×40 мм.
+                отдельной страницей ровно {tapeDim.widthMm}×{tapeDim.heightMm} мм.
               </>
             ) : (
               <>
                 <strong>
-                  Этикетка 40×60 мм (альбомная, 6×4 см) — один{" "}
+                  Этикетка {tapeDim.sizeText} (альбомная) — один{" "}
                   {codeType === "barcode" ? "штрихкод EAN-13" : "QR-код"} по
                   центру этикетки.
                 </strong>{" "}
-                Каждая этикетка печатается отдельной страницей ровно 60×40
-                мм: название сверху, {codeType === "barcode" ? "штрихкод" : "QR"}{" "}
+                Каждая этикетка печатается отдельной страницей ровно{" "}
+                {tapeDim.widthMm}×{tapeDim.heightMm} мм: название сверху,{" "}
+                {codeType === "barcode" ? "штрихкод" : "QR"}{" "}
                 по центру, цена под ним. В диалоге печати выберите ваш
                 термопринтер (Xprinter XP-365B / Brother / MUNBYN /
-                Mercury), бумагу <strong>60×40 мм</strong> (она же «6×4 см» в
-                драйвере), поля — <strong>«Нет»</strong>, масштаб —{" "}
-                <strong>100%</strong> (не «по размеру страницы»), колонтитулы
-                — выкл. Если в списке размеров нет 60×40 мм — выберите{" "}
-                <strong>«Размер CSS»</strong> (Firefox, Safari) или пункт с
-                размером 60×40 мм (Chrome): размер страницы задан самой
-                страницей, и принтер напечатает ровно этикетку на этикетку, без
-                пустых листов между ними. Если этикетки «съезжают» — значит в
-                диалоге стоит масштаб или поля: поставьте как указано выше.
+                Mercury), бумагу <strong>{tapeDim.sizeText}</strong>, поля —{" "}
+                <strong>«Нет»</strong>, масштаб — <strong>100%</strong> (не «по
+                размеру страницы»), колонтитулы — выкл. Если в списке размеров
+                нет нужного — выберите <strong>«Размер CSS»</strong> (Firefox,
+                Safari) или пункт с этим размером (Chrome): размер страницы
+                задан самой страницей, и принтер напечатает ровно этикетку на
+                этикетку, без пустых листов между ними. Если этикетки
+                «съезжают» — значит в диалоге стоит масштаб или поля: поставьте
+                как указано выше.
+                {tapeSize === "60x40" && (
+                  <>
+                    {" "}
+                    По умолчанию стоит <strong>6×4 см (40×60 мм)</strong> —
+                    это ваша этикетка «4×6» на текущем термопринтере. Размер
+                    «4×6 дюйма» — другая, крупная этикетка (102×152 мм);
+                    выбирайте её, только если у вас именно такая лента.
+                  </>
+                )}
                 {codeType === "barcode" && (
                   <>
                     {" "}
@@ -1080,8 +1185,16 @@ export function PrintLabelsClient({
         <div
           className="qrprint__tape"
           style={{
-            ["--tape-w" as string]: `${TAPE_DIM.widthMm}mm`,
-            ["--tape-h" as string]: `${TAPE_DIM.heightMm}mm`,
+            ["--tape-w" as string]: `${tapeDim.widthMm}mm`,
+            ["--tape-h" as string]: `${tapeDim.heightMm}mm`,
+            // Сторона QR-кода: на крупной этикетке код должен быть
+            // крупнее, иначе с камеры телефона не читается.
+            ["--tape-code" as string]: `${tapeDim.codeMm}mm`,
+            ["--tape-code-compact" as string]: `${tapeDim.codeCompactMm}mm`,
+            ["--tape-bc-w" as string]: `${tapeDim.bcWidthMm}mm`,
+            ["--tape-bc-max" as string]: `${tapeDim.bcMaxMm}mm`,
+            // Во сколько раз больше кегль текста этикетки.
+            ["--tape-fs" as string]: String(tapeDim.fontScale),
           } as React.CSSProperties}
         >
           {selectedProducts.map((p) => {
@@ -1108,7 +1221,9 @@ export function PrintLabelsClient({
                 <div
                   className="qrprint__tape-name"
                   title={title}
-                  style={{ fontSize: `${fonts.name}pt` }}
+                  // На крупной этикетке (4×6″) кегль тоже крупнее —
+                  // иначе текст «тонет» в большой пустой рамке.
+                  style={{ fontSize: `${fonts.name * tapeDim.fontScale}pt` }}
                 >
                   {title}
                 </div>
@@ -1159,7 +1274,7 @@ export function PrintLabelsClient({
                 <div
                   className="qrprint__tape-dims"
                   title={dims}
-                  style={{ fontSize: `${fonts.sizes}pt` }}
+                  style={{ fontSize: `${fonts.sizes * tapeDim.fontScale}pt` }}
                 >
                   {dims}
                 </div>

@@ -38,6 +38,7 @@ const { PUT } = await import("../src/app/api/admin/carton-calc/route.ts");
 const {
   STUB_DB,
   STUB_FAIL_DUPLICATE_CLIENT_ID,
+  STUB_GHOST_ROWS,
   resetStubDb,
   setStubMaxRows,
 } = await import("./stubs/stub-supabase.ts");
@@ -387,7 +388,55 @@ test("таблица читается целиком: строки за пред
   }
 });
 
-/* ── 6. Настоящий отказ базы: подсказка про пересборку ────────────── */
+/* ── 6. Гонка: идентификатор заняли между чтением и записью ──────── */
+
+test("занятый между чтением и записью client_id освобождается, база пишется", async () => {
+  // Ровно то, что происходит на боевой базе: пока приложение читало
+  // таблицу, туда вставили строку с нашим идентификатором (другая
+  // сессия). Запись упёрлась в «duplicate key value» — приложение
+  // должно само освободить идентификатор и записать базу, а не
+  // отправлять человека пересобирать таблицы.
+  readyTables();
+  STUB_GHOST_ROWS.push({
+    table: "carton_calc_sheets",
+    row: {
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      client_id: "f-1",
+      name: "2050×1200 (из другой сессии)",
+      board_name: "Т32 BC",
+      w_mm: 2050,
+      l_mm: 1200,
+      area_m2: 2.46,
+      price: 300,
+      price_per_m2: 121.95,
+      sort_order: 0,
+      is_active: true,
+    },
+  });
+
+  try {
+    const res = await PUT(putRequest(BASE));
+    const body = await res.json();
+
+    assert.equal(res.status, 200, "сохранение не должно падать");
+    assert.equal(
+      body.storage,
+      "tables",
+      "база должна лечь в таблицы: конфликт приложение починило само",
+    );
+    assert.equal(
+      Number(body.duplicatesReleased ?? 0),
+      1,
+      "человеку сказано, что один лишний идентификатор убран",
+    );
+    assert.equal(sheetRows("f-1").length, 1, "копия строки не появилась");
+    assert.equal(Number(sheetRows("f-1")[0].price), 420, "строка обновилась");
+  } finally {
+    STUB_GHOST_ROWS.length = 0;
+  }
+});
+
+/* ── 7. Настоящий отказ базы: подсказка про пересборку ────────────── */
 
 test("при отказе по уникальности человек получает подсказку про пересборку таблиц", async () => {
   readyTables();
