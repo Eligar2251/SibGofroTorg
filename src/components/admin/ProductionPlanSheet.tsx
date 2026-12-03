@@ -274,7 +274,7 @@ export function ProductionPlanSheet({
           <div className="pln-spent">
             <b>Сырьё (расходуется по плану):</b>{" "}
             {plan.spent
-              .map((s) => `${s.name} — ${fmtQty(s.quantity)} шт.`)
+              .map((s) => `${s.name || "—"} — ${fmtQty(s.quantity)} шт.`)
               .join("; ")}
           </div>
         ) : null}
@@ -290,22 +290,31 @@ export function ProductionPlanSheet({
             </tr>
           </thead>
           <tbody>
-            {plan.rows.map((row) => (
-              <tr key={row.index}>
-                <td className="pln-col-n">{row.index}</td>
-                <td className="pln-col-name">
-                  <span className="pln-col-name__text">{row.name}</span>
-                  {row.sku ? (
-                    <span className="pln-col-sku"> · {row.sku}</span>
-                  ) : null}
-                </td>
-                <td className="pln-col-num">{fmtQty(row.quantity)}</td>
-                <td className="pln-col-num">{fmtQty(row.sheetsSpent)}</td>
-                <td className="pln-col-fact">
-                  <span className="pln-col-fact__box" aria-hidden="true" />
-                </td>
-              </tr>
-            ))}
+            {plan.rows.map((row) => {
+              // Пустая строка бланка: на ней работник пишет от руки,
+              // поэтому числа в ней не печатаем.
+              const isBlank = !row.name && !row.quantity && !row.sheetsSpent;
+              return (
+                <tr key={row.index}>
+                  <td className="pln-col-n">{isBlank ? "" : row.index}</td>
+                  <td className="pln-col-name">
+                    <span className="pln-col-name__text">{row.name}</span>
+                    {row.sku ? (
+                      <span className="pln-col-sku"> · {row.sku}</span>
+                    ) : null}
+                  </td>
+                  <td className="pln-col-num">
+                    {isBlank ? "" : fmtQty(row.quantity)}
+                  </td>
+                  <td className="pln-col-num">
+                    {isBlank ? "" : fmtQty(row.sheetsSpent)}
+                  </td>
+                  <td className="pln-col-fact">
+                    <span className="pln-col-fact__box" aria-hidden="true" />
+                  </td>
+                </tr>
+              );
+            })}
             {!plan.rows.length ? (
               <tr>
                 <td className="pln-col-n">—</td>

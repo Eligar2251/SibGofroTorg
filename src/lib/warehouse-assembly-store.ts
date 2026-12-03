@@ -22,6 +22,7 @@ import { invalidateProductsCache } from "@/lib/supabase-queries";
 import {
   SELF_ASSEMBLY_SUPPLIER_NAME,
   computeAssemblyStockDeltas,
+  isPrintOnlyLine,
   isSelfAssemblySupplierName,
   normalizeWarehouseAssemblies,
   normalizeWarehouseAssembly,
@@ -114,8 +115,12 @@ function enrichProducedItemsWithReceiptMeta(doc: WarehouseAssembly) {
   if (!doc.linkedReceiptId && !doc.linkedReceiptNumber) {
     return doc.producedItems;
   }
+  // Метаданные прихода крепятся к первой НАСТОЯЩЕЙ складской позиции:
+  // ручные строки (вписанные от руки) складом не двигаются.
+  const targetIdx = doc.producedItems.findIndex((it) => !isPrintOnlyLine(it));
+  if (targetIdx < 0) return doc.producedItems;
   return doc.producedItems.map((it, idx) =>
-    idx === 0
+    idx === targetIdx
       ? {
           ...it,
           _linkedReceiptId: doc.linkedReceiptId ?? null,
@@ -132,7 +137,8 @@ function hydrateReceiptMetaFromRow(raw: any): any {
   const prodArr = Array.isArray(raw.producedItems ?? raw.produced_items)
     ? (raw.producedItems ?? raw.produced_items)
     : [];
-  const first = prodArr[0];
+  const first =
+    prodArr.find((it: any) => it && !isPrintOnlyLine(it)) || prodArr[0];
   if (!first || typeof first !== "object") return raw;
   return {
     ...raw,
@@ -522,8 +528,10 @@ export async function createWarehouseAssembly(
     date: plan.date,
     status: "posted",
     kind: plan.kind,
-    spentItems: plan.spentItems,
-    producedItems: plan.producedItems,
+    // В документ идут все строки: складские и вписанные руками
+    // (ручные печатаются в плане, но склад не двигают).
+    spentItems: plan.spentLines,
+    producedItems: plan.producedLines,
     totalCost: plan.totalCost,
     producedTotalCost: plan.producedTotalCost,
     boxesPerSheet: plan.boxesPerSheet,

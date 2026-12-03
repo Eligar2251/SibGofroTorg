@@ -121,6 +121,54 @@ export function isFullReplicaReady(target: DbBackendMode): boolean {
   return result?.state === "ok" && result.source === effectiveSource();
 }
 
+/**
+ * Помечает базу подтверждённой копией рабочей.
+ *
+ * Используется после ручного переноса данных между базами: если копия
+ * сделана из текущей рабочей базы, резерв можно безопасно назначить
+ * рабочим — содержимое уже совпадает.
+ */
+export function markReplicaCopied(
+  target: DbBackendMode,
+  source: DbBackendMode,
+  message: string
+): void {
+  const r = runtime();
+  r.targets[target] = {
+    state: "ok",
+    at: new Date().toISOString(),
+    message,
+    source,
+  };
+  persistStatus(r);
+}
+
+/**
+ * Какая база получает копию рабочей.
+ *
+ * Источник всегда один — текущая рабочая база. Копия делается в ту
+ * вторую удалённую базу, которая сейчас не рабочая, поэтому переключение
+ * рабочей базы (вручную или автоматическим переходом) не оставляет вторую
+ * базу без обновлений. Обе базы одновременно не заполняются: запись идёт
+ * только в нерабочую, поэтому конфликты невозможны.
+ *
+ * Разрешение на запись берётся из настроек: если пользователь разрешил
+ * зеркалирование в одну из двух удалённых баз, копия идёт в нерабочую.
+ * Это важно после переключения рабочей базы: сохранённый флаг остался
+ * на прежней рабочей базе, но зеркало должно продолжить обновлять ту,
+ * которая теперь резервная.
+ */
+export function resolveMirrorTargets(
+  settings: FullBackupSettings,
+  source: DbBackendMode
+): DbBackendMode[] {
+  if (source === "local") return [];
+  const remote: DbBackendMode = source === "primary" ? "secondary" : "primary";
+  const permitted =
+    settings.targets[remote] === true || settings.targets[source] === true;
+  return permitted ? [remote] : [];
+}
+
 function sameSource(source: DbBackendMode) { return effectiveSource() === source; }
 
 export async function runFullReplication(force = false) {
@@ -135,13 +183,14 @@ export async function runFullReplication(force = false) {
     const snapshot = await captureFullSnapshot(source);
     if (snapshot.totalRows === 0) throw new Error("Источник пуст: автоматическая замена резервных баз остановлена. Для намеренного восстановления используйте импорт файла.");
     if (!sameSource(source)) throw new Error("Рабочая база изменилась во время снимка; синхронизация прервана");
+    const mirrorTargets = new Set(resolveMirrorTargets(settings, source));
     for (const target of ["local", "primary", "secondary"] as const) {
       const at = new Date().toISOString();
       if (target === source) { r.targets[target] = { state: "source", at, message: "Рабочая база", source }; continue; }
-      if (!settings.targets[target]) { r.targets[target] = { state: "paused", at, message: "Копирование выключено", source }; continue; }
+      if (target === "local" || !mirrorTargets.has(target)) { r.targets[target] = { state: "paused", at, message: "Копирование выключено", source }; continue; }
       try {
         if (!sameSource(source)) throw new Error("Рабочая база изменилась; повторите синхронизацию");
-        if (target !== "local" && resolveSupabaseCredentials(source).url === resolveSupabaseCredentials(target).url) throw new Error("Источник и резерв указывают на один сервер; копирование остановлено");
+        if (resolveSupabaseCredentials(source).url === resolveSupabaseCredentials(target).url) throw new Error("Источник и резерв указывают на один сервер; копирование остановлено");
         await restoreFullSnapshot(snapshot, target);
         r.targets[target] = { state: "ok", at, message: `Скопировано ${snapshot.totalRows} строк`, source };
       } catch (e) { r.targets[target] = { state: "error", at, message: e instanceof Error ? e.message : String(e), source }; }

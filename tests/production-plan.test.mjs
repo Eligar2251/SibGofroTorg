@@ -167,6 +167,91 @@ test("план: позиции без количества в план не по
   assert.equal(plan.rows.length, 1);
 });
 
+test("план: вписанные руками позиции печатаются, но листов не получают", () => {
+  const plan = buildProductionPlan({
+    ...ASSEMBLY,
+    producedItems: [
+      ...ASSEMBLY.producedItems,
+      {
+        productId: "",
+        name: "Крышка (вручную)",
+        sku: null,
+        quantity: 0,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+    spentItems: [
+      ...ASSEMBLY.spentItems,
+      {
+        productId: "",
+        name: "Скотч (вручную)",
+        sku: null,
+        quantity: 0,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+  });
+
+  assert.equal(plan.rows.length, 2, "ручная позиция попала в бланк");
+  assert.equal(plan.rows[1].name, "Крышка (вручную)");
+  assert.equal(plan.rows[1].sheetsSpent, 0, "пустая ручная строка листов не получает");
+  assert.equal(plan.rows[0].sheetsSpent, 250, "листы остались у складской позиции");
+  assert.equal(plan.totalSheets, 250, "ручное сырьё в расчёт листов не входит");
+  assert.equal(plan.spent.length, 2, "ручное сырьё с наименованием видно в бланке");
+  assert.equal(plan.spent[0].name, "Гофролист Т-24 2000×1200");
+  assert.equal(plan.spent[1].name, "Скотч (вручную)");
+});
+
+test("план: ручная позиция с количеством участвует в делёже листов", () => {
+  const plan = buildProductionPlan({
+    ...ASSEMBLY,
+    producedItems: [
+      ...ASSEMBLY.producedItems,
+      {
+        productId: "",
+        name: "Крышка (вручную)",
+        sku: null,
+        quantity: 1000,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+  });
+
+  assert.equal(plan.rows.length, 2);
+  assert.equal(plan.rows[0].sheetsSpent, 125);
+  assert.equal(plan.rows[1].sheetsSpent, 125);
+  assert.equal(plan.totalSheets, 250, "сумма долей сошлась");
+});
+
+test("план: пустая строка бланка остаётся в бланке", () => {
+  const plan = buildProductionPlan({
+    ...ASSEMBLY,
+    producedItems: [
+      ...ASSEMBLY.producedItems,
+      {
+        productId: "",
+        name: "",
+        sku: null,
+        quantity: 0,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+  });
+
+  assert.equal(plan.rows.length, 2, "пустая строка не выбрасывается");
+  assert.equal(plan.rows[1].name, "");
+  assert.equal(plan.rows[1].sheetsSpent, 0);
+  assert.equal(plan.rows[0].sheetsSpent, 250, "листы не ушли в пустую строку");
+});
+
 /* ── даты ─────────────────────────────────────────────────────── */
 
 test("дата нормализуется к YYYY-MM-DD", () => {
@@ -237,7 +322,7 @@ test("план без комплектации: свои листы у пози�
   assert.equal(plan.totalSheets, 300);
 });
 
-test("план без комплектации: пустые позиции не попадают в бланк", () => {
+test("план без комплектации: пустые позиции сохраняются в бланке", () => {
   const plan = buildManualProductionPlan(
     [
       { name: "", quantity: 100 },
@@ -247,8 +332,27 @@ test("план без комплектации: пустые позиции не
     { spent: [] },
   );
 
-  assert.equal(plan.rows.length, 1);
-  assert.equal(plan.rows[0].name, "Крышка");
+  assert.equal(plan.rows.length, 3, "все строки редактора попали в бланк");
+  assert.equal(plan.rows[0].name, "");
+  assert.equal(plan.rows[1].name, "Коробка");
+  assert.equal(plan.rows[2].name, "Крышка");
+  assert.equal(plan.totalQuantity, 110);
+});
+
+test("план без комплектации: листы достаются только строкам с количеством", () => {
+  const plan = buildManualProductionPlan(
+    [
+      { name: "", quantity: 0 },
+      { name: "Коробка", quantity: 1000 },
+      { name: "Крышка", quantity: 1000 },
+    ],
+    { spent: [{ name: "Лист", quantity: 300 }] },
+  );
+
+  assert.equal(plan.rows[0].sheetsSpent, 0, "пустая строка листов не получает");
+  assert.equal(plan.rows[1].sheetsSpent, 150);
+  assert.equal(plan.rows[2].sheetsSpent, 150);
+  assert.equal(plan.totalSheets, 300, "сумма долей сошлась с сырьём");
 });
 
 /* ── настройки бланка ────────────────────────────────────────── */

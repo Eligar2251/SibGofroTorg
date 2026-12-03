@@ -20,7 +20,11 @@
 // Модуль чистый (без React и без базы) — его можно покрыть тестами.
 // =========================================================
 
-import { roundQty, type WarehouseAssembly } from "./warehouse-assembly";
+import {
+  isPrintOnlyLine,
+  roundQty,
+  type WarehouseAssembly,
+} from "./warehouse-assembly";
 
 /** Строка плана: одна позиция к изготовлению. */
 export interface ProductionPlanRow {
@@ -131,6 +135,12 @@ export function formatPlanDate(iso: string): string {
  *
  * План строится по ПОЛУЧЕННЫМ позициям (коробкам): их и надо изготовить.
  * Листы берутся из списанных позиций (сырья).
+ *
+ * Строки, вписанные руками (без складского товара), в бланк попадают
+ * как есть: работник должен увидеть, что человек дописал от руки.
+ * Пустые строки тоже остаются — на них дописывают в цеху.
+ * При этом в расчёте листов они не участвуют: листы делятся только
+ * между настоящими позициями, иначе сумма «потерялась» бы.
  */
 export function buildProductionPlan(
   assembly: Pick<
@@ -139,36 +149,60 @@ export function buildProductionPlan(
   >,
   options: { planDate?: string | null } = {},
 ): ProductionPlan {
-  const spent: ProductionPlanSpent[] = (assembly.spentItems ?? [])
-    .filter((item) => Number(item.quantity) > 0)
+  const spentItems = assembly.spentItems ?? [];
+  const producedItems = assembly.producedItems ?? [];
+
+  // Сырьё: складские позиции (с количеством) + ручные с наименованием.
+  // Совсем пустые строки в сводку «Сырьё» не идут — там нечего писать.
+  const spent: ProductionPlanSpent[] = spentItems
+    .filter((item) =>
+      isPrintOnlyLine(item)
+        ? String(item.name ?? "").trim() !== ""
+        : Number(item.quantity) > 0
+    )
     .map((item) => ({
       name: item.name,
       sku: item.sku ?? null,
       quantity: roundQty(Number(item.quantity) || 0),
     }));
 
-  const produced = (assembly.producedItems ?? []).filter(
-    (item) => Number(item.quantity) > 0,
+  // Листы считаются по СКЛАДСКИМ позициям — ровно как раньше.
+  // Ручные строки сырья (например «скотч — 2 шт.») в расчёт листов
+  // не входят: это не листы картона, и сумма долей должна сойтись.
+  const totalSheets = roundQty(
+    spentItems
+      .filter((item) => !isPrintOnlyLine(item))
+      .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0),
   );
 
-  const totalSheets = roundQty(
-    spent.reduce((sum, item) => sum + item.quantity, 0),
+  // Позиции к изготовлению: складские (с количеством) + все ручные,
+  // включая пустые строки бланка.
+  const produced = producedItems.filter(
+    (item) => isPrintOnlyLine(item) || Number(item.quantity) > 0,
   );
   const totalQuantity = roundQty(
     produced.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0),
   );
 
-  const sheetsPerRow = distributeSheets(
+  // Листы делятся только между строками с количеством: пустая строка
+  // бланка не должна «съесть» листы и не должна ломать сумму долей.
+  const quantities = produced.map((item) => Number(item.quantity) || 0);
+  const activeIndexes = quantities
+    .map((qty, idx) => (qty > 0 ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const activeShares = distributeSheets(
     totalSheets,
-    produced.map((item) => Number(item.quantity) || 0),
+    activeIndexes.map((idx) => quantities[idx]),
   );
+  const sheetsByIndex = new Map<number, number>();
+  activeIndexes.forEach((idx, pos) => sheetsByIndex.set(idx, activeShares[pos] ?? 0));
 
   const rows: ProductionPlanRow[] = produced.map((item, idx) => ({
     index: idx + 1,
     name: item.name,
     sku: item.sku ?? null,
     quantity: roundQty(Number(item.quantity) || 0),
-    sheetsSpent: sheetsPerRow[idx] ?? 0,
+    sheetsSpent: sheetsByIndex.get(idx) ?? 0,
   }));
 
   return {
@@ -232,19 +266,36 @@ export interface ManualPlanOptions {
  *
  * Если для позиции листы заданы вручную — берутся как есть, а
  * оставшееся сырьё делится между остальными позициями.
+ *
+ * Все строки редактора попадают в бланк как есть — включая пустые:
+ * работник дописывает на них от руки.
  */
 export function buildManualProductionPlan(
   items: ManualPlanItem[],
   options: ManualPlanOptions = {},
 ): ProductionPlan {
-  const clean = (items ?? []).filter(
-    (item) => String(item?.name ?? "").trim() && (Number(item?.quantity) || 0) > 0,
-  );
+  // Строки редактора сохраняются все: пустые тоже (на них пишут в цеху).
+  const clean = (items ?? []).map((item) => ({
+    name: String(item?.name ?? "").trim(),
+    sku: item?.sku ? String(item.sku) : null,
+    quantity: roundQty(Number(item?.quantity) || 0),
+    sheets:
+      item?.sheets == null
+        ? null
+        : Number.isFinite(Number(item.sheets)) && Number(item.sheets) >= 0
+          ? roundQty(Number(item.sheets))
+          : null,
+  }));
 
+  // Сырьё в сводку бланка: с наименованием или с количеством.
   const spent: ProductionPlanSpent[] = (options.spent ?? [])
-    .filter((item) => (Number(item?.quantity) || 0) > 0)
+    .filter(
+      (item) =>
+        String(item?.name ?? "").trim() !== "" ||
+        (Number(item?.quantity) || 0) > 0
+    )
     .map((item) => ({
-      name: String(item.name).trim(),
+      name: String(item.name ?? "").trim(),
       sku: item.sku ?? null,
       quantity: roundQty(Number(item.quantity) || 0),
     }));
@@ -253,11 +304,7 @@ export function buildManualProductionPlan(
 
   // Листы, заданные руками, — как есть. Остаток сырья делим между
   // позициями, где листы не заданы.
-  const explicit: (number | null)[] = clean.map((item) => {
-    if (item.sheets == null) return null;
-    const n = Number(item.sheets);
-    return Number.isFinite(n) && n >= 0 ? roundQty(n) : null;
-  });
+  const explicit: (number | null)[] = clean.map((item) => item.sheets);
   const explicitTotal = roundQty(
     explicit.reduce<number>((s, value) => s + (value ?? 0), 0),
   );
@@ -265,18 +312,24 @@ export function buildManualProductionPlan(
   const autoIndexes = explicit
     .map((value, index) => (value == null ? index : -1))
     .filter((index) => index >= 0);
+  // Листы делятся только между строками с количеством: пустая строка
+  // бланка не должна ни получить листы, ни сломать сумму долей.
+  const autoQtyIndexes = autoIndexes.filter((index) => clean[index].quantity > 0);
   const autoShares = distributeSheets(
     rest,
-    autoIndexes.map((index) => Number(clean[index]?.quantity) || 0),
+    autoQtyIndexes.map((index) => clean[index].quantity),
+  );
+  const autoSheetByIndex = new Map<number, number>();
+  autoQtyIndexes.forEach((index, pos) =>
+    autoSheetByIndex.set(index, autoShares[pos] ?? 0)
   );
 
   const rows: ProductionPlanRow[] = clean.map((item, index) => ({
     index: index + 1,
-    name: String(item.name).trim(),
-    sku: item.sku ?? null,
-    quantity: roundQty(Number(item.quantity) || 0),
-    sheetsSpent:
-      explicit[index] ?? (autoShares[autoIndexes.indexOf(index)] ?? 0),
+    name: item.name,
+    sku: item.sku,
+    quantity: item.quantity,
+    sheetsSpent: explicit[index] ?? autoSheetByIndex.get(index) ?? 0,
   }));
 
   const totalQuantity = roundQty(

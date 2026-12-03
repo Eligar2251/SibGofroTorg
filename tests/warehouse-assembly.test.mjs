@@ -16,6 +16,8 @@ const {
   extractAssemblyPresets,
   summarizeProductAssemblies,
   normalizeWarehouseAssemblies,
+  normalizeWarehouseAssembly,
+  isPrintOnlyLine,
   isSelfAssemblySupplierName,
 } = await import("../src/lib/warehouse-assembly.ts");
 
@@ -276,4 +278,254 @@ test("summarizeProductAssemblies: не удваивает остаток при 
   // Проверка формулы ownStockQty: на складе 300, продано 0, приход по ПО-10 = 300, netQty = 0 → расхождение 0!
   const ownBoxes = 300 + 0 - 300 - boxMoves.netQty;
   assert.equal(ownBoxes, 0);
+});
+
+/* ── вписанные руками (печатные) строки ─────────────────────── */
+
+test("prepareAssemblyPlan: ручная строка не двигает склад, но попадает в документ", () => {
+  const plan = prepareAssemblyPlan({
+    kind: "assembly",
+    date: "2026-10-30",
+    spent: [
+      { productId: "sheet-t24", quantity: 100 },
+      { productId: "", name: "Скотч", sku: null, quantity: 2 },
+    ],
+    produced: [
+      { productId: "box-600", quantity: 300 },
+      { productId: "", name: "Крышка (вручную)", sku: null, quantity: 0 },
+    ],
+    productsById: makeCatalog(),
+    latestSupplierPrices: {
+      "sheet-t24": {
+        productId: "sheet-t24",
+        price: 36,
+        receiptNumber: 142,
+        supplier: "ООО «ГофроПак»",
+        source: "receipt",
+      },
+    },
+  });
+
+  // Складские строки — только настоящие товары
+  assert.equal(plan.spentItems.length, 1);
+  assert.equal(plan.producedItems.length, 1);
+  assert.deepEqual(plan.spentStockDeltas, [
+    { productId: "sheet-t24", delta: -100 },
+  ]);
+  assert.deepEqual(plan.stockDeltas, [
+    { productId: "sheet-t24", delta: -100 },
+    { productId: "box-600", delta: 300 },
+  ]);
+
+  // Формулы не изменились: 36 / 3 + 2 = 14 ₽
+  assert.equal(plan.boxesPerSheet, 3);
+  assert.equal(plan.producedItems[0].unitCost, 14);
+  assert.equal(plan.totalCost, 3600);
+
+  // В документе строки идут в исходном порядке, ручные помечены
+  assert.equal(plan.spentLines.length, 2);
+  assert.equal(plan.spentLines[0].productId, "sheet-t24");
+  assert.equal(plan.spentLines[1].printOnly, true);
+  assert.equal(plan.spentLines[1].name, "Скотч");
+  assert.equal(plan.spentLines[1].quantity, 2);
+  assert.equal(plan.producedLines.length, 2);
+  assert.equal(plan.producedLines[0].productId, "box-600");
+  assert.equal(plan.producedLines[1].printOnly, true);
+  assert.equal(plan.producedLines[1].name, "Крышка (вручную)");
+});
+
+test("isPrintOnlyLine: строка без складского товара считается ручной", () => {
+  assert.equal(isPrintOnlyLine({ productId: "", printOnly: true }), true);
+  assert.equal(isPrintOnlyLine({ productId: "" }), true);
+  assert.equal(isPrintOnlyLine({ productId: "box-600" }), false);
+});
+
+test("computeAssemblyStockDeltas: ручные строки в движения остатков не попадают", () => {
+  const doc = {
+    spentItems: [
+      {
+        productId: "sheet-t24",
+        name: "Лист",
+        sku: null,
+        quantity: 80,
+        unitCost: 49,
+        lineCost: 3920,
+      },
+      {
+        productId: "",
+        name: "Скотч",
+        sku: null,
+        quantity: 5,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+    producedItems: [
+      {
+        productId: "box-600",
+        name: "Коробка",
+        sku: null,
+        quantity: 160,
+        unitCost: 26.5,
+        lineCost: 4240,
+      },
+      {
+        productId: "",
+        name: "Крышка",
+        sku: null,
+        quantity: 160,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+  };
+
+  assert.deepEqual(computeAssemblyStockDeltas(doc, 1), [
+    { productId: "sheet-t24", delta: -80 },
+    { productId: "box-600", delta: 160 },
+  ]);
+  assert.deepEqual(computeAssemblyStockDeltas(doc, -1), [
+    { productId: "sheet-t24", delta: 80 },
+    { productId: "box-600", delta: -160 },
+  ]);
+});
+
+test("normalizeWarehouseAssembly: ручные строки сохраняются, документ без складских позиций — нет", () => {
+  const doc = normalizeWarehouseAssembly({
+    id: "asm-9",
+    number: 9,
+    date: "2026-10-30",
+    status: "posted",
+    kind: "assembly",
+    spentItems: [
+      {
+        productId: "sheet-t24",
+        name: "Гофролист Т-24",
+        sku: "GL",
+        quantity: 100,
+        unitCost: 36,
+        lineCost: 3600,
+      },
+      {
+        productId: "",
+        name: "Скотч",
+        sku: null,
+        quantity: 2,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+    producedItems: [
+      {
+        productId: "box-600",
+        name: "Коробка",
+        sku: "KB",
+        quantity: 300,
+        unitCost: 14,
+        lineCost: 4200,
+      },
+      {
+        productId: "",
+        name: "",
+        sku: null,
+        quantity: 0,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+  });
+
+  assert.ok(doc);
+  assert.equal(doc.spentItems.length, 2, "ручное сырьё сохранилось");
+  assert.equal(doc.spentItems[1].printOnly, true);
+  assert.equal(doc.spentItems[1].name, "Скотч");
+  assert.equal(doc.producedItems.length, 2, "пустая строка бланка сохранилась");
+  assert.equal(doc.producedItems[1].name, "");
+
+  // Документ только из ручных строк — не комплектация
+  const manualOnly = normalizeWarehouseAssembly({
+    id: "asm-10",
+    number: 10,
+    date: "2026-10-30",
+    status: "posted",
+    kind: "assembly",
+    spentItems: [
+      {
+        productId: "",
+        name: "Лист",
+        quantity: 10,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+    producedItems: [
+      {
+        productId: "",
+        name: "Коробка",
+        quantity: 30,
+        unitCost: null,
+        lineCost: 0,
+        printOnly: true,
+      },
+    ],
+  });
+  assert.equal(manualOnly, null);
+});
+
+test("extractAssemblyPresets: ручные строки в быстрые связки не попадают", () => {
+  const docs = normalizeWarehouseAssemblies([
+    {
+      id: "asm-1",
+      number: 1,
+      date: "2026-10-30",
+      status: "posted",
+      kind: "assembly",
+      spentItems: [
+        {
+          productId: "sheet-t24",
+          name: "Гофролист Т-24",
+          sku: "GL",
+          quantity: 100,
+          unitCost: 36,
+          lineCost: 3600,
+        },
+        {
+          productId: "",
+          name: "Скотч",
+          quantity: 2,
+          unitCost: null,
+          lineCost: 0,
+          printOnly: true,
+        },
+      ],
+      producedItems: [
+        {
+          productId: "box-600",
+          name: "Коробка 600",
+          sku: "KB",
+          quantity: 300,
+          unitCost: 14,
+          lineCost: 4200,
+        },
+        {
+          productId: "",
+          name: "Крышка",
+          quantity: 300,
+          unitCost: null,
+          lineCost: 0,
+          printOnly: true,
+        },
+      ],
+    },
+  ]);
+
+  const presets = extractAssemblyPresets(docs);
+  assert.equal(presets.length, 1, "связка по складским позициям одна");
+  assert.equal(presets[0].spentProductId, "sheet-t24");
+  assert.equal(presets[0].producedProductId, "box-600");
 });

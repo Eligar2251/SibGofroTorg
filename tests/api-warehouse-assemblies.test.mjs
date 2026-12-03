@@ -280,3 +280,88 @@ test("Фолбэк в settings: работает без таблицы warehouse
   const listAfter = await (await GET()).json();
   assert.equal(listAfter.assemblies.length, 0);
 });
+
+test("POST: ручные строки сохраняются в документе, но склад не двигают", async () => {
+  seedProductsWithReceipts();
+
+  const res = await POST(
+    new Request("http://localhost/api/admin/warehouse/assemblies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        spent: [
+          { productId: "prod-sheet", quantity: 50 },
+          { productId: "", name: "Скотч", sku: null, quantity: 2 },
+        ],
+        produced: [
+          { productId: "prod-box", quantity: 100 },
+          { productId: "", name: "Крышка (вручную)", sku: null, quantity: 0 },
+        ],
+      }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const { assembly } = await res.json();
+
+  // Склад тронули только настоящие позиции
+  assert.equal(getStock("prod-sheet").stockQty, 450);
+  assert.equal(getStock("prod-box").stockQty, 100);
+
+  // В документе ручные строки сохранились
+  assert.equal(assembly.spentItems.length, 2);
+  assert.equal(assembly.spentItems[1].printOnly, true);
+  assert.equal(assembly.spentItems[1].name, "Скотч");
+  assert.equal(assembly.spentItems[1].productId, "");
+  assert.equal(assembly.producedItems.length, 2);
+  assert.equal(assembly.producedItems[1].printOnly, true);
+  assert.equal(assembly.producedItems[1].name, "Крышка (вручную)");
+
+  // Поставка ПО-… содержит только складскую позицию
+  const receipt = STUB_DB.warehouse_receipts.rows.find(
+    (r) => r.id === assembly.linkedReceiptId
+  );
+  assert.ok(receipt);
+  assert.equal(receipt.items.length, 1);
+  assert.equal(receipt.items[0].productId, "prod-box");
+  assert.equal(receipt.total, receipt.items[0].price * receipt.items[0].quantity);
+
+  // Сторно возвращает склад и не теряет ручные строки
+  const cancelRes = await PATCH(
+    new Request(
+      `http://localhost/api/admin/warehouse/assemblies/${assembly.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel" }),
+      }
+    ),
+    { params: Promise.resolve({ id: assembly.id }) }
+  );
+  assert.equal(cancelRes.status, 200);
+  const cancelBody = await cancelRes.json();
+  assert.equal(cancelBody.assembly.spentItems.length, 2);
+  assert.equal(cancelBody.assembly.spentItems[1].printOnly, true);
+  assert.equal(getStock("prod-sheet").stockQty, 500);
+  assert.equal(getStock("prod-box").stockQty, 0);
+});
+
+test("POST: комплектация только из ручных строк не проводится", async () => {
+  seedProductsWithReceipts();
+
+  const res = await POST(
+    new Request("http://localhost/api/admin/warehouse/assemblies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        spent: [{ productId: "", name: "Лист", quantity: 50 }],
+        produced: [{ productId: "", name: "Коробка", quantity: 100 }],
+      }),
+    })
+  );
+
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.match(body.error, /Выберите исходный и получаемый товары/);
+  assert.equal(getStock("prod-sheet").stockQty, 500);
+  assert.equal(getStock("prod-box").stockQty, 0);
+});
