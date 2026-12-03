@@ -277,3 +277,120 @@ test("пересборка даёт ту же схему, что и основн
     await db.close();
   }
 });
+
+/* ── атомарность пересборки ───────────────────────────────────────── */
+
+test("пересборка идёт в одной транзакции", async () => {
+  // Требование: пересборка атомарна. Значит, скрипт обязан открыть
+  // транзакцию в начале и закрыть её в конце — иначе ошибка на
+  // середине оставит базу наполовину пересобранной.
+  const sql = fs.readFileSync(RESET, "utf8");
+  const begin = sql.search(/^BEGIN;\s*$/m);
+  const commit = sql.search(/^COMMIT;\s*$/m);
+  assert.ok(begin >= 0, "в начале скрипта должна быть транзакция (BEGIN;)");
+  assert.ok(commit >= 0, "в конце скрипта транзакция должна закрываться (COMMIT;)");
+  assert.ok(begin < commit, "транзакция открывается раньше, чем закрывается");
+  // Всё, что меняет данные, должно быть внутри транзакции.
+  const drop = sql.search(/^DROP TABLE/m);
+  assert.ok(drop > begin, "удаление таблиц — внутри транзакции");
+  const insert = sql.search(/INSERT INTO carton_calc/i);
+  assert.ok(insert > begin && insert < commit, "возврат базы — внутри транзакции");
+});
+
+test("при ошибке пересборка откатывается целиком — база не остаётся наполовину", { timeout: 60000 }, async () => {
+  // Ломаем скрипт на середине: после удаления и создания таблиц
+  // добавляем заведомо падающую команду. Транзакция должна
+  // откатиться — и в базе останется ровно то, что было до запуска.
+  const db = await freshDb();
+  try {
+    const before = await rows(db, "carton_calc_sheets");
+    assert.equal(before.length, 2, "до пересборки в таблице две строки");
+
+    const sql = fs.readFileSync(RESET, "utf8");
+    const broken = sql.replace(
+      /^COMMIT;\s*$/m,
+      "DO $boom$ BEGIN RAISE EXCEPTION 'сбой пересборки'; END $boom$;\nCOMMIT;",
+    );
+    assert.notEqual(broken, sql, "в скрипт вставлена падающая команда");
+
+    await assert.rejects(
+      () => db.exec(broken),
+      /сбой пересборки/,
+      "пересборка с ошибкой должна падать",
+    );
+
+    // Транзакция осталась сломанной — откатываем её (в СУБД так же:
+    // ошибка внутри транзакции оставляет её прерванной, и всё, что
+    // было после, откатывается).
+    await db.exec("ROLLBACK;");
+
+    // Таблица осталась на месте — то есть откат вернул её.
+    const after = await rows(db, "carton_calc_sheets");
+    assert.equal(after.length, 2, "строки остались на месте — откат сработал");
+    assert.deepEqual(
+      after.map((r) => r.client_id).sort(),
+      before.map((r) => r.client_id).sort(),
+      "состав строк не изменился",
+    );
+    assert.equal(
+      after.find((r) => r.client_id === "f-1").name,
+      "2050×1200",
+      "строка не переписалась — это исходная запись",
+    );
+
+    // Резервная копия тоже откатилась: её не должно быть.
+    const backup = await db.query(
+      "SELECT value FROM settings WHERE key = 'carton_calc_database_before_reset'",
+    );
+    assert.equal(
+      backup.rows.length,
+      0,
+      "резервная копия откатилась вместе с остальным — база не тронута",
+    );
+
+    // И база по-прежнему рабочая: пересборка после сбоя проходит.
+    await applyReset(db);
+    const rebuilt = await rows(db, "carton_calc_sheets");
+    assert.equal(rebuilt.length, 2, "после сбоя пересборка снова работает");
+  } finally {
+    await db.close();
+  }
+});
+
+test("после пересборки таблицы снова принимают запись", { timeout: 60000 }, async () => {
+  // Пересборка должна не только «пройти», но и оставить рабочую
+  // базу: уникальный индекс на месте и новая строка пишется.
+  const db = await freshDb();
+  try {
+    await applyReset(db);
+    await db.exec(`
+      INSERT INTO carton_calc_sheets (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, client_id)
+      VALUES ('2050×1200', 'Т32 BC', 2050, 1200, 2.46, 170.73, 430, 'f-new');
+    `);
+    const rowsAfter = await rows(db, "carton_calc_sheets");
+    assert.equal(
+      rowsAfter.filter((r) => r.client_id === "f-new").length,
+      1,
+      "новая строка записалась",
+    );
+
+    // Уникальный индекс работает: тот же идентификатор — второй раз не пустит.
+    await assert.rejects(
+      () =>
+        db.exec(`
+          INSERT INTO carton_calc_sheets (name, board_name, w_mm, l_mm, area_m2, price_per_m2, price, client_id)
+          VALUES ('2050×1200 (копия)', 'Т32 BC', 2050, 1200, 2.46, 170.73, 430, 'f-new');
+        `),
+      /duplicate key/,
+      "одинаковый client_id база не принимает",
+    );
+
+    // Транзакция закрыта: изменения зафиксированы.
+    const snapshot = await db.query(
+      "SELECT COUNT(*)::int n FROM carton_calc_sheets",
+    );
+    assert.equal(snapshot.rows[0].n, 3, "изменения зафиксированы в базе");
+  } finally {
+    await db.close();
+  }
+});

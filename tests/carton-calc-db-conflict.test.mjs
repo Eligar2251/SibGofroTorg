@@ -286,7 +286,108 @@ test("одинаковые id в сохраняемой базе не плодя
   assert.equal(Number(sheetRows("f-1")[0].price), 999, "осталась последняя версия");
 });
 
-/* ── 5. Настоящий отказ базы: подсказка про пересборку ────────────── */
+/* ── 5. Ответ базы короче, чем таблица ───────────────────────────── */
+
+test("дубликаты client_id находятся, даже если база отдаёт не все строки", async () => {
+  // Ровно та поломка, из-за которой запись падала, — плюс ограничение
+  // ответа базы (db-max-rows). В таблице пять строк с ОДНИМ client_id,
+  // а база отдаёт за запрос только две строки: точечный поиск держателя
+  // тогда видел не всех, лишние копии оставались с занятым
+  // идентификатором — и запись падала с «duplicate key value».
+  readyTables(
+    Array.from({ length: 5 }, (_, i) => ({
+      id: `88888888-8888-4888-8888-${String(i).padStart(12, "0")}`,
+      client_id: "f-1",
+      name: `2050×1200 (копия ${i})`,
+      board_name: "Т32 BC",
+      w_mm: 2050,
+      l_mm: 1200,
+      area_m2: 2.46,
+      price: 300,
+      price_per_m2: 121.95,
+      sort_order: i,
+      is_active: true,
+    })),
+  );
+  setStubMaxRows(2);
+
+  try {
+    const res = await PUT(putRequest(BASE));
+    const body = await res.json();
+
+    assert.equal(res.status, 200, "сохранение не должно падать");
+    assert.equal(
+      body.storage,
+      "tables",
+      "база должна лечь в таблицы: все копии найдены, лишние освобождены",
+    );
+    assert.equal(sheetRows("f-1").length, 1, "копия строки не появилась");
+    assert.equal(Number(sheetRows("f-1")[0].price), 420, "строка обновилась");
+  } finally {
+    setStubMaxRows(null);
+  }
+});
+
+test("таблица читается целиком: строки за пределами ответа тоже видны", async () => {
+  // Держатель идентификатора — в самом конце таблицы, а база отдаёт
+  // за запрос по две строки. Если бы общий список строк читался
+  // «как приехало», держатель в него не попал бы — и запись вставила
+  // бы вторую строку с тем же идентификатором.
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    id: `99999999-9999-4999-8999-${String(i).padStart(12, "0")}`,
+    client_id: `x-${i}`,
+    name: `Лист ${i}`,
+    board_name: "Т22 B",
+    w_mm: 1000,
+    l_mm: 1200,
+    area_m2: 1.2,
+    price: 100,
+    price_per_m2: 83.33,
+    sort_order: i,
+    is_active: true,
+  }));
+  rows.push({
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    client_id: "f-1",
+    name: "2050×1200",
+    board_name: "Т32 BC",
+    w_mm: 2050,
+    l_mm: 1200,
+    area_m2: 2.46,
+    price: 300,
+    price_per_m2: 121.95,
+    sort_order: 99,
+    is_active: true,
+  });
+  readyTables(rows);
+  setStubMaxRows(2);
+
+  try {
+    const res = await PUT(putRequest(BASE));
+    const body = await res.json();
+
+    assert.equal(res.status, 200, "сохранение не должно падать");
+    assert.equal(body.storage, "tables", "база должна лечь в таблицы");
+    assert.equal(sheetRows("f-1").length, 1, "копия строки не появилась");
+    assert.equal(Number(sheetRows("f-1")[0].price), 420, "строка обновилась");
+    assert.equal(
+      sheetRows("f-1")[0].id,
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "обновлена именно та строка, что лежала в базе",
+    );
+    // Чужих строк в таблице не осталось: список строк был прочитан
+    // целиком, а не «как приехало».
+    assert.equal(
+      STUB_DB.carton_calc_sheets.rows.length,
+      2,
+      "в таблице остались только строки базы калькулятора",
+    );
+  } finally {
+    setStubMaxRows(null);
+  }
+});
+
+/* ── 6. Настоящий отказ базы: подсказка про пересборку ────────────── */
 
 test("при отказе по уникальности человек получает подсказку про пересборку таблиц", async () => {
   readyTables();

@@ -143,8 +143,8 @@ export interface StubDbError {
   hint?: string;
 }
 
-/** Результат запроса в виде supabase-js: { data, error }. */
-type StubResult = { data: any; error: StubDbError | null };
+/** Результат запроса в виде supabase-js: { data, error, count }. */
+type StubResult = { data: any; error: StubDbError | null; count?: number | null };
 
 class StubQuery implements PromiseLike<StubResult> {
   private table: string;
@@ -154,12 +154,20 @@ class StubQuery implements PromiseLike<StubResult> {
   private values: Record<string, unknown> = {};
   private inserted: Record<string, unknown>[] = [];
   private returnSingle = false;
+  /** Страница строк: с as — по to включительно. */
+  private rangeFrom: number | null = null;
+  private rangeTo: number | null = null;
+  /** Вернуть ли общее число строк (как Prefer: count=exact). */
+  private wantCount = false;
 
   constructor(table: string) {
     this.table = table;
   }
 
-  select(): this {
+  select(
+    _columns?: string,
+    options?: { count?: "exact" | "planned" | "estimated" | (string & {}) },
+  ): this {
     // В supabase-js update(...).select(...) — это «обнови и верни строки»,
     // поэтому режим update не сбрасываем.
     if (
@@ -170,6 +178,7 @@ class StubQuery implements PromiseLike<StubResult> {
     ) {
       this.mode = "select";
     }
+    if (options?.count) this.wantCount = true;
     return this;
   }
 
@@ -298,6 +307,19 @@ class StubQuery implements PromiseLike<StubResult> {
   }
 
   limit(_n: number): this {
+    return this;
+  }
+
+  /**
+   * Страница строк — как у PostgREST: с as по to включительно.
+   *
+   * Ответ всё равно режется по db-max-rows (STUB_MAX_ROWS): сервер
+   * уменьшает limit до своего предела, поэтому клиент обязан
+   * дочитывать страницы.
+   */
+  range(from: number, to: number): this {
+    this.rangeFrom = Math.max(0, Math.floor(Number(from) || 0));
+    this.rangeTo = Math.max(this.rangeFrom, Math.floor(Number(to) || 0));
     return this;
   }
 
@@ -462,14 +484,25 @@ class StubQuery implements PromiseLike<StubResult> {
         return ascending ? cmp : -cmp;
       });
     }
-    // Ограничение числа строк за запрос — как у PostgREST (db-max-rows).
-    const limited =
-      STUB_MAX_ROWS !== null && rows.length > STUB_MAX_ROWS
-        ? rows.slice(0, STUB_MAX_ROWS)
+    // Общее число строк под фильтром — как у PostgREST (count=exact).
+    // Считается до постраничного среза: клиент сверяется с ним, чтобы
+    // понять, что прочитал таблицу целиком.
+    const total = rows.length;
+    const page =
+      this.rangeFrom !== null && this.rangeTo !== null
+        ? rows.slice(this.rangeFrom, this.rangeTo + 1)
         : rows;
+    // Ограничение числа строк за запрос — как у PostgREST (db-max-rows):
+    // сервер уменьшает limit до своего предела, поэтому ответ короче
+    // запрошенной страницы — клиенту надо дочитать следующую.
+    const limited =
+      STUB_MAX_ROWS !== null && page.length > STUB_MAX_ROWS
+        ? page.slice(0, STUB_MAX_ROWS)
+        : page;
     return {
       data: this.returnSingle ? limited[0] ?? null : limited,
       error: null,
+      count: this.wantCount ? total : null,
     };
   }
 

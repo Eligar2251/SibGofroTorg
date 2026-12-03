@@ -28,6 +28,7 @@ const {
   STUB_MISSING_TABLES,
   STUB_OPS,
   resetStubDb,
+  setStubMaxRows,
 } = await import("./stubs/stub-supabase.ts");
 
 /** Запрос PUT: сервер ждёт {database}. */
@@ -113,6 +114,42 @@ test("чтение без таблиц отдаёт базу из settings и п
   assert.ok(body.notice, "есть подсказка про миграцию");
   assert.equal(body.database.formats.length, 2, "листы прочитаны");
   assert.equal(body.database.dies.length, 2, "штанцформы прочитаны");
+});
+
+test("чтение отдаёт всю базу, даже если база отдаёт не все строки за раз", async () => {
+  // PostgREST отдаёт не больше db-max-rows строк за ответ. Без
+  // постраничного чтения человек увидел бы в калькуляторе только
+  // часть базы — а сохранение потом «съело» бы остальные строки.
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    id: `bbbbbbbb-bbbb-4bbb-8bbb-${String(i).padStart(12, "0")}`,
+    client_id: `f-${i}`,
+    name: `Лист ${i}`,
+    board_name: "Т22 B",
+    w_mm: 1000,
+    l_mm: 1200,
+    area_m2: 1.2,
+    price: 100,
+    price_per_m2: 83.33,
+    sort_order: i,
+    is_active: true,
+  }));
+  readyTables(rows);
+  setStubMaxRows(2);
+
+  try {
+    const res = await GET();
+    const body = await res.json();
+
+    assert.equal(res.status, 200);
+    assert.equal(body.storage, "tables", "база прочитана из таблиц");
+    assert.equal(
+      body.database.formats.length,
+      7,
+      "видна вся база, а не только первые две строки",
+    );
+  } finally {
+    setStubMaxRows(null);
+  }
 });
 
 test("сохранение в готовые таблицы пишет и таблицы, и settings", async () => {

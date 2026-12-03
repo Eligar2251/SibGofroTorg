@@ -54,13 +54,42 @@ import type { CartonDie, SheetFormat } from "./carton-calc/types";
 const MAX_DB_CHARS = 400_000;
 
 /**
- * Сколько client_id искать за один запрос.
+ * Сколько строк читаем за один запрос к базе.
  *
  * PostgREST отдаёт не больше db-max-rows строк за ответ, поэтому
- * идентификаторы ищем порциями — иначе часть держателей осталась бы
- * незамеченной, и запись снова вставила бы вторую строку.
+ * таблицу читаем постранично — иначе часть строк (а с ней и держателей
+ * client_id) осталась бы незамеченной, и запись снова вставила бы
+ * вторую строку с тем же идентификатором.
+ */
+const READ_PAGE_SIZE = 200;
+
+/**
+ * Предохранитель: больше стольких страниц за один проход не читаем.
+ *
+ * Таблицы калькулятора маленькие, страниц обычно одна. Ограничение
+ * нужно на случай испорченной базы с миллионами строк: лучше лишняя
+ * страница не доехать, чем зависнуть на чтении. О неполном чтении
+ * пишем в журнал — видно, что строки могли не попасть в список.
+ */
+const READ_MAX_PAGES = 100;
+
+/**
+ * Сколько client_id искать за один запрос.
+ *
+ * В адрес запроса помещается не бесконечно много значений, поэтому
+ * идентификаторы ищем частями. Внутри части ответ читается
+ * постранично (см. READ_PAGE_SIZE) — иначе PostgREST срезал бы его
+ * по db-max-rows, и часть держателей осталась бы незамеченной.
  */
 const HOLDER_CHUNK = 50;
+
+/**
+ * Сколько id удалять за один запрос.
+ *
+ * В адрес запроса помещается не бесконечно много значений, поэтому
+ * удаление идёт частями.
+ */
+const DELETE_CHUNK = 100;
 
 export class CartonCalcDbError extends Error {
   status: number;
@@ -413,32 +442,35 @@ export function formatToRow(f: SheetFormat, sortOrder: number, now: string) {
  * Сначала пробуем читать вместе с client_id (идентификатором строки в
  * приложении). Если такой колонки в базе нет — читаем без неё: старые
  * базы до этой миграции её не знают.
+ *
+ * Читаем постранично: PostgREST отдаёт не больше db-max-rows строк за
+ * ответ, а без этого человек увидел бы в калькуляторе только часть
+ * базы (и сохранение «съело» бы остальные строки).
  */
 async function selectRows<T>(
   db: ReturnType<typeof getAdminDb>,
   table: string,
   columns: string,
 ): Promise<{ rows: T[]; error: unknown }> {
-  const query = (cols: string) =>
+  // Порядок закреплён до конца (включая id): иначе страницы могли бы
+  // пересекаться, и часть строк терялась бы.
+  const query = (cols: string, from: number, to: number) =>
     db
       .from(table)
-      .select(cols)
+      .select(cols, { count: "exact" })
       .eq("is_active", true)
       .order("sort_order", { ascending: true })
-      .order("name", { ascending: true });
+      .order("name", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
 
-  const withClient = await query(`${columns},client_id`);
+  const withClient = await readAllPages<T>(table, (from, to) =>
+    query(`${columns},client_id`, from, to),
+  );
   if (withClient.error && schemaProblem(withClient.error) === "column") {
-    const plain = await query(columns);
-    return {
-      rows: (plain.data ?? []) as unknown as T[],
-      error: plain.error,
-    };
+    return readAllPages<T>(table, (from, to) => query(columns, from, to));
   }
-  return {
-    rows: (withClient.data ?? []) as unknown as T[],
-    error: withClient.error,
-  };
+  return { rows: withClient.rows, error: withClient.error };
 }
 
 /**
@@ -581,33 +613,108 @@ interface ExistingIndex {
   clientById: Map<string, string>;
 }
 
+/** Страница ответа базы — то, что нужно для постраничного чтения. */
+interface PageResult {
+  data: unknown;
+  error: { message?: string } | null;
+  count?: number | null;
+}
+
+/**
+ * Читает всё содержимое таблицы — страницами до конца.
+ *
+ * PostgREST (db-max-rows) отдаёт не больше N строк за ответ, поэтому
+ * простой select без постраничного чтения видел только первые N строк
+ * таблицы. Дальше держатель client_id в список не попадал — и запись
+ * вставляла НОВУЮ строку с тем же client_id, а база отвечала отказом:
+ *
+ *   duplicate key value violates unique constraint
+ *   "idx_carton_calc_sheets_client_id"
+ *
+ * Сверяемся с общим числом строк (count): пока страницы не кончились —
+ * берём следующую. Порядок строк должен быть закреплён запросом,
+ * иначе страницы могли бы пересекаться.
+ */
+async function readAllPages<T>(
+  table: string,
+  fetchPage: (from: number, to: number) => PromiseLike<PageResult>,
+): Promise<{ rows: T[]; error: unknown }> {
+  const rows: T[] = [];
+  let total: number | null = null;
+  let from = 0;
+
+  for (let page = 0; page < READ_MAX_PAGES; page += 1) {
+    const res = await fetchPage(from, from + READ_PAGE_SIZE - 1);
+    if (res.error) return { rows: [], error: res.error };
+    const data = (res.data ?? []) as unknown as T[];
+    if (typeof res.count === "number") total = res.count;
+    rows.push(...data);
+    from += data.length;
+    if (!data.length) break; // страниц больше нет
+    if (total !== null && rows.length >= total) break; // прочитано целиком
+  }
+
+  if (total !== null && rows.length < total) {
+    console.warn(
+      `[carton-calc] ${table}: прочитано ${rows.length} строк из ${total} — список неполный`,
+    );
+  }
+  return { rows, error: null };
+}
+
+/**
+ * Читает таблицу ЦЕЛИКОМ — постранично.
+ *
+ * Порядок закреплён по id: иначе страницы могли бы пересекаться.
+ */
+async function readTableRows(
+  table: string,
+  columns: string,
+): Promise<Array<Record<string, unknown>>> {
+  const db = getAdminDb();
+  const res = await readAllPages<Record<string, unknown>>(
+    table,
+    (from, to) =>
+      db
+        .from(table)
+        .select(columns, { count: "exact" })
+        .order("id")
+        .range(from, to),
+  );
+  if (res.error) {
+    const error = res.error as { message?: string };
+    throw new CartonCalcDbError(
+      error.message || `Не удалось прочитать таблицу ${table}`,
+      500,
+      res.error,
+    );
+  }
+  return res.rows;
+}
+
 /**
  * Читает текущие строки таблицы — чтобы узнать id уже существующих
  * строк и не создать вместо них новые.
+ *
+ * Читаем ЦЕЛИКОМ (постранично): обрезанный список строк — это и была
+ * причина «duplicate key value»: строка с уже занятым client_id в
+ * него не попадала, и приложение вставляло вторую копию.
  */
 async function readExistingIndex(table: string): Promise<ExistingIndex> {
   const byClient = new Map<string, string>();
   const ids: string[] = [];
   const clientById = new Map<string, string>();
-  const db = getAdminDb();
 
-  let res = await db.from(table).select("id,client_id");
-  if (res.error && schemaProblem(res.error) === "column") {
+  let rows: Array<Record<string, unknown>>;
+  try {
+    rows = await readTableRows(table, "id,client_id");
+  } catch (error) {
     // Старая таблица: колонки client_id ещё нет.
-    res = await db.from(table).select("id");
-  }
-  if (res.error) {
-    throw new CartonCalcDbError(
-      res.error.message || `Не удалось прочитать таблицу ${table}`,
-      500,
-      res.error,
-    );
+    if (schemaProblem(error) !== "column") throw error;
+    rows = await readTableRows(table, "id");
   }
 
-  for (const row of (res.data ?? []) as Array<{
-    id?: unknown;
-    client_id?: unknown;
-  }>) {
+  for (const row of rows) {
     const id = typeof row.id === "string" ? row.id : "";
     if (!id) continue;
     ids.push(id);
@@ -624,21 +731,19 @@ async function readExistingIndex(table: string): Promise<ExistingIndex> {
 /**
  * Ищет строки, которые УЖЕ держат наши client_id.
  *
- * Зачем: общий список строк таблицы может быть прочитан не полностью
- * (PostgREST отдаёт не больше max-rows строк за раз) или измениться
- * между чтением и записью. Тогда строка с тем же client_id не
- * попадала в existing.byClient — и запись вставляла НОВУЮ строку с
- * тем же client_id. А база отвечала отказом:
+ * Зачем: между чтением таблицы и записью база могла измениться (или
+ * часть строк не попала в список из-за постраничного чтения). Тогда
+ * строка с тем же client_id не попадала в existing.byClient — и запись
+ * вставляла НОВУЮ строку с тем же client_id. А база отвечала отказом:
  *
  *   duplicate key value violates unique constraint
  *   "idx_carton_calc_sheets_client_id"
  *
- * Точечный поиск по client_id находит держателя: он обновляет
- * именно его, и строка остаётся той же строкой, а не плодит копию.
+ * Держатель находится точечным запросом: он обновляет именно его, и
+ * строка остаётся той же строкой, а не плодит копию.
  *
- * Идентификаторы ищем порциями: PostgREST режет ответ по числу строк
- * (db-max-rows), и большой запрос вернул бы не все строки — часть
- * держателей снова осталась бы незамеченной.
+ * Ответ точечного запроса тоже может быть обрезан (db-max-rows), поэтому
+ * и его читаем постранично — до конца.
  */
 async function readHolders(
   table: string,
@@ -651,30 +756,41 @@ async function readHolders(
 
   const db = getAdminDb();
   const found: Array<{ id: string; client_id: string }> = [];
+  const wantedSet = new Set(wanted);
 
+  // Идентификаторы ищем частями: в адрес запроса помещается не
+  // бесконечно много значений. Внутри части — постранично, чтобы
+  // PostgREST не срезал ответ по db-max-rows.
   for (let i = 0; i < wanted.length; i += HOLDER_CHUNK) {
     const chunk = wanted.slice(i, i + HOLDER_CHUNK);
-    const res = await db
-      .from(table)
-      .select("id,client_id")
-      .in("client_id", chunk);
+    const res = await readAllPages<{
+      id?: unknown;
+      client_id?: unknown;
+    }>(table, (from, to) =>
+      db
+        .from(table)
+        .select("id,client_id", { count: "exact" })
+        .in("client_id", chunk)
+        .order("id")
+        .range(from, to),
+    );
     if (res.error) {
       // В старой таблице колонки client_id нет — искать нечего.
       if (schemaProblem(res.error) === "column") return [];
+      const error = res.error as { message?: string };
       throw new CartonCalcDbError(
-        res.error.message || `Не удалось прочитать таблицу ${table}`,
+        error.message || `Не удалось прочитать таблицу ${table}`,
         500,
         res.error,
       );
     }
-    for (const row of (res.data ?? []) as Array<{
-      id?: unknown;
-      client_id?: unknown;
-    }>) {
+    for (const row of res.rows) {
       const id = typeof row.id === "string" ? row.id : "";
       const client =
         typeof row.client_id === "string" ? row.client_id.trim() : "";
-      if (id && client) found.push({ id, client_id: client });
+      if (id && client && wantedSet.has(client)) {
+        found.push({ id, client_id: client });
+      }
     }
   }
 
@@ -745,17 +861,22 @@ async function releaseDuplicateClients(
   if (!release.length) return;
 
   const db = getAdminDb();
-  const { error } = await db
-    .from(table)
-    .update({ client_id: null })
-    .in("id", release);
-  if (error) {
-    // Не смогли освободить — не ломаем запись: база сама скажет,
-    // если ограничение мешает (сообщение будет точным).
-    console.warn(
-      `[carton-calc] не удалось освободить client_id в ${table}:`,
-      error.message || error,
-    );
+  // Частями: в адрес запроса помещается не бесконечно много id.
+  for (let i = 0; i < release.length; i += DELETE_CHUNK) {
+    const chunk = release.slice(i, i + DELETE_CHUNK);
+    const { error } = await db
+      .from(table)
+      .update({ client_id: null })
+      .in("id", chunk);
+    if (error) {
+      // Не смогли освободить — не ломаем запись: база сама скажет,
+      // если ограничение мешает (сообщение будет точным).
+      console.warn(
+        `[carton-calc] не удалось освободить client_id в ${table}:`,
+        error.message || error,
+      );
+      break;
+    }
   }
 }
 
@@ -978,13 +1099,18 @@ async function deleteStaleRows(
   if (!stale.length) return;
 
   const db = getAdminDb();
-  const { error } = await db.from(table).delete().in("id", stale);
-  if (error) {
-    throw new CartonCalcDbError(
-      error.message || `Не удалось очистить таблицу ${table}`,
-      500,
-      error,
-    );
+  // Удаляем частями: в адрес запроса помещается не бесконечно много
+  // id, а список строк теперь читается целиком и может быть длинным.
+  for (let i = 0; i < stale.length; i += DELETE_CHUNK) {
+    const chunk = stale.slice(i, i + DELETE_CHUNK);
+    const { error } = await db.from(table).delete().in("id", chunk);
+    if (error) {
+      throw new CartonCalcDbError(
+        error.message || `Не удалось очистить таблицу ${table}`,
+        500,
+        error,
+      );
+    }
   }
 }
 
