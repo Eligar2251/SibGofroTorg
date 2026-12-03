@@ -49,7 +49,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 --
 -- Итог: обе базы получают одну и ту же схему и одинаковый набор функций.
 -- ---------------------------------------------------------------------
-DO $$
+DO $sgt_roles$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     CREATE ROLE anon NOLOGIN;
@@ -60,22 +60,27 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
     CREATE ROLE service_role NOLOGIN;
   END IF;
-END $$;
+END $sgt_roles$;
 
 -- auth.role() в Supabase читает роль из JWT. На обычном PostgreSQL
--- вызовов через PostgREST нет, поэтому возвращаем service_role —
--- политики RLS для служебных таблиц остаются закрытыми для anon.
-DO $$
+-- вызовов через PostgREST нет, поэтому роль определяется по текущему
+-- пользователю соединения: служебная роль (service_role) — только для
+-- владельца базы и самой service_role, для всех остальных возвращается
+-- anon, и политики RLS служебных таблиц остаются закрытыми.
+DO $sgt_role_fn$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'auth') THEN
     CREATE SCHEMA auth;
   END IF;
-  -- Внутри DO-блока нельзя использовать dollar-quoting: такой маркер закрыл бы
-  -- блок досрочно. Поэтому текст функции передаётся обычной строкой.
   IF to_regprocedure('auth.role()') IS NULL THEN
-    EXECUTE 'CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS ''SELECT ''''service_role''''::text''';
+    EXECUTE $sgt_fn$CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $sgt_body$
+      SELECT CASE
+        WHEN current_user IN ('anon', 'authenticated') THEN 'anon'::text
+        ELSE 'service_role'::text
+      END
+    $sgt_body$$sgt_fn$;
   END IF;
-END $$;
+END $sgt_role_fn$;
 
 
 -- =====================================================================

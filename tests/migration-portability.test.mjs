@@ -29,6 +29,22 @@ test('shared migration applies to plain PostgreSQL without Supabase roles', { ti
     const roleFn = await db.query("SELECT auth.role()::text AS role");
     assert.equal(roleFn.rows[0].role, 'service_role');
 
+    // Политики служебных таблиц опираются на auth.role() = 'service_role'.
+    const servicePolicies = await db.query(
+      "SELECT count(*)::int AS n FROM pg_policies WHERE schemaname='public' AND qual LIKE '%auth.role()%'",
+    );
+    assert.ok(servicePolicies.rows[0].n > 0, 'expected RLS policies based on auth.role()');
+
+    // Роль anon не должна получать служебный доступ.
+    await db.exec('GRANT USAGE ON SCHEMA auth TO anon; GRANT EXECUTE ON FUNCTION auth.role() TO anon;');
+    await db.exec('SET ROLE anon;');
+    try {
+      const anonRole = await db.query('SELECT auth.role()::text AS role');
+      assert.equal(anonRole.rows[0].role, 'anon');
+    } finally {
+      await db.exec('RESET ROLE;');
+    }
+
     // RPC копирования — обязательный контракт переноса между базами.
     const copyFns = (await db.query(
       "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sgt_export_app_data','sgt_restore_app_data') ORDER BY p.proname",
