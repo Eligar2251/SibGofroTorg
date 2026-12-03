@@ -79,6 +79,42 @@ export const STUB_NOT_NULL: Record<string, string[]> = {
  */
 export const STUB_FAIL_WRITES: string[] = [];
 
+/**
+ * Таблицы, в которые запись падает с отказом по уникальности
+ * client_id — ровно так отвечает Postgres:
+ *   duplicate key value violates unique constraint
+ *   "idx_carton_calc_sheets_client_id"
+ */
+export const STUB_FAIL_DUPLICATE_CLIENT_ID: string[] = [];
+
+/**
+ * Максимум строк за один SELECT — как у PostgREST (db-max-rows).
+ *
+ * Нужен, чтобы проверить случай, когда общий список строк таблицы
+ * прочитан не полностью: строка с нужным client_id в него не
+ * попала, и без точечного поиска запись вставила бы вторую строку с
+ * тем же идентификатором.
+ */
+export let STUB_MAX_ROWS: number | null = null;
+
+/** Задать лимит строк за один SELECT (null — без ограничения). */
+export function setStubMaxRows(value: number | null): void {
+  STUB_MAX_ROWS = value;
+}
+
+/**
+ * Уникальные индексы по client_id — как в боевой базе.
+ *
+ * Без этого стенд принимал запись, которую настоящая база отвергала:
+ * приложение вставляло вторую строку с тем же идентификатором и
+ * думало, что всё записалось. Теперь стенд отвечает отказом — так же,
+ * как Postgres.
+ */
+const CLIENT_ID_INDEX: Record<string, string> = {
+  carton_calc_sheets: "idx_carton_calc_sheets_client_id",
+  carton_calc_dies: "idx_carton_calc_dies_client_id",
+};
+
 export function resetStubDb(data: Record<string, Record<string, unknown>[]>) {
   for (const key of Object.keys(STUB_DB)) STUB_DB[key].rows = [];
   for (const [table, rows] of Object.entries(data)) {
@@ -92,6 +128,8 @@ export function resetStubDb(data: Record<string, Record<string, unknown>[]>) {
   STUB_FAIL_ON_COLUMNS.length = 0;
   STUB_MISSING_TABLES.length = 0;
   STUB_FAIL_WRITES.length = 0;
+  STUB_FAIL_DUPLICATE_CLIENT_ID.length = 0;
+  STUB_MAX_ROWS = null;
 }
 
 type Predicate = (row: Record<string, unknown>) => boolean;
@@ -100,6 +138,9 @@ type Predicate = (row: Record<string, unknown>) => boolean;
 export interface StubDbError {
   code: string;
   message: string;
+  /** Подробности — как у Postgres («Key (client_id)=(f-1) already exists.»). */
+  details?: string;
+  hint?: string;
 }
 
 /** Результат запроса в виде supabase-js: { data, error }. */
@@ -190,6 +231,33 @@ class StubQuery implements PromiseLike<StubResult> {
           };
         }
       }
+    }
+    return null;
+  }
+
+  /**
+   * Отказ по уникальности client_id — как отдаёт Postgres: код 23505.
+   *
+   * Индекс частичный (client_id IS NOT NULL), поэтому пустые
+   * идентификаторы не конфликтуют.
+   */
+  private clientIdError(): StubDbError | null {
+    const indexName = CLIENT_ID_INDEX[this.table];
+    if (!indexName) return null;
+    const rows = STUB_DB[this.table]?.rows ?? [];
+    for (const row of this.inserted) {
+      const client = row.client_id;
+      if (client === null || client === undefined || client === "") continue;
+      const clash = rows.find(
+        (existing) =>
+          existing.client_id === client && existing.id !== row.id,
+      );
+      if (!clash) continue;
+      return {
+        code: "23505",
+        message: `duplicate key value violates unique constraint "${indexName}"`,
+        details: `Key (client_id)=(${String(client)}) already exists.`,
+      };
     }
     return null;
   }
@@ -306,6 +374,18 @@ class StubQuery implements PromiseLike<StubResult> {
       if (missing) return { data: null, error: missing };
       const notNull = this.notNullError();
       if (notNull) return { data: null, error: notNull };
+      if (STUB_FAIL_DUPLICATE_CLIENT_ID.includes(this.table)) {
+        return {
+          data: null,
+          error: {
+            code: "23505",
+            message: `duplicate key value violates unique constraint "${CLIENT_ID_INDEX[this.table] ?? "idx_client_id"}"`,
+            details: "Key (client_id)=(f-1) already exists.",
+          },
+        };
+      }
+      const duplicate = this.clientIdError();
+      if (duplicate) return { data: null, error: duplicate };
       if (STUB_FAIL_WRITES.includes(this.table)) {
         return {
           data: null,
@@ -382,7 +462,15 @@ class StubQuery implements PromiseLike<StubResult> {
         return ascending ? cmp : -cmp;
       });
     }
-    return { data: this.returnSingle ? rows[0] ?? null : rows, error: null };
+    // Ограничение числа строк за запрос — как у PostgREST (db-max-rows).
+    const limited =
+      STUB_MAX_ROWS !== null && rows.length > STUB_MAX_ROWS
+        ? rows.slice(0, STUB_MAX_ROWS)
+        : rows;
+    return {
+      data: this.returnSingle ? limited[0] ?? null : limited,
+      error: null,
+    };
   }
 
   then<TResult1 = StubResult, TResult2 = never>(
