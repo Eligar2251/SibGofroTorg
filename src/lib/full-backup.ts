@@ -70,12 +70,18 @@ export async function captureFullSnapshot(source: DbBackendMode): Promise<FullSn
   throw new Error("Серверная JSON-БД отключена для создания полных копий. Старые файлы сохранены для извлечения.");
 }
 
-export async function restoreFullSnapshot(snapshotInput: unknown, target: DbBackendMode, allowPendingLocal = false): Promise<void> {
+export async function restoreFullSnapshot(
+  snapshotInput: unknown,
+  target: DbBackendMode,
+  allowPendingLocal = false
+): Promise<Record<string, unknown> | null> {
   const snapshot = validateFullSnapshot(snapshotInput);
   void allowPendingLocal;
   if (target === "local") throw new Error("Восстановление серверной JSON-БД отключено. Существующие файлы не удалены.");
-  const { error } = await direct(target).rpc("sgt_restore_app_data", { p_snapshot: snapshot });
+  const { data, error } = await direct(target).rpc("sgt_restore_app_data", { p_snapshot: snapshot });
   if (error) throw new Error(`Восстановление ${target} не выполнено: ${error.message}. Проверьте миграцию, совпадение схем и ограничения.`);
+  // База отвечает, какие таблицы перенесены, а какие пропущены.
+  return (data && typeof data === "object" ? data : null) as Record<string, unknown> | null;
 }
 
 interface ReplicaResult { state: "ok" | "error" | "paused" | "source"; at: string; message: string; source?: DbBackendMode }
@@ -221,10 +227,20 @@ export async function restoreFullSnapshotTargets(input: unknown, targets: DbBack
     const snapshot = validateFullSnapshot(input);
     // Even a partial restore changes the assumptions behind previous copy status.
     invalidateFullReplicaReadiness();
-    const results: Array<{ target: DbBackendMode; ok: boolean; error?: string }> = [];
+    const results: Array<{
+      target: DbBackendMode;
+      ok: boolean;
+      error?: string;
+      report?: Record<string, unknown> | null;
+    }> = [];
     for (const target of targets) {
-      try { await restoreFullSnapshot(snapshot, target, true); results.push({ target, ok: true }); }
-      catch (e) { results.push({ target, ok: false, error: e instanceof Error ? e.message : String(e) }); }
+      try {
+        const report = await restoreFullSnapshot(snapshot, target, true);
+        results.push({ target, ok: true, report });
+      }
+      catch (e) {
+        results.push({ target, ok: false, error: e instanceof Error ? e.message : String(e) });
+      }
     }
     return results;
   } finally { r.running = false; }

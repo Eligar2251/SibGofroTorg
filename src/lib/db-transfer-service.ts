@@ -32,6 +32,8 @@ import {
   type BackendStatus,
   type TransferBackend,
   type TransferComparison,
+  type RestoreReport,
+  describeRestoreReport,
   type TransferPlan,
 } from "./db-transfer";
 
@@ -250,6 +252,8 @@ export interface TransferResult {
   comparison: TransferComparison;
   /** Текстовое описание результата для человека. */
   summary: string;
+  /** Отчёт базы: что перенесено, какие таблицы пропущены и почему. */
+  report?: RestoreReport | null;
 }
 
 /**
@@ -302,6 +306,7 @@ export async function transferBetweenBackends(
       `Перенос в ${targetStatus.label} не выполнен: ${failure.error || "неизвестная ошибка"}`
     );
   }
+  const report = (results[0]?.report as RestoreReport | null) ?? null;
 
   // Целевая база получила точную копию источника: помечаем её готовой
   // к переключению рабочей базы (если копия сделана из активной базы).
@@ -310,13 +315,17 @@ export async function transferBetweenBackends(
   }
 
   const after = await compareBackends(source, target);
+  const details = describeRestoreReport(report);
   return {
     source,
     target,
     rows: snapshot.totalRows,
     comparison: after,
-    summary: after.identical
-      ? `Перенос выполнен: ${snapshot.totalRows} строк. ${describeComparison(after)}`
-      : `Перенос выполнен, но после переноса есть расхождения. ${describeComparison(after)}`,
+    report,
+    summary:
+      (after.identical
+        ? `Перенос выполнен: ${snapshot.totalRows} строк. ${describeComparison(after)}`
+        : `Перенос выполнен, но после переноса есть расхождения. ${describeComparison(after)}`) +
+      (details ? ` Отчёт базы: ${details}.` : ""),
   };
 }

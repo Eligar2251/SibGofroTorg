@@ -50,9 +50,14 @@ test('Postgres snapshot discovers tables and restore is atomic, preserves trigge
     const malformed = structuredClone(snapshot); malformed.tables.parent = [123];
     await assert.rejects(db.query('select public.sgt_restore_app_data($1::jsonb)', [JSON.stringify(malformed)]));
     assert.deepEqual((await db.query('select id,title from parent order by id')).rows, before);
+    // Лишняя таблица на целевой базе больше не отменяет перенос:
+    // общие таблицы восстанавливаются, лишняя перечисляется в отчёте.
     await db.exec('create table new_target_only(id int primary key)');
-    await assert.rejects(db.query('select public.sgt_restore_app_data($1::jsonb)', [JSON.stringify(snapshot)]), /table lists differ/i);
-    assert.deepEqual((await db.query('select id,title from parent order by id')).rows, before);
+    const report = (await db.query('select public.sgt_restore_app_data($1::jsonb) as r', [JSON.stringify(snapshot)])).rows[0].r;
+    assert.deepEqual(report.extra_on_target, ['new_target_only'], 'лишняя таблица перечислена в отчёте');
+    assert.ok(report.tables >= 3, 'общие таблицы восстановлены');
+    // Данные цели заменены данными снимка — как и при обычном переносе.
+    assert.equal((await db.query('select title from parent where id=1')).rows[0].title, 'original');
     await db.exec('set role anon');
     await assert.rejects(db.query('select public.sgt_export_app_data()'), /permission denied/i);
     await db.exec('reset role; set role service_role');

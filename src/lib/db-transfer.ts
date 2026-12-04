@@ -67,6 +67,8 @@ export interface TransferComparison {
 export interface TransferPlan {
   ready: boolean;
   problems: string[];
+  /** Предупреждения: перенос возможен, но часть таблиц не совпадёт. */
+  warnings?: string[];
 }
 
 /** Подсказка, когда на базе нет таблиц приложения. */
@@ -240,20 +242,60 @@ export function buildTransferPlan(
     );
   }
 
+  // Расхождение списков таблиц больше не мешает переносу: общие
+  // таблицы переносятся, а остальные перечисляются в отчёте.
+  const warnings: string[] = [];
   if (comparison) {
     if (comparison.missingInTarget.length) {
-      problems.push(
-        `На целевой базе нет таблиц: ${comparison.missingInTarget.join(", ")}. Выполните на ней ${MIGRATION_HINT}.`
+      warnings.push(
+        `На целевой базе нет таблиц: ${comparison.missingInTarget.join(", ")}. Они останутся как есть — чтобы они заполнялись, выполните на целевой базе ${MIGRATION_HINT}.`
       );
     }
     if (comparison.extraInTarget.length) {
-      problems.push(
-        `На целевой базе есть лишние таблицы: ${comparison.extraInTarget.join(", ")}. Восстановление требует одинакового списка таблиц.`
+      warnings.push(
+        `На целевой базе есть лишние таблицы: ${comparison.extraInTarget.join(", ")}. Они будут очищены, если ссылаются на переносимые данные.`
       );
     }
   }
 
-  return { ready: problems.length === 0, problems };
+  return { ready: problems.length === 0, problems, warnings };
+}
+
+/** Отчёт восстановления: что перенесено, что пропущено и почему. */
+export interface RestoreReport {
+  tables?: number;
+  rows?: number;
+  missing_on_target?: string[];
+  extra_on_target?: string[];
+  skipped?: string[];
+  cleared?: string[];
+}
+
+/** Человеческое описание отчёта восстановления. */
+export function describeRestoreReport(report: RestoreReport | null | undefined): string {
+  if (!report) return "";
+  const parts: string[] = [];
+  if (typeof report.tables === "number") {
+    parts.push(`восстановлено таблиц: ${report.tables}`);
+  }
+  if (typeof report.rows === "number") {
+    parts.push(`строк: ${report.rows}`);
+  }
+  if (report.missing_on_target?.length) {
+    parts.push(
+      `на целевой базе нет таблиц (остались как есть): ${report.missing_on_target.join(", ")}`
+    );
+  }
+  if (report.extra_on_target?.length) {
+    parts.push(`лишние таблицы цели: ${report.extra_on_target.join(", ")}`);
+  }
+  if (report.skipped?.length) {
+    parts.push(`пропущено из-за расхождения колонок: ${report.skipped.join(", ")}`);
+  }
+  if (report.cleared?.length) {
+    parts.push(`очищено (ссылались на переносимые данные): ${report.cleared.join(", ")}`);
+  }
+  return parts.join("; ");
 }
 
 /** Короткое описание расхождений для показа владельцу. */

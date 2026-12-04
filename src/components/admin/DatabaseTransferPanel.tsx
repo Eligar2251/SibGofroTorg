@@ -63,6 +63,8 @@ interface Comparison {
 interface Plan {
   ready: boolean;
   problems: string[];
+  /** Перенос возможен, но часть таблиц не совпадёт. */
+  warnings?: string[];
 }
 
 interface StatusResponse {
@@ -369,6 +371,25 @@ export function DatabaseTransferPanel() {
           <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
             {plan.problems.map((problem) => (
               <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {plan && plan.warnings && plan.warnings.length > 0 && (
+        <div
+          style={{
+            fontSize: 13,
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "rgba(180,130,20,0.08)",
+            border: "1px solid rgba(180,130,20,0.25)",
+          }}
+        >
+          <strong>Перенос пройдёт частично:</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+            {plan.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
             ))}
           </ul>
         </div>
