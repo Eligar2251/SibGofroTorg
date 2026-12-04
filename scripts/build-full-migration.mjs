@@ -253,6 +253,63 @@ BEGIN
   END IF;
 END $sgt_roles$;
 
+-- ── service_role должна обходить RLS, как в Supabase ───────────────
+-- В Supabase у роли service_role есть BYPASSRLS. Роль, созданная нами
+-- на обычном PostgreSQL (например, на Beget), этого права не имеет — а
+-- без него 46 таблиц из 60 (RLS включён, политик нет) видны как пустые:
+-- «в базе данные есть, на сайте их нет».
+--
+-- На Supabase право уже есть — команда ничего не меняет. Если её
+-- выполнить нельзя (управляемая роль), миграция не должна из-за этого
+-- падать: ошибку гасим и идём дальше.
+DO $sgt_bypass$
+DECLARE
+  has_bypass BOOLEAN;
+BEGIN
+  SELECT rolbypassrls INTO has_bypass
+    FROM pg_roles WHERE rolname = 'service_role';
+  IF has_bypass IS TRUE THEN
+    RETURN;
+  END IF;
+  BEGIN
+    EXECUTE 'ALTER ROLE service_role BYPASSRLS';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'не удалось выдать service_role BYPASSRLS: %', SQLERRM;
+  END;
+END $sgt_bypass$;
+
+-- ── PostgREST должен уметь переключиться на service_role ────────────
+-- Роль из JWT он берёт через SET ROLE — а для этого пользователь
+-- подключения должен быть членом ролей. На Supabase этим занимается
+-- роль authenticator, на своём сервере — обычно postgres или отдельный
+-- пользователь PostgREST.
+--
+-- Выдаём роли только заведомо служебным пользователям: владельцу базы,
+-- суперпользователям и ролям с именами postgrest / authenticator.
+DO $sgt_postgrest$
+DECLARE
+  usr TEXT;
+BEGIN
+  FOR usr IN
+    SELECT DISTINCT usename
+      FROM pg_stat_activity
+     WHERE datname = current_database()
+       AND usename IS NOT NULL
+       AND usename NOT IN ('anon', 'authenticated', 'service_role')
+  LOOP
+    IF usr IN ('postgres', 'postgrest', 'authenticator', 'supabase_admin')
+       OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = usr AND rolsuper) THEN
+      BEGIN
+        EXECUTE format('GRANT anon TO %I', usr);
+        EXECUTE format('GRANT authenticated TO %I', usr);
+        EXECUTE format('GRANT service_role TO %I', usr);
+      EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'не удалось выдать роли пользователю %: %', usr, SQLERRM;
+      END;
+    END IF;
+  END LOOP;
+END $sgt_postgrest$;
+
 -- auth.role() в Supabase читает роль из JWT. На обычном PostgreSQL
 -- вызовов через PostgREST нет, поэтому роль определяется по текущему
 -- пользователю соединения: служебная роль (service_role) — только для

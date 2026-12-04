@@ -195,7 +195,8 @@ export async function probeTransferBackend(
     })();
     if (looksLikePublicKey(creds.serviceRoleKey)) {
       error =
-        "Указан публичный ключ (роль anon). PostgREST не показывает служебные функции базы — нужен СЕКРЕТНЫЙ ключ (service_role / sb_secret_…).";
+        "Указан публичный ключ (роль anon). PostgREST не показывает служебные функции базы — нужен СЕКРЕТНЫЙ ключ (service_role / sb_secret_…). " +
+        "На своём PostgreSQL (например, Beget) такой ключ можно подписать самому: node scripts/mint-service-key.mjs --anon <публичный ключ> --secret-file <файл с PGRST_JWT_SECRET>.";
     } else {
       error =
         "Миграция выполнена, но PostgREST не обновил описание схемы: выполните в SQL Editor этой базы NOTIFY pgrst, 'reload schema'; — и нажмите «Обновить».";

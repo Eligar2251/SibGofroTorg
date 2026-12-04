@@ -232,6 +232,10 @@ test('a public key is reported as the real cause', async () => {
         status.error.includes('СЕКРЕТНЫЙ'),
         'сообщение говорит, какой ключ нужен'
       );
+      assert.ok(
+        status.error.includes('mint-service-key'),
+        'сообщение подсказывает, как получить ключ на своём PostgreSQL'
+      );
     } finally {
       if (previous === undefined) delete process.env.SUPABASE_SECONDARY_SECRET_KEY;
       else process.env.SUPABASE_SECONDARY_SECRET_KEY = previous;
