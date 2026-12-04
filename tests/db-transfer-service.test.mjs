@@ -82,12 +82,20 @@ async function withTwoDatabases(run) {
                where n.nspname = 'public' and c.relkind = 'r' order by c.relname`
             )
           ).rows.map((row) => row.name);
-          const functions = (
-            await db.query(
-              `select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-               where n.nspname = 'public' and p.proname like 'sgt_%' order by p.proname`
-            )
-          ).rows.map((row) => row.name);
+          // Служебные функции выданы только service_role. Если запрос
+          // пришёл с публичным ключом, PostgREST их не показывает —
+          // повторяем это в заглушке.
+          const headers = new Headers(init?.headers || {});
+          const apikey = String(headers.get('apikey') || '');
+          const isPublicKey = apikey.startsWith('sb_publishable_');
+          const functions = isPublicKey
+            ? []
+            : (
+              await db.query(
+                `select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                 where n.nspname = 'public' and p.proname like 'sgt_%' order by p.proname`
+              )
+            ).rows.map((row) => row.name);
           return json({
             definitions: Object.fromEntries(tables.map((name) => [name, { properties: {} }])),
             paths: Object.fromEntries(functions.map((name) => [`/rpc/${name}`, {}])),
@@ -184,6 +192,50 @@ test('a database without the copy functions is reported as not ready', async () 
       transferBetweenBackends('primary', 'secondary', { confirmReplace: true }),
       /sgt_restore_app_data/
     );
+  });
+});
+
+test('the probe explains that the schema description may be stale', async () => {
+  // База настроена и отвечает, а служебных функций в описании схемы
+  // нет. Человеку надо сказать не только «примените миграцию», но и
+  // «обновите описание схемы» — иначе он заново переустанавливает
+  // уже установленную миграцию, и ничего не меняется.
+  await withTwoDatabases(async ({ secondary }) => {
+    await secondary.exec('drop function public.sgt_restore_app_data(jsonb);');
+    const status = await probeTransferBackend('secondary');
+    assert.ok(status.error, 'причина объяснена');
+    assert.ok(
+      status.error.includes("NOTIFY pgrst, 'reload schema'"),
+      'сказано, как обновить описание схемы'
+    );
+  });
+});
+
+test('a public key is reported as the real cause', async () => {
+  // С публичным ключом PostgREST не показывает функции, выданные
+  // только service_role. База выглядит «без миграции», хотя миграция
+  // выполнена. Сообщение должно прямо называть ключ причиной — иначе
+  // человек заново переустанавливает миграцию, а дело было в ключе.
+  await withTwoDatabases(async () => {
+    const previous = process.env.SUPABASE_SECONDARY_SECRET_KEY;
+    process.env.SUPABASE_SECONDARY_SECRET_KEY = 'sb_publishable_public_key';
+    try {
+      const status = await probeTransferBackend('secondary');
+      assert.equal(status.hasSchema, true, 'таблицы видны и при публичном ключе');
+      assert.equal(status.hasCopyFunctions, false, 'служебные функции скрыты');
+      assert.ok(status.error, 'причина объяснена');
+      assert.ok(
+        status.error.includes('публичный ключ'),
+        'сообщение прямо называет ключ причиной'
+      );
+      assert.ok(
+        status.error.includes('СЕКРЕТНЫЙ'),
+        'сообщение говорит, какой ключ нужен'
+      );
+    } finally {
+      if (previous === undefined) delete process.env.SUPABASE_SECONDARY_SECRET_KEY;
+      else process.env.SUPABASE_SECONDARY_SECRET_KEY = previous;
+    }
   });
 });
 

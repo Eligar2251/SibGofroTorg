@@ -274,6 +274,12 @@ export function DatabaseTransferPanel() {
         <code>supabase/FULL_DATABASE_MIGRATION.sql</code> — тот же файл, что и на основной базе.
         Кнопки «Скопировать весь SQL миграции» и «Скачать FULL_DATABASE_MIGRATION.sql» — в панели
         подключения баз ниже. После этого база покажет статус «готова».
+        <br />
+        Если миграция уже выполнена, а база всё ещё не «готова», выполните на ней{" "}
+        <code>supabase/check_transfer_setup.sql</code> — он покажет, есть ли служебные функции
+        переноса, и обновит описание схемы PostgREST (<code>NOTIFY pgrst, 'reload schema';</code>).
+        Без этого PostgREST может не видеть только что созданные функции и требовать
+        «применить миграцию» снова и снова.
       </div>
 
       <div style={{ display: "grid", gap: 8 }}>
