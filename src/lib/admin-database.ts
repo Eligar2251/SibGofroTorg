@@ -222,7 +222,9 @@ async function fetchRemoteSchema(): Promise<SchemaCache | null> {
   if (activeDb.effectiveMode === "local") return null;
 
   const url = activeDb.url;
-  const key = activeDb.serviceRoleKey;
+  // Ключ для схемы — тот же, что и для данных: публичный (anon) тоже
+  // подходит, если роли anon выданы права на таблицы.
+  const key = activeDb.readKey || activeDb.serviceRoleKey;
   if (!url || !key) return null;
 
   const controller = new AbortController();

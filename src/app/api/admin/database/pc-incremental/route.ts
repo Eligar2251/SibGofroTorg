@@ -14,8 +14,8 @@ async function owner() {
 function client(source: unknown) {
   if (source !== "primary" && source !== "secondary") throw new Error("Недопустимый источник");
   const c = resolveSupabaseCredentials(source);
-  if (!c.configured) throw new Error(`${c.label}: URL и секретный ключ не настроены`);
-  return createDirectSupabaseClient(c.url, c.serviceRoleKey, 60_000);
+  if (!c.configured) throw new Error(`${c.label}: URL и ключ (достаточно публичного anon-ключа) не настроены`);
+  return createDirectSupabaseClient(c.url, c.readKey, 60_000);
 }
 function noStore(data: unknown) { return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } }); }
 function error(e: unknown) { return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 503, headers: { "Cache-Control": "no-store" } }); }

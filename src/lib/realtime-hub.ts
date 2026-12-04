@@ -260,9 +260,11 @@ function connect() {
   }
 
   const url = activeDb.url;
-  const key = activeDb.serviceRoleKey;
+  // Публичного (anon) ключа достаточно: Realtime отдаёт события тем
+  // ролям, у которых есть SELECT на таблицу.
+  const key = activeDb.readKey || activeDb.serviceRoleKey;
   if (!url || !key) {
-    hub.lastError = "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY не заданы";
+    hub.lastError = "Не заданы адрес базы и ключ (достаточно публичного anon-ключа)";
     setStatus("error");
     return;
   }

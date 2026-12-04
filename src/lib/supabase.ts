@@ -9,9 +9,12 @@ export {
   createDirectSupabaseClient,
   getActiveDatabaseConnectionInfo,
   getAdminDb,
+  getBackendHealth,
+  getMirrorWriteState,
   getPublicDb,
   getSupabaseAnonKey_pub,
   getSupabaseUrl_pub,
   isRemoteServerFailure,
   probeDatabaseBackend,
+  type MirrorWriteState,
 } from "#db-server-engine";

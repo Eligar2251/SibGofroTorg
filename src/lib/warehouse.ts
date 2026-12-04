@@ -593,7 +593,13 @@ const getCachedSupplierPriceRows = unstable_cache(
   { revalidate: 60, tags: ["warehouse-supplier-prices"] }
 );
 
-function invalidateCounterpartyCache(includeSupplierPrices = false) {
+/**
+ * Сбрасывает кэш контрагентов и цен поставщиков.
+ *
+ * Вызывается и после смены рабочей базы: иначе после переключения
+ * до минуты показывались контрагенты и цены из прежней базы.
+ */
+export function invalidateCounterpartyCache(includeSupplierPrices = false) {
   // Сбрасываем и memory-кэш: иначе после создания контрагента из модалки
   // он до 60 секунд «не появлялся» в списках (unstable_cache перезапускал
   // fetchCounterpartyRows, а тот возвращал старый memory-кэш) — выглядело

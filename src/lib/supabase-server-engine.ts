@@ -10,12 +10,16 @@ import { activePcQuery } from "./pc-readonly-query";
 //   • Фоновое зеркалирование изменений в локальную JSON-БД
 // =========================================================
 
+import fs from "node:fs";
+import path from "node:path";
+
 import { readFullBackupSettings } from "./full-backup-settings";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   clearDbFailoverState,
   getDbFailoverState,
   getDbRuntimeConfig,
+  getSgtDataDir,
   recordDbFailover,
   resolveSupabaseCredentials,
   type DbBackendMode,
@@ -50,16 +54,52 @@ function getActiveCircuitFallback(): DbBackendMode | null {
   return null;
 }
 
+/**
+ * Ключ, которым подключаемся к базе.
+ *
+ * supabase-js всегда ставит `Authorization: Bearer <ключ>`. Свой
+ * PostgREST принимает такой заголовок, только если ключ — настоящий
+ * JWT: иначе сервер отвечает «invalid JWT», и база выглядит
+ * недоступной. Обычно ключ anon — это JWT, но ключ можно задать и
+ * строкой. Поэтому при отказе 401 запрос повторяется один раз без
+ * заголовка Authorization — остаётся `apikey`, которого достаточно.
+ */
+function isJwtLikeKey(key: string): boolean {
+  return String(key || "").split(".").length === 3;
+}
+
 function fetchWithTimeout(
-  timeoutMs = SUPABASE_FETCH_TIMEOUT_MS
+  timeoutMs = SUPABASE_FETCH_TIMEOUT_MS,
+  options: { key?: string } = {}
 ): typeof fetch {
-  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const { key = "" } = options;
+  const keyIsJwt = !key || isJwtLikeKey(key);
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const signal = init?.signal
       ? AbortSignal.any([init.signal, controller.signal])
       : controller.signal;
-    return fetch(input, { ...init, signal }).finally(() => clearTimeout(timer));
+    const nextInit: RequestInit = { ...init, signal };
+    try {
+      const response = await fetch(input, nextInit);
+      if (response.status !== 401 || keyIsJwt) return response;
+      // Ключ не JWT, а сервер отверг Bearer: повторяем только с apikey.
+      const headers = new Headers(init?.headers || {});
+      headers.delete("authorization");
+      const retryController = new AbortController();
+      const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
+      const retrySignal = init?.signal
+        ? AbortSignal.any([init.signal, retryController.signal])
+        : retryController.signal;
+      try {
+        return await fetch(input, { ...nextInit, signal: retrySignal, headers });
+      } finally {
+        clearTimeout(retryTimer);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }
 
@@ -83,6 +123,108 @@ function uncertainWrite() {
 
 const clientCache = new Map<string, SupabaseClient>();
 
+/**
+ * Недоступные базы.
+ *
+ * Если сервер не отвечает, каждый запрос к нему ждёт полный таймаут
+ * (8 секунд) — сайт и админка открывались «очень долго». Помечаем
+ * базу недоступной на короткое время: следующие запросы падают сразу,
+ * без ожидания, и приложение успевает перейти на резерв.
+ */
+const UNHEALTHY_TTL_MS = 15_000;
+const unhealthyBackends = new Map<string, { at: number; reason: string }>();
+
+/**
+ * Отметки «база не отвечает» хранятся и на диске: приложение может
+ * работать в нескольких процессах, и падение базы должно ощущаться
+ * одинаково во всех.
+ */
+function healthFilePath(): string {
+  return path.join(getSgtDataDir(), "db-health.json");
+}
+
+function loadHealthFile(): Record<string, { at: number; reason: string }> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(healthFilePath(), "utf8"));
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveHealthFile(): void {
+  try {
+    const dir = getSgtDataDir();
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const dest = healthFilePath();
+    const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(unhealthyBackends)), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    fs.renameSync(tmp, dest);
+  } catch {
+    /* нет доступа к диску — работаем только с памятью процесса */
+  }
+}
+
+export function getBackendHealth(url: string): {
+  reachable: boolean;
+  reason: string | null;
+} {
+  const rec = unhealthyBackends.get(url);
+  if (rec) {
+    if (Date.now() - rec.at > UNHEALTHY_TTL_MS) {
+      unhealthyBackends.delete(url);
+      return { reachable: true, reason: null };
+    }
+    return { reachable: false, reason: rec.reason };
+  }
+  // Читаем с диска (другой процесс мог увидеть падение).
+  const fromFile = loadHealthFile()[url];
+  if (!fromFile) return { reachable: true, reason: null };
+  if (Date.now() - fromFile.at > UNHEALTHY_TTL_MS) return { reachable: true, reason: null };
+  unhealthyBackends.set(url, fromFile);
+  return { reachable: false, reason: fromFile.reason };
+}
+
+function markBackendUnhealthy(url: string, reason: string): void {
+  if (!url) return;
+  unhealthyBackends.set(url, { at: Date.now(), reason });
+  saveHealthFile();
+}
+
+function clearBackendUnhealthy(url: string): void {
+  if (unhealthyBackends.delete(url)) saveHealthFile();
+}
+
+/**
+ * Состояние зеркала записи в другую базу.
+ *
+ * Пишем в обе базы: рабочая получает запись всегда, вторая — если
+ * она доступна. Если вторая база недоступна, запись в неё не
+ * уходит, но основная запись не ломается.
+ */
+export interface MirrorWriteState {
+  enabled: boolean;
+  lastAt: string | null;
+  lastTarget: string | null;
+  lastError: string | null;
+  lastOk: boolean | null;
+}
+
+const mirrorState: MirrorWriteState = {
+  enabled: false,
+  lastAt: null,
+  lastTarget: null,
+  lastError: null,
+  lastOk: null,
+};
+
+export function getMirrorWriteState(): MirrorWriteState {
+  return { ...mirrorState };
+}
+
 export function createDirectSupabaseClient(
   url: string,
   key: string,
@@ -100,7 +242,7 @@ export function createDirectSupabaseClient(
       persistSession: false,
     },
     global: {
-      fetch: fetchWithTimeout(timeoutMs),
+      fetch: fetchWithTimeout(timeoutMs, { key: cleanKey }),
     },
   });
   clientCache.set(cacheKey, client);
@@ -141,6 +283,88 @@ export function isRemoteServerFailure(errorOrThrown: any): boolean {
 interface RecordedCall {
   method: string;
   args: any[];
+}
+
+/**
+ * Дублирует запись во вторую удалённую базу.
+ *
+ * Зачем: две базы должны работать как одно целое — запись, сделанная
+ * в рабочей базе, попадает и в резервную. Если резервная база
+ * недоступна, запись в неё просто не уходит: основная запись при
+ * этом считается успешной.
+ *
+ * Ошибки зеркала не ломают основную операцию — они показываются в
+ * панели «База данных» как состояние зеркала.
+ */
+async function mirrorMutationToPeer(
+  source: DbBackendMode,
+  proxy: SmartQueryProxy
+): Promise<void> {
+  const cfg = getDbRuntimeConfig();
+  mirrorState.enabled = Boolean(cfg.mirrorWritesToPeer);
+  if (!cfg.mirrorWritesToPeer) return;
+  if (source === "local") return;
+
+  const peer: DbBackendMode = source === "primary" ? "secondary" : "primary";
+  const peerCreds = resolveSupabaseCredentials(peer);
+  const sourceCreds = resolveSupabaseCredentials(source);
+
+  mirrorState.lastAt = new Date().toISOString();
+  mirrorState.lastTarget = peerCreds.label;
+
+  if (!peerCreds.configured) {
+    mirrorState.lastOk = null;
+    mirrorState.lastError = `Вторая база не настроена (${peerCreds.label})`;
+    return;
+  }
+  if (peerCreds.url === sourceCreds.url) {
+    mirrorState.lastOk = null;
+    mirrorState.lastError = "Обе базы указывают на один сервер";
+    return;
+  }
+
+  // Недоступная база: не тратим время на ожидание.
+  const health = getBackendHealth(peerCreds.url);
+  if (!health.reachable) {
+    mirrorState.lastOk = false;
+    mirrorState.lastError = `${peerCreds.label}: ${health.reason || "недоступна"}`;
+    return;
+  }
+
+  try {
+    // Короткий таймаут: зеркало не должно задерживать ответ adminке.
+    const peerClient = createDirectSupabaseClient(
+      peerCreds.url,
+      peerCreds.readKey,
+      3_000
+    );
+    const res = await proxy.replayTo(peerClient);
+    if (res?.error) {
+      const message = res.error.message || String(res.error.code || "ошибка");
+      // Дубль по ключу — строка уже есть: это нормально для зеркала.
+      const isDuplicate =
+        res.error.code === "23505" || /duplicate key|уже существует/i.test(message);
+      if (isDuplicate) {
+        mirrorState.lastOk = true;
+        mirrorState.lastError = null;
+        return;
+      }
+      mirrorState.lastOk = false;
+      mirrorState.lastError = `${peerCreds.label}: ${message}`;
+      if (isRemoteServerFailure(res.error)) {
+        markBackendUnhealthy(peerCreds.url, message);
+      }
+      return;
+    }
+    clearBackendUnhealthy(peerCreds.url);
+    mirrorState.lastOk = true;
+    mirrorState.lastError = null;
+  } catch (e: any) {
+    const message = e?.message || String(e);
+    mirrorState.lastOk = false;
+    mirrorState.lastError = `${peerCreds.label}: ${message}`;
+    markBackendUnhealthy(peerCreds.url, message);
+  }
 }
 
 class SmartQueryProxy implements PromiseLike<any> {
@@ -262,6 +486,11 @@ class SmartQueryProxy implements PromiseLike<any> {
     return q;
   }
 
+  /** Повторяет собранный запрос на другом клиенте (зеркало записи). */
+  replayTo(targetClient: SupabaseClient | LocalJsonSupabaseClient): any {
+    return this.replayOn(targetClient, false);
+  }
+
   private async execute(): Promise<any> {
     const pc = pcLocalRoute();
     if (pc.kind === "error") return remoteUnavailable(pc.message);
@@ -282,16 +511,29 @@ class SmartQueryProxy implements PromiseLike<any> {
       const fastFallback = getActiveCircuitFallback();
       if (fastFallback === "local") return localServerUnavailable();
       if (fastFallback === "primary" || fastFallback === "secondary") {
-        if (this.mutationOp) return unconfirmedFailoverWrite();
         const fbCreds = resolveSupabaseCredentials(fastFallback);
+        // Запись в отключённую базу не уходит: если исходная база
+        // недоступна (это видно по прошлым запросам), запись точно до
+        // неё не дошла — её можно спокойно выполнить в рабочей базе.
+        // Если же соединение оборвалось посреди самой записи, исход
+        // база могла сохранить её — тогда повтор небезопасен.
+        const sourceCreds = resolveSupabaseCredentials(cfg.activeBackend);
+        const sourceIsDown =
+          sourceCreds.url !== fbCreds.url &&
+          !getBackendHealth(sourceCreds.url).reachable;
+        if (this.mutationOp && !sourceIsDown) return unconfirmedFailoverWrite();
         if (fbCreds.configured) {
           try {
             const fbClient = createDirectSupabaseClient(
               fbCreds.url,
-              fbCreds.serviceRoleKey
+              fbCreds.readKey
             );
             const fbRes = await this.replayOn(fbClient, false);
             if (this.mutationOp && fbRes?.error && isRemoteServerFailure(fbRes.error)) return uncertainWrite();
+            if (this.mutationOp && !fbRes?.error) {
+              // Рабочая база получила запись: вторая (недоступная) — нет.
+              await mirrorMutationToPeer(fastFallback, this);
+            }
             return fbRes;
           } catch (e) {
             if (this.mutationOp) return uncertainWrite();
@@ -305,10 +547,19 @@ class SmartQueryProxy implements PromiseLike<any> {
     const creds = resolveSupabaseCredentials(activeTarget);
 
     if (creds.configured) {
+      // База только что не отвечала — не ждём снова полный таймаут.
+      const health = getBackendHealth(creds.url);
+      if (!health.reachable) {
+        return remoteUnavailable(
+          `${creds.label}: ${health.reason || "недоступна"} (повтор будет через ${Math.ceil(UNHEALTHY_TTL_MS / 1000)} с)`
+        );
+      }
       try {
+        // Ключ для чтения: секретный, если есть, иначе публичный.
+        // С URL + anon-ключом сайт работает как раньше.
         const client = createDirectSupabaseClient(
           creds.url,
-          creds.serviceRoleKey
+          creds.readKey
         );
 
         const res = await this.replayOn(client, false);
@@ -316,12 +567,23 @@ class SmartQueryProxy implements PromiseLike<any> {
           throw new Error(res.error.message || "Supabase server unavailable");
         }
         if (!res?.error) {
+          clearBackendUnhealthy(creds.url);
           if (getDbFailoverState().activeFallbackBackend) {
             clearDbFailoverState();
+          }
+          // Запись дублируем во вторую базу: обе работают как одно целое.
+          if (this.mutationOp) {
+            await mirrorMutationToPeer(activeTarget, this);
           }
         }
         return res;
       } catch (primaryErr: any) {
+        if (isRemoteServerFailure(primaryErr)) {
+          markBackendUnhealthy(
+            creds.url,
+            primaryErr?.message || String(primaryErr)
+          );
+        }
         if (this.mutationOp && isRemoteServerFailure(primaryErr)) return uncertainWrite();
         if (!cfg.autoFailover || !isRemoteServerFailure(primaryErr)) {
           return {
@@ -342,7 +604,7 @@ class SmartQueryProxy implements PromiseLike<any> {
           try {
             const altClient = createDirectSupabaseClient(
               altCreds.url,
-              altCreds.serviceRoleKey
+              altCreds.readKey
             );
             const altRes = await this.replayOn(
               altClient,
@@ -370,7 +632,7 @@ class SmartQueryProxy implements PromiseLike<any> {
         try {
           const altClient = createDirectSupabaseClient(
             altCreds.url,
-            altCreds.serviceRoleKey
+            altCreds.readKey
           );
           const altRes = await this.replayOn(altClient, false);
           if (!altRes?.error) {
@@ -429,9 +691,11 @@ class SmartAdminSupabaseClient {
 
     if (creds.configured) {
       try {
+        // Ключ для чтения: секретный, если есть, иначе публичный.
+        // С URL + anon-ключом сайт работает как раньше.
         const client = createDirectSupabaseClient(
           creds.url,
-          creds.serviceRoleKey
+          creds.readKey
         );
         const res = await client.rpc(fnName, args);
         if (res?.error && isRemoteServerFailure(res.error)) {
@@ -510,10 +774,12 @@ export function getActiveDatabaseConnectionInfo(): {
   label: string;
   url: string;
   serviceRoleKey: string;
+  /** Ключ, которым читаем базу: секретный, если есть, иначе публичный. */
+  readKey: string;
 } {
   const cfg = getDbRuntimeConfig();
   const pc = pcLocalRoute();
-  if (pc.kind === "readonly" || pc.kind === "error") return { configuredMode:cfg.activeBackend, effectiveMode:"local", label:"Локальная копия ПК (только чтение)", url:"", serviceRoleKey:"" };
+  if (pc.kind === "readonly" || pc.kind === "error") return { configuredMode:cfg.activeBackend, effectiveMode:"local", label:"Локальная копия ПК (только чтение)", url:"", serviceRoleKey:"", readKey:"" };
   const failover = getDbFailoverState();
   const effectiveMode = failover.activeFallbackBackend || cfg.activeBackend;
 
@@ -524,6 +790,7 @@ export function getActiveDatabaseConnectionInfo(): {
       label: "Локальная JSON-БД",
       url: "",
       serviceRoleKey: "",
+      readKey: "",
     };
   }
 
@@ -534,6 +801,7 @@ export function getActiveDatabaseConnectionInfo(): {
     label: creds.label,
     url: creds.url,
     serviceRoleKey: creds.serviceRoleKey,
+    readKey: creds.readKey,
   };
 }
 
@@ -593,14 +861,14 @@ export async function probeDatabaseBackend(
       reachable: false,
       latencyMs: null,
       productsCount: null,
-      error: "Не указаны URL или service_role ключ",
+      error: "Не указаны URL и ключ (достаточно публичного anon-ключа)",
     };
   }
 
   try {
     const client = createDirectSupabaseClient(
       creds.url,
-      creds.serviceRoleKey,
+      creds.readKey,
       4_500
     );
     const { count, error } = await client
