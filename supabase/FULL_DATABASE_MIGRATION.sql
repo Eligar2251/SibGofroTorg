@@ -5368,9 +5368,26 @@ BEGIN
 END;
 $$;
 
--- Replaces only matching public tables; one PostgreSQL transaction rolls back on
--- failure. Schema mismatch, external FKs and cyclic FK graphs fail closed.
--- Intended exclusively for an explicitly authorised, inactive replica/restore.
+-- Restores the tables that exist BOTH in the snapshot and in the target.
+--
+-- Two databases that are kept in sync often differ by a table or two: one of
+-- them received a newer migration, the other did not. The previous strict
+-- version refused the whole copy in that case ("Backup and target public table
+-- lists differ"), so the exchange between two databases simply did not work.
+--
+-- Now:
+--   * tables that exist on both sides are restored exactly;
+--   * tables that exist only in the snapshot are listed in the result
+--     (`missing_on_target`) — the target keeps its own version;
+--   * tables that exist only in the target are listed in `extra_on_target`;
+--   * a shared table whose columns do not fit the target is skipped and
+--     listed in `skipped` — the rest of the data still lands;
+--   * tables that reference restored tables and are not restored themselves
+--     are cleared and listed in `cleared`, otherwise the foreign key would
+--     forbid replacing the data.
+--
+-- One PostgreSQL transaction rolls back on failure. Intended exclusively for
+-- an explicitly authorised, inactive replica/restore.
 CREATE OR REPLACE FUNCTION public.sgt_restore_app_data(p_snapshot jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -5380,12 +5397,19 @@ DECLARE
   t record;
   tr record;
   seq_col record;
-  names text[];
+  target_names text[];
+  restore_names text[];
+  missing_on_target text[] := '{}'::text[];
+  extra_on_target text[] := '{}'::text[];
+  skipped text[] := '{}'::text[];
+  cleared text[] := '{}'::text[];
+  emptied text[];
   pending text[];
   current_name text;
   qualified_tables text;
   writable_columns text;
   expected_columns jsonb;
+  common_names text[];
   seq_name text;
   seq_last bigint;
   max_value bigint;
@@ -5401,37 +5425,121 @@ BEGIN
      OR jsonb_typeof(p_snapshot->'sequences') IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'Invalid or incomplete SGT public backup';
   END IF;
-  SELECT array_agg(c.relname::text ORDER BY c.relname) INTO names
-  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
-    AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e');
-  IF names IS NULL OR names IS DISTINCT FROM ARRAY(SELECT jsonb_object_keys(p_snapshot->'tables') ORDER BY 1)
-     OR names IS DISTINCT FROM ARRAY(SELECT jsonb_object_keys(p_snapshot->'columns') ORDER BY 1)
-     OR names IS DISTINCT FROM ARRAY(SELECT jsonb_object_keys(p_snapshot->'sequences') ORDER BY 1) THEN
-    RAISE EXCEPTION 'Backup and target public table lists differ; no data changed';
+  SELECT array_agg(c.relname::text ORDER BY c.relname) INTO target_names
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e');
+  IF target_names IS NULL THEN RAISE EXCEPTION 'Target database has no public tables'; END IF;
+
+  missing_on_target := ARRAY(
+    SELECT jsonb_object_keys(p_snapshot->'tables')
+    EXCEPT SELECT unnest(target_names)
+  );
+  extra_on_target := ARRAY(
+    SELECT unnest(target_names)
+    EXCEPT SELECT jsonb_object_keys(p_snapshot->'tables')
+  );
+  restore_names := ARRAY(
+    SELECT unnest(target_names)
+    INTERSECT SELECT jsonb_object_keys(p_snapshot->'tables')
+  );
+  IF cardinality(restore_names) = 0 THEN
+    RAISE EXCEPTION 'No common public tables: snapshot has %, target has %',
+      array_to_string(missing_on_target, ', '), array_to_string(extra_on_target, ', ');
   END IF;
-  FOR t IN SELECT unnest(names) AS name LOOP
-    IF jsonb_typeof(p_snapshot->'tables'->t.name) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Invalid rows for %', t.name; END IF;
+
+  -- Проверяем каждую общую таблицу: восстановить можно только ту, чьи
+  -- колонки совпадают. Остальные пропускаем, перенос не отменяем.
+  FOR t IN SELECT unnest(restore_names) AS name LOOP
+    IF jsonb_typeof(p_snapshot->'tables'->t.name) IS DISTINCT FROM 'array' THEN
+      skipped := skipped || t.name;
+      CONTINUE;
+    END IF;
     SELECT COALESCE(jsonb_agg(jsonb_build_object('name', a.attname, 'type', format_type(a.atttypid, a.atttypmod), 'generated', a.attgenerated, 'identity', a.attidentity) ORDER BY a.attnum), '[]'::jsonb)
       INTO expected_columns FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relname = t.name AND a.attnum > 0 AND NOT a.attisdropped;
-    IF expected_columns IS DISTINCT FROM p_snapshot->'columns'->t.name THEN
-      RAISE EXCEPTION 'Schema differs for table %; no data changed', t.name;
+    -- Общие колонки: есть и в целевой таблице, и в снимке, и не вычисляемые.
+    SELECT array_agg(e.x->>'name' ORDER BY e.ord) INTO common_names
+      FROM jsonb_array_elements(expected_columns) WITH ORDINALITY AS e(x, ord)
+      WHERE e.x->>'generated' = ''
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements(p_snapshot->'columns'->t.name) s(y) WHERE s.y->>'name' = e.x->>'name');
+    IF common_names IS NULL THEN
+      skipped := skipped || t.name;
+      CONTINUE;
     END IF;
-    -- Reject truncated or manually modified rows instead of silently writing NULLs.
-    IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_snapshot->'tables'->t.name) r
-      WHERE jsonb_typeof(r) <> 'object' OR NOT (r ?& ARRAY(SELECT x->>'name' FROM jsonb_array_elements(expected_columns) x))
-        OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(r) = 'object' THEN r ELSE '{}'::jsonb END) key_name WHERE NOT key_name = ANY(ARRAY(SELECT x->>'name' FROM jsonb_array_elements(expected_columns) x)))) THEN
+    -- Целевая база требует колонку, которой нет в снимке: таблицу пропускаем.
+    IF EXISTS (
+      SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = t.name AND a.attnum > 0 AND NOT a.attisdropped
+        AND a.attnotnull AND a.atthasdef = false AND a.attgenerated = '' AND a.attidentity = ''
+        AND NOT (a.attname = ANY(common_names))
+    ) THEN
+      skipped := skipped || t.name;
+      CONTINUE;
+    END IF;
+    -- Битый снимок (строка не объект) — это порча данных: в таком
+    -- случае восстановление не начинаем вовсе, ничего не меняем.
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(p_snapshot->'tables'->t.name) r
+      WHERE jsonb_typeof(r) <> 'object'
+    ) THEN
       RAISE EXCEPTION 'Incomplete row in table %', t.name;
+    END IF;
+    -- Не хватает общих колонок — таблицу пропускаем, остальные переносим.
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(p_snapshot->'tables'->t.name) r
+      WHERE NOT (r ?& common_names)
+    ) THEN
+      skipped := skipped || t.name;
+      CONTINUE;
     END IF;
   END LOOP;
 
-  SELECT string_agg(format('public.%I', name), ', ' ORDER BY name) INTO qualified_tables FROM unnest(names) AS name;
+  restore_names := ARRAY(
+    SELECT u FROM unnest(restore_names) u
+    WHERE NOT (u = ANY(COALESCE(skipped, '{}'::text[])))
+  );
+  IF cardinality(restore_names) = 0 THEN
+    RAISE EXCEPTION 'No restorable public tables; incompatible: %', array_to_string(skipped, ', ');
+  END IF;
+
+  -- Таблицы, которые ссылаются на восстанавливаемые, но сами не
+  -- восстанавливаются: их строки тоже придётся убрать, иначе внешний
+  -- ключ не даст заменить данные.
+  WITH RECURSIVE deps AS (
+    SELECT child.relname AS relname
+      FROM pg_constraint fk
+      JOIN pg_class child ON child.oid = fk.conrelid
+      JOIN pg_class parent ON parent.oid = fk.confrelid
+      JOIN pg_namespace cn ON cn.oid = child.relnamespace
+      JOIN pg_namespace pn ON pn.oid = parent.relnamespace
+    WHERE fk.contype = 'f' AND cn.nspname = 'public' AND pn.nspname = 'public'
+      AND parent.relname = ANY(restore_names)
+      AND NOT (child.relname = ANY(restore_names))
+    UNION
+    SELECT child.relname
+      FROM pg_constraint fk
+      JOIN pg_class child ON child.oid = fk.conrelid
+      JOIN pg_class parent ON parent.oid = fk.confrelid
+      JOIN pg_namespace cn ON cn.oid = child.relnamespace
+      JOIN pg_namespace pn ON pn.oid = parent.relnamespace
+      JOIN deps d ON d.relname = parent.relname
+    WHERE fk.contype = 'f' AND cn.nspname = 'public' AND pn.nspname = 'public'
+      AND NOT (child.relname = ANY(restore_names))
+  )
+  SELECT array_agg(DISTINCT relname ORDER BY relname) INTO cleared FROM deps;
+
+  emptied := restore_names;
+  IF cleared IS NOT NULL THEN
+    emptied := ARRAY(SELECT unnest(restore_names) UNION SELECT unnest(cleared));
+  END IF;
+
+  SELECT string_agg(format('public.%I', name), ', ' ORDER BY name) INTO qualified_tables FROM unnest(emptied) AS name;
   -- Prevent updated_at, derived-table and other user triggers from mutating the
   -- restored rows. Transaction rollback also restores trigger states on error.
   FOR tr IN SELECT c.relname, tg.tgname, tg.tgenabled FROM pg_trigger tg
     JOIN pg_class c ON c.oid = tg.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relname = ANY(names) AND NOT tg.tgisinternal AND tg.tgenabled <> 'D'
+    WHERE n.nspname = 'public' AND c.relname = ANY(restore_names) AND NOT tg.tgisinternal AND tg.tgenabled <> 'D'
   LOOP
     trigger_states := trigger_states || jsonb_build_array(jsonb_build_object('table', tr.relname, 'name', tr.tgname, 'mode', tr.tgenabled));
     EXECUTE format('ALTER TABLE public.%I DISABLE TRIGGER %I', tr.relname, tr.tgname);
@@ -5439,10 +5547,11 @@ BEGIN
 
   -- Disable user triggers before TRUNCATE too: an ON TRUNCATE trigger could
   -- otherwise modify unrelated data or make a supposedly exact restore unsafe.
-  -- RESTRICT is deliberate: never silently truncate a table in another schema.
-  EXECUTE 'TRUNCATE TABLE ' || qualified_tables || ' RESTRICT';
+  -- CASCADE is required here: a table that is not restored may still point at a
+  -- restored one through a foreign key, and such a row blocks the replacement.
+  EXECUTE 'TRUNCATE TABLE ' || qualified_tables || ' CASCADE';
 
-  pending := names;
+  pending := restore_names;
   WHILE cardinality(pending) > 0 LOOP
     current_name := NULL;
     SELECT candidate INTO current_name FROM unnest(pending) candidate
@@ -5467,11 +5576,11 @@ BEGIN
 
   FOR trigger_state IN SELECT value FROM jsonb_array_elements(trigger_states) LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE %s TRIGGER %I', trigger_state->>'table',
-      CASE trigger_state->>'mode' WHEN 'R' THEN 'REPLICA' WHEN 'A' THEN 'ALWAYS' ELSE '' END,
+      CASE WHEN trigger_state->>'mode' = 'R' THEN 'REPLICA' WHEN trigger_state->>'mode' = 'A' THEN 'ALWAYS' ELSE '' END,
       trigger_state->>'name');
   END LOOP;
   -- Advance serial/identity sequences at least to their old and restored values.
-  FOR t IN SELECT unnest(names) AS name LOOP
+  FOR t IN SELECT unnest(restore_names) AS name LOOP
     FOR seq_col IN SELECT attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relname = t.name AND a.attnum > 0 AND NOT a.attisdropped LOOP
@@ -5490,7 +5599,14 @@ BEGIN
   IF to_regprocedure('public.sgt_pc_backup_mark_reset()') IS NOT NULL THEN
     EXECUTE 'SELECT public.sgt_pc_backup_mark_reset()';
   END IF;
-  RETURN jsonb_build_object('tables', cardinality(names), 'rows', total);
+  RETURN jsonb_build_object(
+    'tables', cardinality(restore_names),
+    'rows', total,
+    'missing_on_target', to_jsonb(missing_on_target),
+    'extra_on_target', to_jsonb(extra_on_target),
+    'skipped', to_jsonb(skipped),
+    'cleared', to_jsonb(COALESCE(cleared, '{}'::text[]))
+  );
 END;
 $$;
 REVOKE ALL ON FUNCTION public.sgt_export_app_data() FROM PUBLIC, anon, authenticated;

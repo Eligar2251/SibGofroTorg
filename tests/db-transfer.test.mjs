@@ -12,6 +12,7 @@ const {
   compareSnapshots,
   compareTableCounts,
   describeComparison,
+  describeRestoreReport,
   snapshotTableCounts,
   MIGRATION_HINT,
   COPY_FUNCTION_HINT,
@@ -128,7 +129,10 @@ test('an unconfigured, unreachable or unmigrated database blocks the transfer', 
   assert.ok(noFunctions.problems[0].includes('sgt_export_app_data'));
 });
 
-test('schema differences listed in the comparison block the transfer', () => {
+test('schema differences no longer block the transfer — they become warnings', () => {
+  // Раньше разница в списках таблиц полностью отменяла перенос:
+  // «Backup and target public table lists differ». Теперь общие
+  // таблицы переносятся, а расхождения описываются в отчёте базы.
   const plan = buildTransferPlan(ready('primary', 'Supabase #1'), ready('secondary', 'Supabase #2'), {
     diffs: [],
     totalSource: 2,
@@ -137,10 +141,11 @@ test('schema differences listed in the comparison block the transfer', () => {
     missingInTarget: ['orders'],
     extraInTarget: ['leftovers'],
   });
-  assert.equal(plan.ready, false);
-  assert.equal(plan.problems.length, 2);
-  assert.ok(plan.problems[0].includes('orders'));
-  assert.ok(plan.problems[1].includes('leftovers'));
+  assert.equal(plan.ready, true, 'перенос не отменяется');
+  assert.equal(plan.problems.length, 0, 'препятствий нет');
+  const warnings = (plan.warnings || []).join(' ');
+  assert.ok(warnings.includes('orders'), 'названы таблицы, которых нет на цели');
+  assert.ok(warnings.includes('leftovers'), 'названы лишние таблицы цели');
 });
 
 /* ── подсказка про служебные функции ──────────────────────────────── */
@@ -174,4 +179,24 @@ test('нет служебных функций в целевой базе — т
   const text = plan.problems.join(' ');
   assert.ok(text.includes('sgt_restore_app_data'));
   assert.ok(text.includes("NOTIFY pgrst, 'reload schema'"));
+});
+
+/* ── отчёт восстановления ────────────────────────────────────────── */
+
+test('отчёт базы пересказывает, что перенесено и что пропущено', () => {
+  const text = describeRestoreReport({
+    tables: 58,
+    rows: 1234,
+    missing_on_target: ['warehouse_assemblies'],
+    extra_on_target: ['leftovers'],
+    skipped: ['orders'],
+    cleared: ['old_orders'],
+  });
+  assert.ok(text.includes('58'), 'названо число таблиц');
+  assert.ok(text.includes('1234'), 'названо число строк');
+  assert.ok(text.includes('warehouse_assemblies'), 'названы отсутствующие таблицы');
+  assert.ok(text.includes('leftovers'), 'названы лишние таблицы');
+  assert.ok(text.includes('orders'), 'названы пропущенные таблицы');
+  assert.ok(text.includes('old_orders'), 'названы очищенные таблицы');
+  assert.equal(describeRestoreReport(null), '', 'пустой отчёт не добавляет текста');
 });
