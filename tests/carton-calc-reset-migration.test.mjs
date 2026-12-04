@@ -31,6 +31,8 @@ const ROOT = process.cwd();
 const RESET = path.join(ROOT, "supabase/migration_carton_calc_reset.sql");
 const MIGRATION = path.join(ROOT, "supabase/migration_carton_calc.sql");
 const CHECK = path.join(ROOT, "supabase/check_carton_calc.sql");
+const FIX_ACCESS = path.join(ROOT, "supabase/fix_service_role_access.sql");
+const FULL = path.join(ROOT, "supabase/FULL_DATABASE_MIGRATION.sql");
 
 /** Базовая схема: функция триггера и таблица настроек. */
 const BASE_SCHEMA = `
@@ -383,6 +385,90 @@ test("при одинаковом идентификаторе побеждаю�
     const sheet = sheets.find((r) => r.client_id === "f-1");
     assert.ok(sheet, "лист f-1 на месте");
     assert.equal(sheet.name, "2050×1200", "название взято из настроек");
+  } finally {
+    await db.close();
+  }
+});
+
+/* ── доступ служебной роли на своём PostgreSQL ─────────────────────── */
+
+test("на своём PostgreSQL служебная роль обходит RLS — иначе сайт пустой", { timeout: 180000 }, async () => {
+  // Ровно то, из-за чего на второй базе (Beget) «в базе данные есть,
+  // а на сайте их нет»: роль service_role создана нами, но без
+  // BYPASSRLS. 46 таблиц из 60 имеют RLS включённым и без политик —
+  // для такой таблицы роль без BYPASSRLS видит ноль строк.
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  try {
+    await db.exec(fs.readFileSync(FULL, "utf8"));
+
+    const role = await db.query(
+      "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'service_role'",
+    );
+    assert.equal(role.rows.length, 1, "роль service_role создана");
+    assert.equal(
+      role.rows[0].rolbypassrls,
+      true,
+      "service_role обходит RLS, как в Supabase",
+    );
+
+    // И это правда: данные в таблице без политик видны под service_role.
+    await db.exec(
+      "INSERT INTO admins (username, password_hash, role) VALUES ('ivan', 'x', 'owner')",
+    );
+    await db.exec(
+      "GRANT USAGE ON SCHEMA public TO service_role; GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;",
+    );
+    await db.exec("SET ROLE service_role;");
+    const seen = await db.query("SELECT count(*)::int n FROM admins");
+    assert.equal(
+      seen.rows[0].n,
+      1,
+      "под service_role видна строка из таблицы без политик RLS",
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("правка доступа выдаёт BYPASSRLS и роли пользователю PostgREST", { timeout: 120000 }, async () => {
+  // Скрипт для уже развёрнутой базы: роли созданы миграцией, но без
+  // BYPASSRLS. Скрипт должен это починить и выдать роли тому, кто
+  // подключён (пользователь PostgREST).
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  try {
+    await db.exec(BASE_SCHEMA);
+    await db.exec(`
+      CREATE ROLE anon NOLOGIN;
+      CREATE ROLE authenticated NOLOGIN;
+      CREATE ROLE service_role NOLOGIN;
+      CREATE TABLE admins (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'admin'
+      );
+      ALTER TABLE admins ENABLE ROW LEVEL SECURITY;
+      INSERT INTO admins (username, password_hash, role) VALUES ('ivan', 'x', 'owner');
+    `);
+
+    const before = await db.query(
+      "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'service_role'",
+    );
+    assert.equal(before.rows[0].rolbypassrls, false, "до правки права не было");
+
+    await db.exec(fs.readFileSync(FIX_ACCESS, "utf8"));
+
+    const after = await db.query(
+      "SELECT rolbypassrls FROM pg_roles WHERE rolname = 'service_role'",
+    );
+    assert.equal(after.rows[0].rolbypassrls, true, "после правки BYPASSRLS выдан");
+
+    await db.exec(
+      "GRANT USAGE ON SCHEMA public TO service_role; GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;",
+    );
+    await db.exec("SET ROLE service_role;");
+    const seen = await db.query("SELECT count(*)::int n FROM admins");
+    assert.equal(seen.rows[0].n, 1, "данные видны под service_role");
   } finally {
     await db.close();
   }
