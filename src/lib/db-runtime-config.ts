@@ -10,6 +10,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { detectSupabaseKeyRole } from "./supabase-key-role";
+
 export type DbBackendMode = "primary" | "secondary" | "local";
 
 /** Интервал автобэкапа по умолчанию: 150 секунд (2,5 минуты). */
@@ -474,6 +476,11 @@ export function toPublicDbConfigView() {
       customUrl: cfg.primary.url,
       hasAnonKey: Boolean(primary.anonKey),
       hasServiceRoleKey: Boolean(primary.serviceRoleKey),
+      // Какой на самом деле ключ указан: «secret» или публичный.
+      // Публичный ключ читает базу под ролью anon — служебные таблицы
+      // пусты (RLS), и это выглядит как «данные есть, а на сайте их
+      // нет». Об этом надо сказать прямо, а не молча показывать пустоту.
+      serviceKeyRole: detectSupabaseKeyRole(primary.serviceRoleKey),
       anonKeyMasked: maskSecret(primary.anonKey),
       serviceRoleKeyMasked: maskSecret(primary.serviceRoleKey),
       configured: primary.configured,
@@ -484,6 +491,7 @@ export function toPublicDbConfigView() {
       url: secondary.url,
       hasAnonKey: Boolean(secondary.anonKey),
       hasServiceRoleKey: Boolean(secondary.serviceRoleKey),
+      serviceKeyRole: detectSupabaseKeyRole(secondary.serviceRoleKey),
       anonKeyMasked: maskSecret(secondary.anonKey),
       serviceRoleKeyMasked: maskSecret(secondary.serviceRoleKey),
       configured: secondary.configured,

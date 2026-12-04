@@ -32,6 +32,8 @@ const RESET = path.join(ROOT, "supabase/migration_carton_calc_reset.sql");
 const MIGRATION = path.join(ROOT, "supabase/migration_carton_calc.sql");
 const CHECK = path.join(ROOT, "supabase/check_carton_calc.sql");
 const FIX_ACCESS = path.join(ROOT, "supabase/fix_service_role_access.sql");
+const ANON_ACCESS = path.join(ROOT, "supabase/enable_anon_access.sql");
+const ANON_REVOKE = path.join(ROOT, "supabase/revoke_anon_access.sql");
 const FULL = path.join(ROOT, "supabase/FULL_DATABASE_MIGRATION.sql");
 
 /** Базовая схема: функция триггера и таблица настроек. */
@@ -469,6 +471,78 @@ test("правка доступа выдаёт BYPASSRLS и роли польз�
     await db.exec("SET ROLE service_role;");
     const seen = await db.query("SELECT count(*)::int n FROM admins");
     assert.equal(seen.rows[0].n, 1, "данные видны под service_role");
+  } finally {
+    await db.close();
+  }
+});
+
+/* ── доступ по публичному ключу ───────────────────────────────────── */
+
+test("по публичному ключу служебные таблицы всё равно видны", { timeout: 120000 }, async () => {
+  // Случай «секретного ключа нет»: сайт читает базу под ролью anon.
+  // Без прав и политики RLS таблицы выглядят пустыми — «в базе данные
+  // есть, а на сайте их нет». Скрипт enable_anon_access.sql это чинит.
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  try {
+    await db.exec(BASE_SCHEMA);
+    await db.exec(`
+      CREATE ROLE anon NOLOGIN;
+      CREATE TABLE admins (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'admin'
+      );
+      ALTER TABLE admins ENABLE ROW LEVEL SECURITY;
+      INSERT INTO admins (username, password_hash, role) VALUES ('ivan', 'x', 'owner');
+    `);
+
+    // До скрипта anon не имеет прав на таблицу вовсе.
+    await db.exec("GRANT USAGE ON SCHEMA public TO anon;");
+    await db.exec("SET ROLE anon;");
+    await assert.rejects(
+      async () => db.query("SELECT count(*)::int n FROM admins"),
+      /permission denied/i,
+      "до скрипта доступа нет вовсе"
+    );
+    await db.exec("RESET ROLE;");
+
+    await db.exec(fs.readFileSync(ANON_ACCESS, "utf8"));
+
+    await db.exec("SET ROLE anon;");
+    const after = await db.query("SELECT count(*)::int n FROM admins");
+    assert.equal(after.rows[0].n, 1, "после скрипта данные видны под anon");
+  } finally {
+    await db.close();
+  }
+});
+
+test("откат возвращает базу к прежнему состоянию", { timeout: 120000 }, async () => {
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  try {
+    await db.exec(BASE_SCHEMA);
+    await db.exec(`
+      CREATE ROLE anon NOLOGIN;
+      CREATE TABLE admins (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'admin'
+      );
+      ALTER TABLE admins ENABLE ROW LEVEL SECURITY;
+      INSERT INTO admins (username, password_hash, role) VALUES ('ivan', 'x', 'owner');
+      GRANT USAGE ON SCHEMA public TO anon;
+    `);
+
+    await db.exec(fs.readFileSync(ANON_ACCESS, "utf8"));
+    await db.exec(fs.readFileSync(ANON_REVOKE, "utf8"));
+
+    await db.exec("SET ROLE anon;");
+    await assert.rejects(
+      async () => db.query("SELECT count(*)::int n FROM admins"),
+      /permission denied/i,
+      "после отката доступа снова нет"
+    );
   } finally {
     await db.close();
   }
