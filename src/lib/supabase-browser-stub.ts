@@ -55,6 +55,7 @@ export function getActiveDatabaseConnectionInfo(): {
   label: string;
   url: string;
   serviceRoleKey: string;
+  readKey: string;
 } {
   return {
     configuredMode: "primary",
@@ -62,7 +63,32 @@ export function getActiveDatabaseConnectionInfo(): {
     label: "Supabase",
     url: "",
     serviceRoleKey: "",
+    readKey: "",
   };
+}
+
+/** Состояние зеркала записи доступно только на сервере. */
+export interface MirrorWriteState {
+  enabled: boolean;
+  lastAt: string | null;
+  lastTarget: string | null;
+  lastError: string | null;
+  lastOk: boolean | null;
+}
+
+export function getMirrorWriteState(): MirrorWriteState {
+  return {
+    enabled: false,
+    lastAt: null,
+    lastTarget: null,
+    lastError: null,
+    lastOk: null,
+  };
+}
+
+/** Здоровье базы известно только на сервере. */
+export function getBackendHealth(): { reachable: boolean; reason: string | null } {
+  return { reachable: true, reason: null };
 }
 
 export async function probeDatabaseBackend(target: DbBackendMode) {

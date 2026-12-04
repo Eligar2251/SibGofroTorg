@@ -66,18 +66,21 @@ async function fetchApiSchema(
   timeoutMs = 8_000
 ): Promise<ApiSchema | null> {
   const clean = url.replace(/\/+$/, "");
+  // Ключ отправляем в `apikey` — этого достаточно и Supabase, и
+  // своему PostgREST.
+  //
+  // Заголовок `Authorization` добавляем ТОЛЬКО для классических
+  // JWT-ключей (три части через точку). Для новых ключей Supabase
+  // (`sb_secret_…`, `sb_publishable_…`) это не JWT: сервер такой
+  // заголовок не разбирает и отвечает отказом, из-за чего база
+  // выглядит недоступной. Для своего PostgREST с ключом-строкой
+  // (не JWT) — то же самое.
+  const isJwtKey = key.split(".").length === 3;
   const headers: Record<string, string> = {
     apikey: key,
     Accept: "application/openapi+json",
-    // Ключ шлём и в apikey, и в Authorization — ровно как это делает
-    // supabase-js. Так PostgREST точно понимает, в какой роли пришёл
-    // запрос, и показывает служебные функции (они выданы только
-    // service_role). Раньше Authorization слался лишь для старых
-    // JWT-ключей, и на базе с новым ключом `sb_secret_…` роль
-    // определялась по-разному — то функции могли не попасть в
-    // описание схемы и база выглядела «без миграции».
-    Authorization: `Bearer ${key}`,
   };
+  if (isJwtKey) headers.Authorization = `Bearer ${key}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -124,7 +127,7 @@ export async function probeTransferBackend(
       hasSchema: false,
       hasCopyFunctions: null,
       productsCount: null,
-      error: "Не указаны URL и секретный ключ",
+      error: "Не указаны URL и ключ (достаточно публичного anon-ключа)",
     };
   }
 
@@ -142,7 +145,7 @@ export async function probeTransferBackend(
     };
   }
 
-  const schema = await fetchApiSchema(creds.url, creds.serviceRoleKey);
+  const schema = await fetchApiSchema(creds.url, creds.readKey);
   if (!schema) {
     return {
       backend: target,
@@ -165,7 +168,7 @@ export async function probeTransferBackend(
   let productsCount: number | null = null;
   if (hasSchema && schema.tables.includes("products")) {
     try {
-      const client = createDirectSupabaseClient(creds.url, creds.serviceRoleKey, 8_000);
+      const client = createDirectSupabaseClient(creds.url, creds.readKey, 8_000);
       const { count, error } = await client
         .from("products")
         .select("id", { count: "exact", head: true });
@@ -193,10 +196,12 @@ export async function probeTransferBackend(
         return creds.url;
       }
     })();
-    if (looksLikePublicKey(creds.serviceRoleKey)) {
+    if (looksLikePublicKey(creds.readKey)) {
       error =
-        "Указан публичный ключ (роль anon). PostgREST не показывает служебные функции базы — нужен СЕКРЕТНЫЙ ключ (service_role / sb_secret_…). " +
-        "На своём PostgreSQL (например, Beget) такой ключ можно подписать самому: node scripts/mint-service-key.mjs --anon <публичный ключ> --secret-file <файл с PGRST_JWT_SECRET>.";
+        "Указан публичный ключ (роль anon). Служебные функции переноса ему не выданы — их видит только service_role. " +
+        "Чтобы всё работало и по URL+anon: выполните на этой базе supabase/enable_anon_access.sql " +
+        "(выдаёт роли anon права на таблицы и служебные функции). " +
+        "Либо возьмите секретный ключ: на своём PostgreSQL его можно подписать самому — node scripts/mint-service-key.mjs --anon <публичный ключ> --secret-file <файл с PGRST_JWT_SECRET>.";
     } else {
       error =
         "Миграция выполнена, но PostgREST не обновил описание схемы: выполните в SQL Editor этой базы NOTIFY pgrst, 'reload schema'; — и нажмите «Обновить».";
@@ -212,6 +217,7 @@ export async function probeTransferBackend(
     hasSchema,
     hasCopyFunctions,
     productsCount,
+    keyIsPublic: looksLikePublicKey(creds.readKey),
     error,
   };
 }

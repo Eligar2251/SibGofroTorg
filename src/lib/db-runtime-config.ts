@@ -31,6 +31,14 @@ export interface DbRuntimeConfig {
   autoFailover: boolean;
   /** Дублировать все изменения (insert/update/upsert/delete) в локальную JSON-БД. */
   mirrorWritesToLocal: boolean;
+  /**
+   * Писать в обе удалённые базы.
+   *
+   * Запись в рабочую базу всегда уходит и в резервную — обе базы
+   * работают как одно целое. Если резервная база недоступна, запись
+   * в неё не отправляется, а основная запись считается успешной.
+   */
+  mirrorWritesToPeer: boolean;
   /** Включено ли автоматическое резервное копирование по таймеру (каждые 2–3 мин). */
   autoBackupEnabled: boolean;
   /** Интервал автокопирования в секундах (по умолчанию 150 сек = 2,5 мин). */
@@ -96,6 +104,7 @@ function defaultConfig(): DbRuntimeConfig {
     activeBackend: "primary",
     autoFailover: true,
     mirrorWritesToLocal: false,
+    mirrorWritesToPeer: true,
     autoBackupEnabled: false,
     autoBackupIntervalSec: clampIntervalSec(
       process.env.SGT_AUTO_BACKUP_INTERVAL_SEC
@@ -165,6 +174,11 @@ function normalizeConfig(raw: any): DbRuntimeConfig {
     mirrorWritesToLocal:
       raw.mirrorWritesToLocal !== undefined
         ? Boolean(raw.mirrorWritesToLocal)
+        : true,
+    // По умолчанию пишем в обе базы: они должны работать как одно целое.
+    mirrorWritesToPeer:
+      raw.mirrorWritesToPeer !== undefined
+        ? Boolean(raw.mirrorWritesToPeer)
         : true,
     autoBackupEnabled:
       raw.autoBackupEnabled !== undefined
@@ -238,6 +252,7 @@ export function saveDbRuntimeConfig(
     activeBackend: DbBackendMode;
     autoFailover: boolean;
     mirrorWritesToLocal: boolean;
+    mirrorWritesToPeer: boolean;
     autoBackupEnabled: boolean;
     autoBackupIntervalSec: number;
     customBackupDir: string;
@@ -288,6 +303,9 @@ export function saveDbRuntimeConfig(
       : {}),
     ...(patch.mirrorWritesToLocal !== undefined
       ? { mirrorWritesToLocal: patch.mirrorWritesToLocal }
+      : {}),
+    ...(patch.mirrorWritesToPeer !== undefined
+      ? { mirrorWritesToPeer: patch.mirrorWritesToPeer }
       : {}),
     ...(patch.autoBackupEnabled !== undefined
       ? { autoBackupEnabled: patch.autoBackupEnabled }
@@ -340,14 +358,30 @@ export function resetDbRuntimeConfigCache(): void {
   globalRef.__sgtDbRuntimeConfigCache = null;
 }
 
-export function resolveSupabaseCredentials(target: "primary" | "secondary"): {
+export interface ResolvedSupabaseCredentials {
   label: string;
   url: string;
   anonKey: string;
   serviceRoleKey: string;
+  /**
+   * Ключ, которым читаем базу: секретный (service_role), если он задан,
+   * иначе публичный (anon).
+   *
+   * Раньше для чтения требовался именно service_role, и база с одним
+   * лишь публичным ключом считалась «не настроенной»: запросы молча
+   * уходили на другую базу, и после переключения данные «не сразу»
+   * появлялись. С URL + anon-ключом чтение должно работать так же,
+   * как раньше.
+   */
+  readKey: string;
+  /** Подключение настроено: есть URL и любой ключ. */
   configured: boolean;
+  /** Запись возможна без оговорок: есть URL и секретный ключ. */
+  writable: boolean;
   usingEnvFallback: boolean;
-} {
+}
+
+export function resolveSupabaseCredentials(target: "primary" | "secondary"): ResolvedSupabaseCredentials {
   const cfg = getDbRuntimeConfig();
   if (target === "primary") {
     const envUrl = String(
@@ -371,12 +405,16 @@ export function resolveSupabaseCredentials(target: "primary" | "secondary"): {
     const url = envUrl || cfg.primary.url;
     const anonKey = envUrl ? envAnon : cfg.primary.anonKey;
     const serviceRoleKey = envUrl ? envService : cfg.primary.serviceRoleKey;
+    const readKey = serviceRoleKey || anonKey;
     return {
       label: cfg.primary.label || "Supabase #1 (Основной)",
       url,
       anonKey,
       serviceRoleKey,
-      configured: Boolean(url && serviceRoleKey),
+      readKey,
+      // Подключение работает и по одному публичному ключу — как раньше.
+      configured: Boolean(url && readKey),
+      writable: Boolean(url && serviceRoleKey),
       usingEnvFallback: Boolean(envUrl),
     };
   }
@@ -387,12 +425,15 @@ export function resolveSupabaseCredentials(target: "primary" | "secondary"): {
   const url = envUrl || cfg.secondary.url;
   const anonKey = envUrl ? envAnon : cfg.secondary.anonKey;
   const serviceRoleKey = envUrl ? envService : cfg.secondary.serviceRoleKey;
+  const readKey = serviceRoleKey || anonKey;
   return {
     label: cfg.secondary.label || "Supabase #2 (резервный)",
     url,
     anonKey,
     serviceRoleKey,
-    configured: Boolean(url && serviceRoleKey),
+    readKey,
+    configured: Boolean(url && readKey),
+    writable: Boolean(url && serviceRoleKey),
     usingEnvFallback: Boolean(envUrl),
   };
 }
@@ -460,6 +501,7 @@ export function toPublicDbConfigView() {
     activeBackend: cfg.activeBackend,
     autoFailover: cfg.autoFailover,
     mirrorWritesToLocal: cfg.mirrorWritesToLocal,
+    mirrorWritesToPeer: cfg.mirrorWritesToPeer,
     autoBackupEnabled: cfg.autoBackupEnabled,
     autoBackupIntervalSec: cfg.autoBackupIntervalSec,
     customBackupDir: cfg.customBackupDir,
@@ -484,6 +526,10 @@ export function toPublicDbConfigView() {
       anonKeyMasked: maskSecret(primary.anonKey),
       serviceRoleKeyMasked: maskSecret(primary.serviceRoleKey),
       configured: primary.configured,
+      // Запись идёт под тем же ключом, что и чтение: публичный ключ
+      // тоже работает, если роли anon выданы права (см.
+      // supabase/enable_anon_access.sql).
+      writable: primary.writable,
       usingEnvFallback: primary.usingEnvFallback,
     },
     secondary: {
@@ -495,6 +541,7 @@ export function toPublicDbConfigView() {
       anonKeyMasked: maskSecret(secondary.anonKey),
       serviceRoleKeyMasked: maskSecret(secondary.serviceRoleKey),
       configured: secondary.configured,
+      writable: secondary.writable,
       usingEnvFallback: secondary.usingEnvFallback,
     },
   };

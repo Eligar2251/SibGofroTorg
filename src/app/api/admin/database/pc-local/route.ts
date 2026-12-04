@@ -15,8 +15,8 @@ async function owner() { const a=await requireAdminApi(); if(a instanceof NextRe
 const ticker=globalThis as typeof globalThis & {__sgtPcLiveBusy?:boolean;__sgtPcLiveLast?:number};
 function rpcForPc() {
   const store=readConfiguredPcStore(); const c=resolveSupabaseCredentials(store.origin.source);
-  if(!c.configured) throw new Error(`${c.label}: URL и секретный ключ не настроены.`);
-  const db=createDirectSupabaseClient(c.url,c.serviceRoleKey,60_000);
+  if(!c.configured) throw new Error(`${c.label}: URL и ключ (достаточно публичного anon-ключа) не настроены.`);
+  const db=createDirectSupabaseClient(c.url,c.readKey,60_000);
   return async (fn:string,args?:Record<string,unknown>)=>{const {data,error}=await db.rpc(fn,args);if(error)throw new Error(`Не удалось обновить локальный снимок: ${error.message}`);return data;};
 }
 const result=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store"}});
@@ -45,7 +45,7 @@ export async function POST(req:NextRequest) {
       const snapshot=validateFullSnapshot(body.snapshot);
       assertPcOwner(snapshot,auth.username);
       const first=resolveSupabaseCredentials("primary"), second=resolveSupabaseCredentials("secondary");
-      if(!first.configured || !second.configured) return result({error:"Сначала настройте обе Supabase: URL и секретный ключ."},409);
+      if(!first.configured || !second.configured) return result({error:"Сначала настройте обе Supabase: URL и ключ (достаточно публичного anon-ключа)."},409);
       if(first.url.replace(/\/+$/,"")===second.url.replace(/\/+$/, "")) return result({error:"Обе Supabase указывают на один URL; операция остановлена."},409);
       // Local file first: failure leaves both Supabase untouched. The following
       // independent database restores cannot be atomic across servers.
@@ -64,8 +64,8 @@ export async function POST(req:NextRequest) {
       if(source!=="primary" && source!=="secondary")return result({error:"Выберите доступную Supabase для первой копии."},409);
       const root=state.configured?state.root:defaultPcDownloadsRoot();
       const credentials=resolveSupabaseCredentials(source);
-      if(!credentials.configured)throw new Error(`${credentials.label}: URL и секретный ключ не настроены.`);
-      const db=createDirectSupabaseClient(credentials.url,credentials.serviceRoleKey,60_000);
+      if(!credentials.configured)throw new Error(`${credentials.label}: URL и ключ (достаточно публичного anon-ключа) не настроены.`);
+      const db=createDirectSupabaseClient(credentials.url,credentials.readKey,60_000);
       const getTracked=async()=>{const {data,error}=await db.rpc("sgt_pc_backup_snapshot");if(error)throw new Error(error.message);return data;};
       return result(await prepareAutomaticPcCopy(auth.username,source,root,getTracked,()=>captureFullSnapshot(source)));
     }

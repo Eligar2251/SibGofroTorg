@@ -35,6 +35,8 @@ export interface BackendStatus {
   hasCopyFunctions: boolean | null;
   /** Товаров в таблице products — грубая проверка, что база не пустая. */
   productsCount: number | null;
+  /** Указан публичный ключ (роль anon) вместо секретного. */
+  keyIsPublic?: boolean;
   error: string | null;
 }
 
@@ -82,6 +84,17 @@ export const MIGRATION_HINT =
  */
 export const COPY_FUNCTION_HINT =
   "выполните на этой базе supabase/FULL_DATABASE_MIGRATION.sql; если он уже выполнен — обновите описание схемы: NOTIFY pgrst, 'reload schema'; (в SQL Editor)";
+
+/**
+ * Подсказка, когда указан публичный ключ.
+ *
+ * Служебные функции переноса выданы только роли service_role, поэтому
+ * при ключе роли anon их не видно — и база выглядит «без миграции».
+ * На своей базе это лечится либо выдачей роли anon прав
+ * (supabase/enable_anon_access.sql), либо секретным ключом.
+ */
+export const PUBLIC_KEY_HINT =
+  "указан публичный ключ (роль anon): служебные функции переноса ему не выданы. Либо возьмите секретный ключ (service_role), либо на своей базе выполните supabase/enable_anon_access.sql — тогда и перенос, и чтение служебных таблиц заработают";
 
 /** Количество строк в каждой таблице снимка. */
 export function snapshotTableCounts(
@@ -201,7 +214,9 @@ export function buildTransferPlan(
     );
   } else if (!source.hasCopyFunctions) {
     problems.push(
-      `На исходной базе «${source.label}» нет функции sgt_export_app_data — ${COPY_FUNCTION_HINT}.`
+      source.keyIsPublic
+        ? `На исходной базе «${source.label}» нет функции sgt_export_app_data — ${PUBLIC_KEY_HINT}.`
+        : `На исходной базе «${source.label}» нет функции sgt_export_app_data — ${COPY_FUNCTION_HINT}.`
     );
   }
 
@@ -219,7 +234,9 @@ export function buildTransferPlan(
     );
   } else if (!target.hasCopyFunctions) {
     problems.push(
-      `На целевой базе «${target.label}» нет функции sgt_restore_app_data — ${COPY_FUNCTION_HINT}.`
+      target.keyIsPublic
+        ? `На целевой базе «${target.label}» нет функции sgt_restore_app_data — ${PUBLIC_KEY_HINT}.`
+        : `На целевой базе «${target.label}» нет функции sgt_restore_app_data — ${COPY_FUNCTION_HINT}.`
     );
   }
 

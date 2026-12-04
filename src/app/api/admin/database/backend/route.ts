@@ -11,6 +11,7 @@
 // =========================================================
 
 import { invalidateFullReplicaReadiness, isFullBackupRunning, isFullReplicaReady } from "@/lib/full-backup";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { hasPermission, requireAdminApi } from "@/lib/auth";
 import { canAccessDatabase } from "@/lib/admin-rbac";
@@ -33,13 +34,67 @@ import {
 } from "@/lib/auto-backup-scheduler";
 import {
   probeDatabaseBackend,
+  getMirrorWriteState,
 } from "@/lib/supabase";
 import { invalidateDatabaseSchemaCache } from "@/lib/admin-database";
 import { invalidateProductsCache } from "@/lib/supabase-queries";
+import { invalidateCounterpartyCache } from "@/lib/warehouse";
 import { reconnectRealtimeHub } from "@/lib/realtime-hub";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+/**
+ * Сбрасывает кэш данных сайта (Next.js data cache).
+ *
+ * Сайт читает товары, категории, настройки и плитку через
+ * unstable_cache с тегами. Кэш живёт 120 секунд и НЕ знает, из какой
+ * базы пришли данные. Поэтому после переключения базы сайт ещё
+ * показывал данные прежней базы — «данные не сразу подгружаются».
+ *
+ * При переключении источника все теги сбрасываются: сайт сразу
+ * читает из новой базы.
+ */
+const DATA_TAGS = [
+  // Сайт и витрина
+  "products",
+  "product-links",
+  "categories",
+  "settings",
+  "home-tiles",
+  "reviews",
+  "popup-campaigns",
+  "dimension-profiles",
+  // Склад
+  "warehouse-counterparties",
+  "warehouse-supplier-prices",
+  "warehouse-receipts",
+  "warehouse-deals",
+  "warehouse-assemblies",
+  "warehouse-employees",
+  "warehouse-payments",
+  "warehouse-salaries",
+  "warehouse-cash-collections",
+  "warehouse-account-transfers",
+];
+
+function invalidateDataCache(): void {
+  for (const tag of DATA_TAGS) {
+    try {
+      revalidateTag(tag, { expire: 0 });
+    } catch {
+      /* кэш мог быть уже сброшен — не страшно */
+    }
+  }
+  // Страницы сайта отдаются как ISR (`export const revalidate = 120`),
+  // поэтому одного сброса данных мало: готовый HTML ещё 2 минуты
+  // показывал бы старую базу. Сбрасываем кэш всех страниц сразу.
+  try {
+    revalidatePath("/", "layout");
+  } catch {
+    /* вне render-контекста сброс страниц недоступен — не страшно */
+  }
+}
 
 async function checkAccess() {
   const auth = await requireAdminApi();
@@ -153,6 +208,10 @@ export async function PUT(request: NextRequest) {
         body?.mirrorWritesToLocal !== undefined
           ? Boolean(body.mirrorWritesToLocal)
           : undefined,
+      mirrorWritesToPeer:
+        body?.mirrorWritesToPeer !== undefined
+          ? Boolean(body.mirrorWritesToPeer)
+          : undefined,
       autoBackupEnabled:
         body?.autoBackupEnabled !== undefined
           ? Boolean(body.autoBackupEnabled)
@@ -194,6 +253,14 @@ export async function PUT(request: NextRequest) {
     // Сразу переключаем кэши и Realtime-канал на новый источник БД
     invalidateDatabaseSchemaCache();
     invalidateProductsCache();
+    // Контрагенты и цены поставщиков тоже кэшируются в памяти на 60 секунд.
+    invalidateCounterpartyCache(true);
+    // И сбрасываем кэш данных сайта: он кэширует товары, настройки и
+    // плитку на 120 секунд и не знает, из какой базы они. Без этого
+    // после переключения сайт ещё показывал данные прежней базы.
+    if (activeBackend || body?.primary || body?.secondary) {
+      invalidateDataCache();
+    }
     reconnectRealtimeHub();
 
     const modeTitle =
@@ -214,6 +281,7 @@ export async function PUT(request: NextRequest) {
         activeBackend: updated.activeBackend,
         autoFailover: updated.autoFailover,
         mirrorWritesToLocal: updated.mirrorWritesToLocal,
+        mirrorWritesToPeer: updated.mirrorWritesToPeer,
         autoBackupEnabled: updated.autoBackupEnabled,
         autoBackupIntervalSec: updated.autoBackupIntervalSec,
         customBackupDir: updated.customBackupDir || "(по умолчанию)",
@@ -225,6 +293,7 @@ export async function PUT(request: NextRequest) {
       config: toPublicDbConfigView(),
       localSummary: getLocalDbSummary(),
       autoBackupStatus: getAutoBackupStatus(),
+      mirrorWrite: getMirrorWriteState(),
       ...(immediateBackupResult ? { immediateBackupResult } : {}),
     });
   } catch (e: any) {
@@ -258,6 +327,7 @@ export async function POST(request: NextRequest) {
         config: toPublicDbConfigView(),
         localSummary: getLocalDbSummary(),
         autoBackupStatus: getAutoBackupStatus(),
+        mirrorWrite: getMirrorWriteState(),
       });
     }
 

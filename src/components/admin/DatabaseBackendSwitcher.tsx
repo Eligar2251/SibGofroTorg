@@ -61,13 +61,25 @@ interface PublicEndpointView {
   anonKeyMasked: string;
   serviceRoleKeyMasked: string;
   configured: boolean;
+  /** Есть секретный ключ (service_role). Без него работаем по anon. */
+  writable?: boolean;
   usingEnvFallback?: boolean;
+}
+
+interface MirrorWriteInfo {
+  enabled: boolean;
+  lastAt: string | null;
+  lastTarget: string | null;
+  lastError: string | null;
+  lastOk: boolean | null;
 }
 
 interface PublicDbConfig {
   activeBackend: DbBackendMode;
   autoFailover: boolean;
   mirrorWritesToLocal: boolean;
+  /** Писать в обе удалённые базы: они работают как одно целое. */
+  mirrorWritesToPeer?: boolean;
   autoBackupEnabled: boolean;
   autoBackupIntervalSec: number;
   customBackupDir: string;
@@ -175,6 +187,7 @@ export function DatabaseBackendSwitcher({
   const [probes, setProbes] = useState<Record<DbBackendMode, ProbeResult> | null>(
     null
   );
+  const [mirrorWrite, setMirrorWrite] = useState<MirrorWriteInfo | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string>("");
@@ -227,6 +240,7 @@ export function DatabaseBackendSwitcher({
       if (data.autoBackupStatus) setAutoBackupStatus(data.autoBackupStatus);
       if (data.secretCodeInfo) setSecretCodeInfo(data.secretCodeInfo);
       if (data.probes) setProbes(data.probes);
+      if (data.mirrorWrite) setMirrorWrite(data.mirrorWrite);
     } catch {
       /* ignore */
     } finally {
@@ -305,7 +319,7 @@ export function DatabaseBackendSwitcher({
   }
 
   async function toggleOption(
-    field: "autoFailover" | "mirrorWritesToLocal",
+    field: "autoFailover" | "mirrorWritesToLocal" | "mirrorWritesToPeer",
     value: boolean
   ) {
     setBusyAction(field);
@@ -1036,11 +1050,13 @@ export function DatabaseBackendSwitcher({
                         fontWeight: 600,
                       }}
                     >
-                      Указан ПУБЛИЧНЫЙ ключ (роль anon). Он читает базу как
-                      анонимный посетитель: служебные таблицы закрыты
-                      политиками RLS и выглядят пустыми — «в базе данные
-                      есть, на сайте их нет». Нужен секретный ключ
-                      (service_role).
+                      Указан ПУБЛИЧНЫЙ ключ (роль anon). Сайт работает по
+                      нему — URL + anon-ключа достаточно, как раньше. Но
+                      на своей базе роль anon по умолчанию не видит строки
+                      (RLS), поэтому таблицы выглядят пустыми. Выполните
+                      на этой базе <b>supabase/enable_anon_access.sql</b> —
+                      и данные будут видны. Секретный ключ
+                      (service_role) необязателен.
                     </div>
                   )}
                   {probes?.primary?.productsCount != null && (
@@ -1161,11 +1177,13 @@ export function DatabaseBackendSwitcher({
                         fontWeight: 600,
                       }}
                     >
-                      Указан ПУБЛИЧНЫЙ ключ (роль anon). Он читает базу как
-                      анонимный посетитель: служебные таблицы закрыты
-                      политиками RLS и выглядят пустыми — «в базе данные
-                      есть, на сайте их нет». Нужен секретный ключ
-                      (service_role).
+                      Указан ПУБЛИЧНЫЙ ключ (роль anon). Сайт работает по
+                      нему — URL + anon-ключа достаточно, как раньше. Но
+                      на своей базе роль anon по умолчанию не видит строки
+                      (RLS), поэтому таблицы выглядят пустыми. Выполните
+                      на этой базе <b>supabase/enable_anon_access.sql</b> —
+                      и данные будут видны. Секретный ключ
+                      (service_role) необязателен.
                     </div>
                   )}
                   {probes?.secondary?.productsCount != null && (
@@ -1370,6 +1388,27 @@ export function DatabaseBackendSwitcher({
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
         <label><input type="checkbox" checked={config.autoFailover} disabled={busyAction === "autoFailover"} onChange={e => toggleOption("autoFailover", e.target.checked)} /> Автопереход на другой Supabase (может быть устаревшим)</label>
+        <label title="Каждая запись отправляется и в рабочую базу, и во вторую. Если вторая база недоступна, запись в неё не уходит, а основная запись считается успешной.">
+          <input
+            type="checkbox"
+            checked={config.mirrorWritesToPeer !== false}
+            disabled={busyAction === "mirrorWritesToPeer"}
+            onChange={e => toggleOption("mirrorWritesToPeer", e.target.checked)}
+          />{" "}
+          Писать в обе базы (зеркало)
+        </label>
+        {mirrorWrite && (
+          <span style={{ fontSize: 12, color: "var(--adm-muted, #666)" }}>
+            Зеркало:{" "}
+            {mirrorWrite.lastOk === true
+              ? "последняя запись продублирована"
+              : mirrorWrite.lastOk === false
+                ? `ошибка — ${mirrorWrite.lastError || "неизвестно"}`
+                : mirrorWrite.enabled
+                  ? "включено, записей ещё не было"
+                  : "выключено"}
+          </span>
+        )}
         {ownerUsername && <a href="/api/admin/database/backup?format=json" className="admin-btn admin-btn--outline admin-btn--sm">Скачать старый серверный JSON для восстановления</a>}
       </div>
     </div>

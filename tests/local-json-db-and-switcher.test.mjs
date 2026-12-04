@@ -615,8 +615,12 @@ test("VPS credentials come from current environment even after saving settings",
     process.env.SUPABASE_SECONDARY_SECRET_KEY = "vps-secret-2";
     assert.equal(resolveSupabaseCredentials("secondary").serviceRoleKey, "vps-secret-2");
     delete process.env.SUPABASE_SECONDARY_SECRET_KEY;
-    assert.equal(resolveSupabaseCredentials("secondary").configured, false);
-    assert.equal(resolveSupabaseCredentials("secondary").serviceRoleKey, "");
+    // Секретного ключа нет, но публичный есть: база настроена и читается.
+    const withoutSecret = resolveSupabaseCredentials("secondary");
+    assert.equal(withoutSecret.configured, true, "URL + публичный ключ достаточно");
+    assert.equal(withoutSecret.serviceRoleKey, "");
+    assert.equal(withoutSecret.readKey, "vps-pub");
+    assert.equal(withoutSecret.writable, false, "запись без секретного ключа не гарантирована");
   } finally {
     names.forEach((n, i) => before[i] === undefined ? delete process.env[n] : process.env[n] = before[i]);
   }

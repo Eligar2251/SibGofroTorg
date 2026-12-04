@@ -57,8 +57,8 @@ export function effectiveSource(): DbBackendMode {
 
 function direct(target: "primary" | "secondary") {
   const c = resolveSupabaseCredentials(target);
-  if (!c.configured) throw new Error(`${c.label}: не заданы URL и секретный ключ`);
-  return createDirectSupabaseClient(c.url, c.serviceRoleKey, 60_000);
+  if (!c.configured) throw new Error(`${c.label}: не заданы URL и ключ (достаточно публичного anon-ключа)`);
+  return createDirectSupabaseClient(c.url, c.readKey, 60_000);
 }
 
 export async function captureFullSnapshot(source: DbBackendMode): Promise<FullSnapshot> {
