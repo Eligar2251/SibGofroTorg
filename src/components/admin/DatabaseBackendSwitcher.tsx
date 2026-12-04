@@ -56,6 +56,8 @@ interface PublicEndpointView {
   customUrl?: string;
   hasAnonKey: boolean;
   hasServiceRoleKey: boolean;
+  /** Какой ключ указан на самом деле: "service" | "public" | "unknown". */
+  serviceKeyRole?: "service" | "public" | "unknown";
   anonKeyMasked: string;
   serviceRoleKeyMasked: string;
   configured: boolean;
@@ -1026,6 +1028,21 @@ export function DatabaseBackendSwitcher({
                       : "не задан"}
                     {config.primary.usingEnvFallback ? " (из .env)" : ""}
                   </div>
+                  {config.primary.serviceKeyRole === "public" && (
+                    <div
+                      style={{
+                        color: "var(--adm-rust, #b83a24)",
+                        marginTop: 3,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Указан ПУБЛИЧНЫЙ ключ (роль anon). Он читает базу как
+                      анонимный посетитель: служебные таблицы закрыты
+                      политиками RLS и выглядят пустыми — «в базе данные
+                      есть, на сайте их нет». Нужен секретный ключ
+                      (service_role).
+                    </div>
+                  )}
                   {probes?.primary?.productsCount != null && (
                     <div>
                       Товаров в базе: <b>{probes.primary.productsCount}</b>
@@ -1136,6 +1153,21 @@ export function DatabaseBackendSwitcher({
                       ? config.secondary.serviceRoleKeyMasked
                       : "не задан"}
                   </div>
+                  {config.secondary.serviceKeyRole === "public" && (
+                    <div
+                      style={{
+                        color: "var(--adm-rust, #b83a24)",
+                        marginTop: 3,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Указан ПУБЛИЧНЫЙ ключ (роль anon). Он читает базу как
+                      анонимный посетитель: служебные таблицы закрыты
+                      политиками RLS и выглядят пустыми — «в базе данные
+                      есть, на сайте их нет». Нужен секретный ключ
+                      (service_role).
+                    </div>
+                  )}
                   {probes?.secondary?.productsCount != null && (
                     <div>
                       Товаров в базе: <b>{probes.secondary.productsCount}</b>
