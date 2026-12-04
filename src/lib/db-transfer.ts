@@ -71,6 +71,18 @@ export interface TransferPlan {
 export const MIGRATION_HINT =
   "supabase/FULL_DATABASE_MIGRATION.sql (создаёт все таблицы, триггеры и функции полного снимка)";
 
+/**
+ * Подсказка, когда нет служебных функций переноса.
+ *
+ * Их нет в двух случаях: миграция не выполнена — либо выполнена, но
+ * PostgREST не обновил описание схемы (функции выданы только
+ * service_role, и публичный ключ их не показывает). Поэтому говорим
+ * оба варианта, а не один — иначе человек заново и заново
+ * переустанавливает уже установленную миграцию.
+ */
+export const COPY_FUNCTION_HINT =
+  "выполните на этой базе supabase/FULL_DATABASE_MIGRATION.sql; если он уже выполнен — обновите описание схемы: NOTIFY pgrst, 'reload schema'; (в SQL Editor)";
+
 /** Количество строк в каждой таблице снимка. */
 export function snapshotTableCounts(
   snapshot: { tables?: Record<string, unknown[]> | null } | null | undefined
@@ -189,7 +201,7 @@ export function buildTransferPlan(
     );
   } else if (!source.hasCopyFunctions) {
     problems.push(
-      `На исходной базе «${source.label}» нет функции sgt_export_app_data — примените ${MIGRATION_HINT}.`
+      `На исходной базе «${source.label}» нет функции sgt_export_app_data — ${COPY_FUNCTION_HINT}.`
     );
   }
 
@@ -207,7 +219,7 @@ export function buildTransferPlan(
     );
   } else if (!target.hasCopyFunctions) {
     problems.push(
-      `На целевой базе «${target.label}» нет функции sgt_restore_app_data — примените ${MIGRATION_HINT}.`
+      `На целевой базе «${target.label}» нет функции sgt_restore_app_data — ${COPY_FUNCTION_HINT}.`
     );
   }
 

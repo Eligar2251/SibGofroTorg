@@ -23,6 +23,7 @@ import {
   type FullSnapshot,
 } from "./full-backup";
 import { resolveSupabaseCredentials } from "./db-runtime-config";
+import { looksLikePublicKey } from "./supabase-key-role";
 import { createDirectSupabaseClient } from "./supabase-server-engine";
 import {
   buildTransferPlan,
@@ -65,12 +66,18 @@ async function fetchApiSchema(
   timeoutMs = 8_000
 ): Promise<ApiSchema | null> {
   const clean = url.replace(/\/+$/, "");
-  const isJwtKey = key.split(".").length === 3;
   const headers: Record<string, string> = {
     apikey: key,
     Accept: "application/openapi+json",
+    // Ключ шлём и в apikey, и в Authorization — ровно как это делает
+    // supabase-js. Так PostgREST точно понимает, в какой роли пришёл
+    // запрос, и показывает служебные функции (они выданы только
+    // service_role). Раньше Authorization слался лишь для старых
+    // JWT-ключей, и на базе с новым ключом `sb_secret_…` роль
+    // определялась по-разному — то функции могли не попасть в
+    // описание схемы и база выглядела «без миграции».
+    Authorization: `Bearer ${key}`,
   };
-  if (isJwtKey) headers.Authorization = `Bearer ${key}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -168,6 +175,34 @@ export async function probeTransferBackend(
     }
   }
 
+  // База настроена и отвечает, но служебных функций в описании схемы
+  // нет. Причин две, и их надо различать:
+  //   1. указан публичный ключ — PostgREST не показывает функции,
+  //      выданные только service_role (миграция тут ни при чём);
+  //   2. миграция применена, но PostgREST не обновил описание схемы
+  //      (лечится одной строкой в SQL Editor).
+  let error: string | null = null;
+  if (hasSchema && !hasCopyFunctions) {
+    // Адрес базы показываем: очень часто «вторая база» настроена не
+    // на ту, на которой выполнили миграцию, — и человек ищет ошибку
+    // там, где её нет.
+    const host = (() => {
+      try {
+        return new URL(creds.url).host;
+      } catch {
+        return creds.url;
+      }
+    })();
+    if (looksLikePublicKey(creds.serviceRoleKey)) {
+      error =
+        "Указан публичный ключ (роль anon). PostgREST не показывает служебные функции базы — нужен СЕКРЕТНЫЙ ключ (service_role / sb_secret_…).";
+    } else {
+      error =
+        "Миграция выполнена, но PostgREST не обновил описание схемы: выполните в SQL Editor этой базы NOTIFY pgrst, 'reload schema'; — и нажмите «Обновить».";
+    }
+    error += ` Проверен адрес: ${host}.`;
+  }
+
   return {
     backend: target,
     label,
@@ -176,7 +211,7 @@ export async function probeTransferBackend(
     hasSchema,
     hasCopyFunctions,
     productsCount,
-    error: null,
+    error,
   };
 }
 

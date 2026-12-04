@@ -14,6 +14,7 @@ const {
   describeComparison,
   snapshotTableCounts,
   MIGRATION_HINT,
+  COPY_FUNCTION_HINT,
 } = await import('../src/lib/db-transfer.ts');
 
 const ready = (backend, label) => ({
@@ -140,4 +141,37 @@ test('schema differences listed in the comparison block the transfer', () => {
   assert.equal(plan.problems.length, 2);
   assert.ok(plan.problems[0].includes('orders'));
   assert.ok(plan.problems[1].includes('leftovers'));
+});
+
+/* ── подсказка про служебные функции ──────────────────────────────── */
+
+test('нет служебных функций — подсказка говорит и про миграцию, и про схему', () => {
+  // Раньше человеку говорили только «примените миграцию». Если он её
+  // уже выполнил, совет был бесполезен: он заново и заново
+  // переустанавливал миграцию, а база так и не «появлялась».
+  // Теперь сказано и второе: обновить описание схемы PostgREST.
+  const plan = buildTransferPlan(
+    { ...ready('primary', 'Supabase #1'), hasCopyFunctions: false },
+    ready('secondary', 'Supabase #2')
+  );
+  assert.equal(plan.ready, false);
+  const text = plan.problems.join(' ');
+  assert.ok(text.includes('sgt_export_app_data'), 'названа конкретная функция');
+  assert.ok(text.includes(COPY_FUNCTION_HINT), 'дана подсказка с обоими вариантами');
+  assert.ok(
+    text.includes("NOTIFY pgrst, 'reload schema'"),
+    'сказано, как обновить описание схемы'
+  );
+  assert.ok(text.includes('FULL_DATABASE_MIGRATION.sql'), 'не забыт и вариант с миграцией');
+});
+
+test('нет служебных функций в целевой базе — тоже понятная подсказка', () => {
+  const plan = buildTransferPlan(
+    ready('primary', 'Supabase #1'),
+    { ...ready('secondary', 'Supabase #2'), hasCopyFunctions: false }
+  );
+  assert.equal(plan.ready, false);
+  const text = plan.problems.join(' ');
+  assert.ok(text.includes('sgt_restore_app_data'));
+  assert.ok(text.includes("NOTIFY pgrst, 'reload schema'"));
 });
