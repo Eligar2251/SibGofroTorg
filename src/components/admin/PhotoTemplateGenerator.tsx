@@ -30,7 +30,11 @@ import {
   useState,
 } from "react";
 import Link from "next/link";
-import { formatDimensionValues } from "@/lib/dimension-profiles";
+import {
+  formatDimensionValues,
+  normalizeDimensionValues,
+  type DimensionProfile,
+} from "@/lib/dimension-profiles";
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -68,11 +72,13 @@ import {
 } from "lucide-react";
 import { toSameOriginMediaUrl } from "@/lib/media";
 import {
+  buildPhotoPlaceholders,
   buildProductTokens,
   cloneTemplate,
+  collectDimensionKeys,
   createDefaultTemplate,
   createElementId,
-  PHOTO_PLACEHOLDERS,
+  hasProductDimensions,
   photoFontFamilies,
   substituteTokens,
   type PhotoArrowElement,
@@ -1001,11 +1007,11 @@ const SAMPLE_PRODUCT: PhotoProduct = {
 };
 
 function formatDims(p: PhotoProduct): string {
-  const byProfile = formatDimensionValues(p.dimensionValues);
+  const byProfile = formatDimensionValues(normalizeDimensionValues(p.dimensionValues));
   if (byProfile) return byProfile;
   const dims = [p.dimensionLength, p.dimensionWidth, p.dimensionHeight]
     .filter((v): v is number => v != null && v > 0)
-    .map((v) => String(parseFloat(v.toFixed(2))));
+    .map((v) => String(Math.round(v * 1000) / 1000));
   return dims.length ? `${dims.join("×")} ${p.dimensionUnit || "мм"}` : "—";
 }
 
@@ -1090,10 +1096,12 @@ function computeSnap(
 export function PhotoTemplateGenerator({
   products,
   categories,
+  dimensionProfiles = [],
   adminPath,
 }: {
   products: PhotoProduct[];
   categories: { id: string; name: string }[];
+  dimensionProfiles?: DimensionProfile[];
   adminPath: string;
 }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -1247,12 +1255,22 @@ export function PhotoTemplateGenerator({
     });
   }, [products, query, catFilter]);
 
+  const placeholders = useMemo(
+    () => buildPhotoPlaceholders(dimensionProfiles),
+    [dimensionProfiles]
+  );
+
+  const knownDimKeys = useMemo(
+    () => collectDimensionKeys(dimensionProfiles, products),
+    [dimensionProfiles, products]
+  );
+
   const previewProduct = useMemo(() => {
     if (previewProductId && productById.has(previewProductId)) {
       return productById.get(previewProductId)!;
     }
     const firstWithDims = products.find(
-      (p) => selected.has(p.id) && (p.dimensionLength || p.dimensionWidth)
+      (p) => selected.has(p.id) && hasProductDimensions(p)
     );
     if (firstWithDims) return firstWithDims;
     const anySelected = products.find((p) => selected.has(p.id));
@@ -1261,8 +1279,8 @@ export function PhotoTemplateGenerator({
   }, [previewProductId, productById, products, selected]);
 
   const tokens = useMemo(
-    () => buildProductTokens(previewProduct),
-    [previewProduct]
+    () => buildProductTokens(previewProduct, knownDimKeys),
+    [previewProduct, knownDimKeys]
   );
 
   const renderTokenRef = useRef(0);
@@ -2122,7 +2140,7 @@ export function PhotoTemplateGenerator({
     } catch {
       /* шрифты ещё грузятся — не критично */
     }
-    await renderTemplate(canvas, template, buildProductTokens(product));
+    await renderTemplate(canvas, template, buildProductTokens(product, knownDimKeys));
     return canvas.toDataURL("image/png");
   }
 
@@ -2172,9 +2190,7 @@ export function PhotoTemplateGenerator({
   const selectedWithDims = useMemo(
     () =>
       products.filter(
-        (p) =>
-          selected.has(p.id) &&
-          (p.dimensionLength != null || p.dimensionWidth != null)
+        (p) => selected.has(p.id) && hasProductDimensions(p)
       ).length,
     [products, selected]
   );
@@ -2898,7 +2914,7 @@ export function PhotoTemplateGenerator({
                       </div>
                       <div className="ptg-placeholders">
                         <span>Подставить:</span>
-                        {PHOTO_PLACEHOLDERS.map((ph) => (
+                        {placeholders.map((ph) => (
                           <button
                             key={ph.token}
                             type="button"

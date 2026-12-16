@@ -365,6 +365,11 @@ export function ProductDetailClient({
                         role="tab"
                         aria-selected={isSelected}
                         onClick={() => handleSelectLinkedCard(card)}
+                        title={
+                          card.displayPrice != null
+                            ? `${card.label} — ${card.displayPrice.toLocaleString("ru-RU")} ₽`
+                            : card.label
+                        }
                         className={
                           "ozon-links__item" +
                           (isSelected ? " ozon-links__item--active" : "") +

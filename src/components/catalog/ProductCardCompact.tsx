@@ -110,6 +110,12 @@ export function ProductCardCompact({
       linkedCards.filter((c) => Boolean(c.imageUrl)).length >= 2 &&
       new Set(linkedCards.map((c) => c.imageUrl || "")).size > 1,
   );
+  // Резервируем строки артикула и размеров, чтобы кнопки вариантов не прыгали
+  // при переключении между вариантами с заполненными и пустыми полями.
+  const hasAnyLinkedSku = Boolean(linkedCards?.some((c) => Boolean(c.sku)));
+  const hasAnyLinkedDims = Boolean(
+    linkedCards?.some((c) => Boolean(formatProductSize(c))),
+  );
 
   function cartPayload() {
     return {
@@ -275,13 +281,21 @@ export function ProductCardCompact({
 
       {/* ── Тело ── */}
       <div className="pcc__body">
-        {current.sku && <div className="pcc__sku">Арт: {current.sku}</div>}
+        {(current.sku || hasAnyLinkedSku) && (
+          <div className="pcc__sku" aria-hidden={!current.sku}>
+            {current.sku ? `Арт: ${current.sku}` : "\u00a0"}
+          </div>
+        )}
 
         <Link href={`/catalog/product/${current.slug}`} className="pcc__name">
           {current.name}
         </Link>
 
-        {dims && <div className="pcc__dims">{dims}</div>}
+        {(dims || hasAnyLinkedDims) && (
+          <div className="pcc__dims" aria-hidden={!dims}>
+            {dims || "\u00a0"}
+          </div>
+        )}
 
         {/* Мгновенный переключатель связанных карточек (как на Ozon — 0 мс, без перезагрузки) */}
         {linkedCards && (
@@ -306,6 +320,7 @@ export function ProductCardCompact({
                   }}
                   className={
                     "pcc__linked-chip" +
+                    (hasDistinctVariantThumbs ? " pcc__linked-chip--with-thumb" : "") +
                     (isSelected ? " pcc__linked-chip--active" : "") +
                     (optOut ? " pcc__linked-chip--out" : "")
                   }
@@ -317,10 +332,14 @@ export function ProductCardCompact({
                         : opt.name
                   }
                 >
-                  {hasDistinctVariantThumbs && opt.imageUrl && (
+                  {hasDistinctVariantThumbs && (
                     <span className="pcc__linked-chip-thumb" aria-hidden="true">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={toSameOriginMediaUrl(opt.imageUrl)} alt="" />
+                      {opt.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={toSameOriginMediaUrl(opt.imageUrl)} alt="" />
+                      ) : (
+                        <GlyphIcon value="box" size={11} />
+                      )}
                     </span>
                   )}
                   <span className="pcc__linked-chip-label">{opt.label}</span>
