@@ -762,6 +762,18 @@ html {
     font-size: 10.5px;
   }
 
+  .pcc__linked-chip {
+    min-height: 22px;
+    padding: 2px 4px;
+    gap: 3px;
+    font-size: 10px;
+  }
+
+  .pcc__linked-chip-thumb {
+    width: 14px;
+    height: 14px;
+  }
+
   .pcc__sku {
     font-size: 8px;
   }

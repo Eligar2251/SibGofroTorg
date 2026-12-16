@@ -8,6 +8,7 @@
 
 import { notFound } from "next/navigation";
 import { getProducts, getAllCategories } from "@/lib/supabase-queries";
+import { getDimensionProfiles } from "@/lib/dimension-profiles-db";
 import { PhotoTemplateGenerator } from "@/components/admin/PhotoTemplateGenerator";
 import "@/app/photo-generator.css";
 import { ADMIN_PATH } from "@/lib/admin-path";
@@ -23,9 +24,10 @@ export default async function PhotoGeneratorPage({
   const { adminPath } = await params;
   if (adminPath !== ADMIN_PATH) notFound();
 
-  const [allProducts, cats] = await Promise.all([
+  const [allProducts, cats, dimensionProfiles] = await Promise.all([
     getProducts({ includeHidden: true }),
     getAllCategories(),
+    getDimensionProfiles(),
   ]);
 
   const serializedProducts = allProducts.map((p) => ({
@@ -61,6 +63,7 @@ export default async function PhotoGeneratorPage({
       <PhotoTemplateGenerator
         products={serializedProducts}
         categories={categories}
+        dimensionProfiles={dimensionProfiles}
         adminPath={ADMIN_PATH}
       />
     </div>
