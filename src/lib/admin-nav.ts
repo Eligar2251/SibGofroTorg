@@ -192,6 +192,12 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavCatalogItem[] = [
   { id: "door-sign", suffix: "/door-sign", label: "Табличка на дверь", icon: "door-open" },
   { id: "box-finder", suffix: "/box-finder", label: "Подбор коробки", icon: "ruler" },
   {
+    id: "custom-boxes",
+    suffix: "/custom-boxes",
+    label: "Самосборные коробы",
+    icon: "package-open",
+  },
+  {
     id: "carton-calc",
     suffix: "/carton-calc",
     label: "Калькулятор картона",
@@ -418,6 +424,7 @@ export function sanitizeNavLayout(
  */
 export const ADMIN_NAV_DEFAULT_GROUP: Record<string, string> = {
   "carton-calc": "g_tools",
+  "custom-boxes": "g_tools",
 };
 
 /** Готовые группы «по смыслу». Пустые для текущей роли не попадают в меню. */
@@ -455,6 +462,7 @@ export function presetNavLayout(allowedItemIds: readonly string[]): AdminNavLayo
         "price-list",
         "door-sign",
         "box-finder",
+        "custom-boxes",
         "carton-calc",
       ],
     },
