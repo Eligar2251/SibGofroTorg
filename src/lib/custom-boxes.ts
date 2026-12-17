@@ -1,0 +1,518 @@
+// =========================================================
+// FILE: src/lib/custom-boxes.ts
+// Конфигурация страницы «Изготовление самосборных коробов на заказ».
+//
+// Хранится одним JSON-ключом в таблице settings (как шаблоны фото —
+// без отдельной миграции БД). Модуль намеренно не тянет React или
+// серверные API: его используют серверная страница, админка, API и тесты.
+// =========================================================
+
+export const CUSTOM_BOXES_SETTING_KEY = "custom_self_assembling_boxes_config";
+
+/** Прямой URL закрытой (неиндексируемой) страницы. В меню и sitemap не выводим. */
+export const CUSTOM_BOXES_PUBLIC_PATH = "/samosbornye-korobki-na-zakaz";
+
+export const CUSTOM_BOXES_CONFIG_VERSION = 1 as const;
+export const CUSTOM_BOXES_MAX_ITEMS = 60;
+
+export interface CustomBoxSizeOption {
+  id: string;
+  label: string;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  description: string;
+  enabled: boolean;
+}
+
+export interface CustomBoxCardboardOption {
+  id: string;
+  code: string;
+  name: string;
+  flute: string;
+  layers: string;
+  color: string;
+  badge: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface CustomBoxFefcoOption {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  bestFor: string;
+  assemblyNote: string;
+  imageUrl: string;
+  imagePublicId: string;
+  enabled: boolean;
+}
+
+export interface CustomBoxGeneralConfig {
+  pageTitle: string;
+  heroSubtitle: string;
+  priceNote: string;
+  minQty: number;
+  leadTimeQtyBase: number;
+  leadTimeNormalDays: number;
+  leadTimeBusyDays: number;
+  leadTimeNote: string;
+  samplePolicyTitle: string;
+  samplePolicyText: string;
+  sampleCheckboxLabel: string;
+  allowCustomSize: boolean;
+  customSizeHint: string;
+  contactNote: string;
+}
+
+export interface CustomBoxesConfig {
+  version: typeof CUSTOM_BOXES_CONFIG_VERSION;
+  general: CustomBoxGeneralConfig;
+  sizes: CustomBoxSizeOption[];
+  cardboards: CustomBoxCardboardOption[];
+  fefcoTypes: CustomBoxFefcoOption[];
+}
+
+export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
+  version: CUSTOM_BOXES_CONFIG_VERSION,
+  general: {
+    pageTitle: "Изготовление самосборных коробов на заказ",
+    heroSubtitle:
+      "Производим самосборные коробки из гофрокартона под ваши размеры и задачи: выбирайте конструкцию по FEFCO, марку картона и тираж — мы рассчитаем стоимость по заявке и изготовим образец на согласование.",
+    priceNote: "Цена рассчитывается индивидуально по заявке",
+    minQty: 500,
+    leadTimeQtyBase: 1000,
+    leadTimeNormalDays: 2,
+    leadTimeBusyDays: 5,
+    leadTimeNote:
+      "1000 шт. коробок производится до 2 дней. При высокой загруженности производства срок может увеличиваться до 5 дней — точную дату подтверждаем при расчёте заявки.",
+    samplePolicyTitle: "Сначала образец — потом производство партии",
+    samplePolicyText:
+      "Перед изготовлением тиража производится образец и передаётся клиенту для согласования. Только после утверждения образца запускается производство основной партии — в ином случае мы не несём ответственность за партию.",
+    sampleCheckboxLabel:
+      "Понимаю и согласен(на): производство партии запускается только после изготовления и согласования образца",
+    allowCustomSize: true,
+    customSizeHint: "Укажите внутренние размеры коробки: длина × ширина × высота (мм)",
+    contactNote:
+      "Менеджер свяжется с вами, уточнит детали заказа, посчитает точную стоимость и согласует изготовление пилотного образца.",
+  },
+  sizes: [
+    {
+      id: "size-200x150x80",
+      label: "200 × 150 × 80 мм",
+      lengthMm: 200,
+      widthMm: 150,
+      heightMm: 80,
+      description: "Косметика, свечи, аксессуары, небольшие наборы",
+      enabled: true,
+    },
+    {
+      id: "size-250x180x100",
+      label: "250 × 180 × 100 мм",
+      lengthMm: 250,
+      widthMm: 180,
+      heightMm: 100,
+      description: "Заказы маркетплейсов, гаджеты, уходовая продукция",
+      enabled: true,
+    },
+    {
+      id: "size-300x220x100",
+      label: "300 × 220 × 100 мм",
+      lengthMm: 300,
+      widthMm: 220,
+      heightMm: 100,
+      description: "Подарочные боксы, текстиль, одежда, полиграфия",
+      enabled: true,
+    },
+    {
+      id: "size-320x320x45",
+      label: "320 × 320 × 45 мм",
+      lengthMm: 320,
+      widthMm: 320,
+      heightMm: 45,
+      description: "Плоские заказы, пицца, пироги, альбомы",
+      enabled: true,
+    },
+    {
+      id: "size-350x250x120",
+      label: "350 × 250 × 120 мм",
+      lengthMm: 350,
+      widthMm: 250,
+      heightMm: 120,
+      description: "Обувь, бытовая техника, крупные наборы",
+      enabled: true,
+    },
+    {
+      id: "size-400x300x150",
+      label: "400 × 300 × 150 мм",
+      lengthMm: 400,
+      widthMm: 300,
+      heightMm: 150,
+      description: "Объёмные отправления и комплектация партий",
+      enabled: true,
+    },
+  ],
+  cardboards: [
+    {
+      id: "cb-t23e-kraft",
+      code: "Т-23 Е",
+      name: "Микрогофрокартон бурый",
+      flute: "E",
+      layers: "3 слоя (~1,5 мм)",
+      color: "Бурый",
+      badge: "Популярный",
+      description:
+        "Тонкий и аккуратный профиль для подарочной упаковки, косметики, электроники и маркетплейсов.",
+      enabled: true,
+    },
+    {
+      id: "cb-t23e-white",
+      code: "Т-23 Е бел.",
+      name: "Микрогофрокартон белый",
+      flute: "E",
+      layers: "3 слоя (~1,5 мм)",
+      color: "Белый",
+      badge: "Презентация",
+      description:
+        "Белый внешний лайнер — чисто выглядит на полке и подходит под фирменную печать или наклейку.",
+      enabled: true,
+    },
+    {
+      id: "cb-t24b-kraft",
+      code: "Т-24 В",
+      name: "Гофрокартон бурый",
+      flute: "B",
+      layers: "3 слоя (~3 мм)",
+      color: "Бурый",
+      badge: "Оптимальный",
+      description:
+        "Повышенная жёсткость и защита углов при доставке. Хорош для средних и тяжёлых вложений.",
+      enabled: true,
+    },
+    {
+      id: "cb-t24b-white",
+      code: "Т-24 В бел.",
+      name: "Гофрокартон белый",
+      flute: "B",
+      layers: "3 слоя (~3 мм)",
+      color: "Белый",
+      badge: "",
+      description:
+        "Надёжная транспортная защита в сочетании с аккуратным светлым внешним видом.",
+      enabled: true,
+    },
+    {
+      id: "cb-t25c-kraft",
+      code: "Т-25 С",
+      name: "Усиленный гофрокартон",
+      flute: "C",
+      layers: "3 слоя (~4 мм)",
+      color: "Бурый",
+      badge: "Усиленный",
+      description:
+        "Максимальная амортизация среди трёхслойных марок — для хрупких и тяжёлых товаров.",
+      enabled: true,
+    },
+  ],
+  fefcoTypes: [
+    {
+      id: "fefco-0427",
+      code: "0427",
+      name: "Самосборный с крышкой и боковыми замками",
+      description:
+        "Классическая конструкция «с ушками»: откидная крышка закрывается с двойным усилением боковых стенок и надёжно фиксируется без скотча.",
+      bestFor: "Маркетплейсы, косметика, подарки, e-commerce",
+      assemblyNote: "Сборка без клея и скотча за ~10 сек",
+      imageUrl: "/images/fefco/fefco-0427.jpg",
+      imagePublicId: "",
+      enabled: true,
+    },
+    {
+      id: "fefco-0421",
+      code: "0421",
+      name: "Короб-шкатулка с двойными бортами",
+      description:
+        "Усиленная конструкция с подворотными двойными стенками и передним замком. Выдерживает штабелирование и отлично держит геометрию.",
+      bestFor: "Электроника, тяжёлые наборы, премиум-упаковка",
+      assemblyNote: "Повышенная жёсткость бортов",
+      imageUrl: "/images/fefco/fefco-0421.jpg",
+      imagePublicId: "",
+      enabled: true,
+    },
+    {
+      id: "fefco-0426",
+      code: "0426",
+      name: "Плоский короб (тип «для пиццы»)",
+      description:
+        "Низкий широкий короб с откидной крышкой и удобной выемкой для открывания. Быстро складывается и экономит место на складе.",
+      bestFor: "Пицца, пироги, текстиль, плоская полиграфия",
+      assemblyNote: "Минимум места в плоском виде",
+      imageUrl: "/images/fefco/fefco-0426.jpg",
+      imagePublicId: "",
+      enabled: true,
+    },
+    {
+      id: "fefco-0471",
+      code: "0471",
+      name: "Почтовый короб с язычковым замком",
+      description:
+        "Компактный самосборный короб с внутренними пылезащитными клапанами и центральным замком-язычком на передней стенке.",
+      bestFor: "Книги, аксессуары, курьерские и почтовые отправки",
+      assemblyNote: "Плотная фиксация крышки",
+      imageUrl: "/images/fefco/fefco-0471.jpg",
+      imagePublicId: "",
+      enabled: true,
+    },
+  ],
+};
+
+function clipText(value: unknown, max: number, fallback = ""): string {
+  const s = typeof value === "string" ? value.replace(/\r\n/g, "\n").trim() : "";
+  return (s || fallback).slice(0, max);
+}
+
+function positiveInt(value: unknown, fallback: number, min = 1, max = 100_000): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n < min) return fallback;
+  return Math.min(max, n);
+}
+
+function cleanId(value: unknown, prefix: string, index: number): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  const safe = raw.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-+/g, "-").slice(0, 60);
+  return safe || `${prefix}-${index + 1}`;
+}
+
+export function createCustomBoxItemId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
+/** Пропускает только безопасные относительные пути и http/https ссылки. */
+export function sanitizeCustomBoxImageUrl(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return "";
+  if (raw.startsWith("/") && !raw.startsWith("//")) return raw.slice(0, 600);
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString().slice(0, 600);
+    }
+  } catch {
+    /* ignore invalid URL */
+  }
+  return "";
+}
+
+function formatSizeLabel(lengthMm: number, widthMm: number, heightMm: number): string {
+  return `${lengthMm} × ${widthMm} × ${heightMm} мм`;
+}
+
+function sanitizeGeneral(raw: unknown): CustomBoxGeneralConfig {
+  const d = DEFAULT_CUSTOM_BOXES_CONFIG.general;
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+  const leadTimeNormalDays = positiveInt(obj.leadTimeNormalDays, d.leadTimeNormalDays, 1, 90);
+  const rawBusy = positiveInt(obj.leadTimeBusyDays, d.leadTimeBusyDays, 1, 180);
+  const leadTimeBusyDays = Math.max(leadTimeNormalDays, rawBusy);
+
+  return {
+    pageTitle: clipText(obj.pageTitle, 140, d.pageTitle),
+    heroSubtitle: clipText(obj.heroSubtitle, 450, d.heroSubtitle),
+    priceNote: clipText(obj.priceNote, 160, d.priceNote),
+    minQty: positiveInt(obj.minQty, d.minQty, 1, 100_000),
+    leadTimeQtyBase: positiveInt(obj.leadTimeQtyBase, d.leadTimeQtyBase, 1, 100_000),
+    leadTimeNormalDays,
+    leadTimeBusyDays,
+    leadTimeNote: clipText(obj.leadTimeNote, 500, d.leadTimeNote),
+    samplePolicyTitle: clipText(obj.samplePolicyTitle, 140, d.samplePolicyTitle),
+    samplePolicyText: clipText(obj.samplePolicyText, 800, d.samplePolicyText),
+    sampleCheckboxLabel: clipText(obj.sampleCheckboxLabel, 260, d.sampleCheckboxLabel),
+    allowCustomSize: typeof obj.allowCustomSize === "boolean" ? obj.allowCustomSize : d.allowCustomSize,
+    customSizeHint: clipText(obj.customSizeHint, 220, d.customSizeHint),
+    contactNote: clipText(obj.contactNote, 360, d.contactNote),
+  };
+}
+
+function ensureUniqueIds<T extends { id: string }>(items: T[], prefix: string): T[] {
+  const seen = new Set<string>();
+  return items.map((item, idx) => {
+    let id = item.id || `${prefix}-${idx + 1}`;
+    if (seen.has(id)) {
+      id = `${id}-${idx + 1}`;
+      while (seen.has(id)) id = `${id}x`;
+    }
+    seen.add(id);
+    return { ...item, id };
+  });
+}
+
+function sanitizeSizes(raw: unknown): CustomBoxSizeOption[] {
+  if (!Array.isArray(raw)) return DEFAULT_CUSTOM_BOXES_CONFIG.sizes.map((s) => ({ ...s }));
+  const items: CustomBoxSizeOption[] = [];
+  for (let i = 0; i < raw.length && items.length < CUSTOM_BOXES_MAX_ITEMS; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const lengthMm = positiveInt(obj.lengthMm, 0, 10, 3000);
+    const widthMm = positiveInt(obj.widthMm, 0, 10, 3000);
+    const heightMm = positiveInt(obj.heightMm, 0, 10, 2000);
+    if (!lengthMm || !widthMm || !heightMm) continue;
+    const label = clipText(obj.label, 80, formatSizeLabel(lengthMm, widthMm, heightMm));
+    items.push({
+      id: cleanId(obj.id, "size", i),
+      label,
+      lengthMm,
+      widthMm,
+      heightMm,
+      description: clipText(obj.description, 180, ""),
+      enabled: obj.enabled !== false,
+    });
+  }
+  return ensureUniqueIds(items, "size");
+}
+
+function sanitizeCardboards(raw: unknown): CustomBoxCardboardOption[] {
+  if (!Array.isArray(raw)) return DEFAULT_CUSTOM_BOXES_CONFIG.cardboards.map((c) => ({ ...c }));
+  const items: CustomBoxCardboardOption[] = [];
+  for (let i = 0; i < raw.length && items.length < CUSTOM_BOXES_MAX_ITEMS; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const code = clipText(obj.code, 40, "");
+    const name = clipText(obj.name, 100, "");
+    if (!code && !name) continue;
+    items.push({
+      id: cleanId(obj.id, "cb", i),
+      code: code || name.slice(0, 40),
+      name: name || code,
+      flute: clipText(obj.flute, 16, ""),
+      layers: clipText(obj.layers, 40, ""),
+      color: clipText(obj.color, 40, ""),
+      badge: clipText(obj.badge, 32, ""),
+      description: clipText(obj.description, 260, ""),
+      enabled: obj.enabled !== false,
+    });
+  }
+  return ensureUniqueIds(items, "cb");
+}
+
+function sanitizeFefcoTypes(raw: unknown): CustomBoxFefcoOption[] {
+  if (!Array.isArray(raw)) return DEFAULT_CUSTOM_BOXES_CONFIG.fefcoTypes.map((f) => ({ ...f }));
+  const items: CustomBoxFefcoOption[] = [];
+  for (let i = 0; i < raw.length && items.length < CUSTOM_BOXES_MAX_ITEMS; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const code = clipText(obj.code, 24, "");
+    const name = clipText(obj.name, 120, "");
+    if (!code && !name) continue;
+    items.push({
+      id: cleanId(obj.id, "fefco", i),
+      code: code || "FEFCO",
+      name: name || `Конструкция ${code}`,
+      description: clipText(obj.description, 420, ""),
+      bestFor: clipText(obj.bestFor, 160, ""),
+      assemblyNote: clipText(obj.assemblyNote, 120, ""),
+      imageUrl: sanitizeCustomBoxImageUrl(obj.imageUrl),
+      imagePublicId: clipText(obj.imagePublicId, 240, ""),
+      enabled: obj.enabled !== false,
+    });
+  }
+  return ensureUniqueIds(items, "fefco");
+}
+
+export function cloneDefaultCustomBoxesConfig(): CustomBoxesConfig {
+  return {
+    version: CUSTOM_BOXES_CONFIG_VERSION,
+    general: { ...DEFAULT_CUSTOM_BOXES_CONFIG.general },
+    sizes: DEFAULT_CUSTOM_BOXES_CONFIG.sizes.map((s) => ({ ...s })),
+    cardboards: DEFAULT_CUSTOM_BOXES_CONFIG.cardboards.map((c) => ({ ...c })),
+    fefcoTypes: DEFAULT_CUSTOM_BOXES_CONFIG.fefcoTypes.map((f) => ({ ...f })),
+  };
+}
+
+export function sanitizeCustomBoxesConfig(raw: unknown): CustomBoxesConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return cloneDefaultCustomBoxesConfig();
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    version: CUSTOM_BOXES_CONFIG_VERSION,
+    general: sanitizeGeneral(obj.general),
+    sizes: sanitizeSizes(obj.sizes),
+    cardboards: sanitizeCardboards(obj.cardboards),
+    fefcoTypes: sanitizeFefcoTypes(obj.fefcoTypes),
+  };
+}
+
+export function parseCustomBoxesConfig(raw: string | null | undefined): CustomBoxesConfig {
+  if (!raw || typeof raw !== "string") return cloneDefaultCustomBoxesConfig();
+  try {
+    const parsed = JSON.parse(raw);
+    return sanitizeCustomBoxesConfig(parsed);
+  } catch {
+    return cloneDefaultCustomBoxesConfig();
+  }
+}
+
+export interface CustomBoxOrderDraft {
+  fefcoCode: string;
+  fefcoName: string;
+  sizeText: string;
+  isCustomSize: boolean;
+  cardboardCode: string;
+  cardboardName: string;
+  quantity: number;
+  sampleAcknowledged: boolean;
+  userComment: string;
+  leadTimeQtyBase: number;
+  leadTimeNormalDays: number;
+  leadTimeBusyDays: number;
+}
+
+/**
+ * Формирует компактные и читаемые для менеджера поля `productInfo`, `quantity`, `comment`
+ * под существующий POST /api/orders (type: "inquiry").
+ */
+export function buildCustomBoxOrderPayload(draft: CustomBoxOrderDraft): {
+  productInfo: string;
+  quantity: number;
+  comment: string;
+} {
+  const qty = Math.min(100_000, Math.max(1, Math.round(Number(draft.quantity) || 1)));
+  const productInfo = `Самосборный короб FEFCO ${draft.fefcoCode} | ${draft.sizeText} | ${draft.cardboardCode}`.slice(
+    0,
+    300
+  );
+
+  const lines: string[] = [
+    "Заявка на изготовление самосборных коробов на заказ",
+    `Конструкция: FEFCO ${draft.fefcoCode}${draft.fefcoName ? ` — ${draft.fefcoName}` : ""}`,
+    `Размер: ${draft.sizeText}${draft.isCustomSize ? " (свой размер)" : " (стандартный пресет)"}`,
+    `Тип картона: ${draft.cardboardCode}${draft.cardboardName ? ` — ${draft.cardboardName}` : ""}`,
+    `Тираж: ${qty} шт.`,
+    "Цена: рассчитывается по заявке",
+    `Сроки: ${draft.leadTimeQtyBase} шт. — до ${draft.leadTimeNormalDays} дн. (при большой загрузке до ${draft.leadTimeBusyDays} дн.)`,
+    `Согласование образца: ${draft.sampleAcknowledged ? "подтверждено клиентом (запуск только после утверждения образца)" : "не подтверждено"}`,
+  ];
+
+  const extra = draft.userComment.trim();
+  if (extra) {
+    lines.push("", `Комментарий клиента: ${extra}`);
+  }
+
+  return {
+    productInfo,
+    quantity: qty,
+    comment: lines.join("\n").slice(0, 2000),
+  };
+}
+
+/** Проверяет, подходит ли цвет картона под светлую плашку (белый). */
+export function isLightCardboardColor(color: string): boolean {
+  const normalized = color.trim().toLowerCase();
+  return normalized.includes("бел") || normalized.includes("white") || normalized.includes("светл");
+}

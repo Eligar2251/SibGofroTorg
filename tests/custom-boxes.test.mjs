@@ -1,0 +1,174 @@
+// =========================================================
+// FILE: tests/custom-boxes.test.mjs
+// Проверки конфигурации и навигации закрытой страницы
+// «Изготовление самосборных коробов на заказ».
+// =========================================================
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildCustomBoxOrderPayload,
+  cloneDefaultCustomBoxesConfig,
+  CUSTOM_BOXES_MAX_ITEMS,
+  CUSTOM_BOXES_PUBLIC_PATH,
+  DEFAULT_CUSTOM_BOXES_CONFIG,
+  isLightCardboardColor,
+  parseCustomBoxesConfig,
+  sanitizeCustomBoxImageUrl,
+  sanitizeCustomBoxesConfig,
+} from "../src/lib/custom-boxes.ts";
+import {
+  ADMIN_NAV_CATALOG,
+  ADMIN_NAV_DEFAULT_GROUP,
+  ADMIN_NAV_LAYOUT_VERSION,
+  presetNavLayout,
+  sanitizeNavLayout,
+} from "../src/lib/admin-nav.ts";
+import { canAccessAdminApi, canAccessAdminPage } from "../src/lib/admin-rbac.ts";
+
+const ALL_NAV_IDS = ADMIN_NAV_CATALOG.map((item) => item.id);
+
+test("дефолтная конфигурация содержит все обязательные условия из ТЗ", () => {
+  const cfg = DEFAULT_CUSTOM_BOXES_CONFIG;
+  assert.equal(CUSTOM_BOXES_PUBLIC_PATH, "/samosbornye-korobki-na-zakaz");
+  assert.equal(cfg.general.minQty, 500);
+  assert.equal(cfg.general.leadTimeQtyBase, 1000);
+  assert.equal(cfg.general.leadTimeNormalDays, 2);
+  assert.equal(cfg.general.leadTimeBusyDays, 5);
+  assert.match(cfg.general.priceNote, /заявк/i);
+  assert.match(cfg.general.samplePolicyText, /образец/i);
+  assert.match(cfg.general.samplePolicyText, /ответственност/i);
+  assert.ok(cfg.fefcoTypes.length >= 4);
+  assert.ok(cfg.cardboards.length >= 4);
+  assert.ok(cfg.sizes.length >= 4);
+  assert.equal(cfg.general.allowCustomSize, true);
+});
+
+test("parseCustomBoxesConfig безопасно падает на дефолт при пустом или битом JSON", () => {
+  assert.deepEqual(parseCustomBoxesConfig(null), cloneDefaultCustomBoxesConfig());
+  assert.deepEqual(parseCustomBoxesConfig(""), cloneDefaultCustomBoxesConfig());
+  assert.deepEqual(parseCustomBoxesConfig("{broken"), cloneDefaultCustomBoxesConfig());
+});
+
+test("sanitizeCustomBoxImageUrl разрешает локальные пути и http/https, блокирует javascript:/data:", () => {
+  assert.equal(sanitizeCustomBoxImageUrl("/images/fefco/fefco-0427.jpg"), "/images/fefco/fefco-0427.jpg");
+  assert.equal(sanitizeCustomBoxImageUrl("https://res.cloudinary.com/demo/box.webp"), "https://res.cloudinary.com/demo/box.webp");
+  assert.equal(sanitizeCustomBoxImageUrl("//evil.example/a.png"), "");
+  assert.equal(sanitizeCustomBoxImageUrl("javascript:alert(1)"), "");
+  assert.equal(sanitizeCustomBoxImageUrl("data:text/html,hi"), "");
+});
+
+test("sanitizeCustomBoxesConfig ограничивает сроки, тираж, дубли ID и длину массивов", () => {
+  const manySizes = Array.from({ length: CUSTOM_BOXES_MAX_ITEMS + 10 }, (_, i) => ({
+    id: "dup",
+    lengthMm: 200 + i,
+    widthMm: 150,
+    heightMm: 80,
+    label: "",
+    description: "ok",
+    enabled: true,
+  }));
+
+  const cleaned = sanitizeCustomBoxesConfig({
+    general: {
+      minQty: -50,
+      leadTimeQtyBase: 0,
+      leadTimeNormalDays: 6,
+      leadTimeBusyDays: 2, // меньше обычного — должен подняться до 6
+      allowCustomSize: false,
+    },
+    sizes: manySizes,
+    cardboards: [
+      { id: "c1", code: "Т-23 Е", name: "Бурый", enabled: true },
+      { id: "c1", code: "Т-24 В", name: "Белый", enabled: false },
+    ],
+    fefcoTypes: [
+      {
+        id: "f1",
+        code: "0427",
+        name: "С ушками",
+        imageUrl: "javascript:bad()",
+        enabled: true,
+      },
+    ],
+  });
+
+  assert.equal(cleaned.general.minQty, 500);
+  assert.equal(cleaned.general.leadTimeQtyBase, 1000);
+  assert.equal(cleaned.general.leadTimeNormalDays, 6);
+  assert.equal(cleaned.general.leadTimeBusyDays, 6);
+  assert.equal(cleaned.general.allowCustomSize, false);
+  assert.equal(cleaned.sizes.length, CUSTOM_BOXES_MAX_ITEMS);
+  assert.equal(new Set(cleaned.sizes.map((s) => s.id)).size, CUSTOM_BOXES_MAX_ITEMS);
+  assert.equal(cleaned.cardboards.length, 2);
+  assert.notEqual(cleaned.cardboards[0].id, cleaned.cardboards[1].id);
+  assert.equal(cleaned.cardboards[1].enabled, false);
+  assert.equal(cleaned.fefcoTypes[0].imageUrl, "");
+});
+
+test("buildCustomBoxOrderPayload формирует структурированный запрос в пределах лимитов API", () => {
+  const payload = buildCustomBoxOrderPayload({
+    fefcoCode: "0427",
+    fefcoName: "Самосборный с крышкой",
+    sizeText: "240 × 180 × 70 мм",
+    isCustomSize: true,
+    cardboardCode: "Т-23 Е",
+    cardboardName: "Микрогофрокартон бурый",
+    quantity: 1200,
+    sampleAcknowledged: true,
+    userComment: "Нужна печать логотипа в 1 цвет",
+    leadTimeQtyBase: 1000,
+    leadTimeNormalDays: 2,
+    leadTimeBusyDays: 5,
+  });
+
+  assert.equal(payload.quantity, 1200);
+  assert.ok(payload.productInfo.length <= 300);
+  assert.ok(payload.comment.length <= 2000);
+  assert.match(payload.productInfo, /FEFCO 0427/);
+  assert.match(payload.productInfo, /240 × 180 × 70 мм/);
+  assert.match(payload.productInfo, /Т-23 Е/);
+  assert.match(payload.comment, /свой размер/);
+  assert.match(payload.comment, /подтверждено клиентом/);
+  assert.match(payload.comment, /печать логотипа/);
+});
+
+test("isLightCardboardColor распознаёт белый и светлый картон", () => {
+  assert.equal(isLightCardboardColor("Белый"), true);
+  assert.equal(isLightCardboardColor("светлый лайнер"), true);
+  assert.equal(isLightCardboardColor("Бурый"), false);
+});
+
+test("вкладка custom-boxes зарегистрирована в группе g_tools и доступна owner/admin/manager", () => {
+  const item = ADMIN_NAV_CATALOG.find((n) => n.id === "custom-boxes");
+  assert.ok(item);
+  assert.equal(item.suffix, "/custom-boxes");
+  assert.equal(ADMIN_NAV_DEFAULT_GROUP["custom-boxes"], "g_tools");
+
+  const preset = presetNavLayout(ALL_NAV_IDS);
+  const tools = preset.groups.find((g) => g.id === "g_tools");
+  assert.ok(tools?.itemIds.includes("custom-boxes"));
+
+  const stored = {
+    version: ADMIN_NAV_LAYOUT_VERSION,
+    order: [{ type: "group", id: "g_tools" }],
+    groups: [
+      { id: "g_tools", label: "Инструменты", icon: "wrench", itemIds: ["box-finder"] },
+    ],
+    icons: {},
+    labels: {},
+  };
+  const updated = sanitizeNavLayout(stored, ALL_NAV_IDS);
+  const updatedTools = updated?.groups.find((g) => g.id === "g_tools");
+  assert.ok(updatedTools?.itemIds.includes("custom-boxes"));
+
+  assert.equal(canAccessAdminPage("owner", "/sec/custom-boxes", "sec"), true);
+  assert.equal(canAccessAdminPage("admin", "/sec/custom-boxes", "sec"), true);
+  assert.equal(canAccessAdminPage("manager", "/sec/custom-boxes", "sec"), true);
+  assert.equal(canAccessAdminPage("lawyer", "/sec/custom-boxes", "sec"), false);
+  assert.equal(canAccessAdminPage("wastepaper", "/sec/custom-boxes", "sec"), false);
+
+  assert.equal(canAccessAdminApi("manager", "/api/admin/custom-boxes", "PUT"), true);
+  assert.equal(canAccessAdminApi("lawyer", "/api/admin/custom-boxes", "GET"), false);
+});

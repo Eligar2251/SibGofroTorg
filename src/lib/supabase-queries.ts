@@ -70,6 +70,12 @@ import {
   PHOTO_TEMPLATES_SETTING_KEY,
   type SavedPhotoTemplate,
 } from "./photo-template";
+import {
+  CUSTOM_BOXES_SETTING_KEY,
+  parseCustomBoxesConfig,
+  sanitizeCustomBoxesConfig,
+  type CustomBoxesConfig,
+} from "./custom-boxes";
 
 export const FEATURED_PRODUCTS_ORDER_SETTING_KEY = "featured_products_order";
 
@@ -2065,6 +2071,23 @@ export async function savePhotoTemplates(
       templates.slice(0, PHOTO_TEMPLATES_LIMIT)
     ),
   });
+}
+
+// ─── Настройки закрытой страницы «Самосборные коробы» ──────
+
+export async function getCustomBoxesConfig(): Promise<CustomBoxesConfig> {
+  const settings = await getSettings().catch(() => ({} as Record<string, string>));
+  return parseCustomBoxesConfig(settings[CUSTOM_BOXES_SETTING_KEY]);
+}
+
+export async function saveCustomBoxesConfig(
+  raw: CustomBoxesConfig
+): Promise<CustomBoxesConfig> {
+  const clean = sanitizeCustomBoxesConfig(raw);
+  await updateSettings({
+    [CUSTOM_BOXES_SETTING_KEY]: JSON.stringify(clean),
+  });
+  return clean;
 }
 
 export async function updateSettings(data: Record<string, string>): Promise<void> {

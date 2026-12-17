@@ -1,0 +1,1098 @@
+"use client";
+
+// =========================================================
+// FILE: src/components/admin/CustomBoxesAdminClient.tsx
+// Гибкий редактор закрытой страницы «Самосборные коробы на заказ»:
+// общие условия/сроки/согласование образца, конструкции FEFCO с
+// картинками примеров, типы картона и пресеты размеров.
+// =========================================================
+
+import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Layers,
+  Loader2,
+  PackageOpen,
+  Plus,
+  RotateCcw,
+  Ruler,
+  Save,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+  AlertCircle,
+} from "lucide-react";
+import {
+  cloneDefaultCustomBoxesConfig,
+  createCustomBoxItemId,
+  CUSTOM_BOXES_PUBLIC_PATH,
+  type CustomBoxCardboardOption,
+  type CustomBoxFefcoOption,
+  type CustomBoxSizeOption,
+  type CustomBoxesConfig,
+} from "@/lib/custom-boxes";
+import { toSameOriginMediaUrl } from "@/lib/media";
+import { FefcoFallbackDiagram } from "@/components/custom-boxes/FefcoFallbackDiagram";
+import "./custom-boxes-admin.css";
+
+type EditorTab = "general" | "fefco" | "cardboards" | "sizes";
+
+function moveItem<T>(list: T[], index: number, delta: -1 | 1): T[] {
+  const next = [...list];
+  const target = index + delta;
+  if (target < 0 || target >= next.length) return next;
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+export function CustomBoxesAdminClient({
+  initialConfig,
+}: {
+  initialConfig: CustomBoxesConfig;
+}) {
+  const [config, setConfig] = useState<CustomBoxesConfig>(initialConfig);
+  const [tab, setTab] = useState<EditorTab>("general");
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+
+  async function handleUploadFefcoImage(item: CustomBoxFefcoOption, file: File | null) {
+    if (!file) return;
+    setUploadingId(item.id);
+    setStatus(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/admin/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !(data as { url?: string }).url) {
+        throw new Error((data as { error?: string }).error || "Не удалось загрузить изображение");
+      }
+      const nextUrl = toSameOriginMediaUrl((data as { url: string }).url);
+      const nextPublicId = String((data as { publicId?: string }).publicId || "");
+      updateFefco(item.id, { imageUrl: nextUrl, imagePublicId: nextPublicId });
+    } catch (err) {
+      setStatus({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Ошибка загрузки картинки",
+      });
+    } finally {
+      setUploadingId(null);
+    }
+  }
+
+  async function handleClearFefcoImage(item: CustomBoxFefcoOption) {
+    if (item.imagePublicId) {
+      try {
+        await fetch("/api/admin/upload", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ publicId: item.imagePublicId }),
+        });
+      } catch {
+        /* ignore cleanup error */
+      }
+    }
+    updateFefco(item.id, { imageUrl: "", imagePublicId: "" });
+  }
+
+  function updateConfig(updater: (prev: CustomBoxesConfig) => CustomBoxesConfig) {
+    setConfig((prev) => updater(prev));
+    setDirty(true);
+    setStatus(null);
+  }
+
+  function updateGeneral<K extends keyof CustomBoxesConfig["general"]>(
+    key: K,
+    value: CustomBoxesConfig["general"][K]
+  ) {
+    updateConfig((prev) => ({
+      ...prev,
+      general: {
+        ...prev.general,
+        [key]: value,
+      },
+    }));
+  }
+
+  function updateFefco(id: string, patch: Partial<CustomBoxFefcoOption>) {
+    updateConfig((prev) => ({
+      ...prev,
+      fefcoTypes: prev.fefcoTypes.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      ),
+    }));
+  }
+
+  function addFefco() {
+    const newItem: CustomBoxFefcoOption = {
+      id: createCustomBoxItemId("fefco"),
+      code: "0436",
+      name: "Новая конструкция FEFCO",
+      description: "",
+      bestFor: "",
+      assemblyNote: "",
+      imageUrl: "",
+      imagePublicId: "",
+      enabled: true,
+    };
+    updateConfig((prev) => ({
+      ...prev,
+      fefcoTypes: [...prev.fefcoTypes, newItem],
+    }));
+  }
+
+  function updateCardboard(id: string, patch: Partial<CustomBoxCardboardOption>) {
+    updateConfig((prev) => ({
+      ...prev,
+      cardboards: prev.cardboards.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      ),
+    }));
+  }
+
+  function addCardboard() {
+    const newItem: CustomBoxCardboardOption = {
+      id: createCustomBoxItemId("cb"),
+      code: "Т-23 В",
+      name: "Новый тип картона",
+      flute: "B",
+      layers: "3 слоя",
+      color: "Бурый",
+      badge: "",
+      description: "",
+      enabled: true,
+    };
+    updateConfig((prev) => ({
+      ...prev,
+      cardboards: [...prev.cardboards, newItem],
+    }));
+  }
+
+  function updateSize(id: string, patch: Partial<CustomBoxSizeOption>) {
+    updateConfig((prev) => ({
+      ...prev,
+      sizes: prev.sizes.map((item) => {
+        if (item.id !== id) return item;
+        const merged = { ...item, ...patch };
+        if (
+          (patch.lengthMm !== undefined ||
+            patch.widthMm !== undefined ||
+            patch.heightMm !== undefined) &&
+          patch.label === undefined
+        ) {
+          const oldAuto = `${item.lengthMm} × ${item.widthMm} × ${item.heightMm} мм`;
+          if (!item.label || item.label === oldAuto) {
+            merged.label = `${merged.lengthMm} × ${merged.widthMm} × ${merged.heightMm} мм`;
+          }
+        }
+        return merged;
+      }),
+    }));
+  }
+
+  function addSize() {
+    const newItem: CustomBoxSizeOption = {
+      id: createCustomBoxItemId("size"),
+      label: "300 × 200 × 100 мм",
+      lengthMm: 300,
+      widthMm: 200,
+      heightMm: 100,
+      description: "",
+      enabled: true,
+    };
+    updateConfig((prev) => ({
+      ...prev,
+      sizes: [...prev.sizes, newItem],
+    }));
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    setStatus(null);
+    try {
+      const res = await fetch("/api/admin/custom-boxes", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          (body as Record<string, string>).error || "Ошибка сохранения"
+        );
+      }
+      if ((body as { config?: CustomBoxesConfig }).config) {
+        setConfig((body as { config: CustomBoxesConfig }).config);
+      }
+      setDirty(false);
+      setStatus({
+        kind: "ok",
+        text: "Изменения сохранены и сразу применены на странице.",
+      });
+    } catch (err) {
+      setStatus({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Не удалось сохранить настройки",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleResetDefaults() {
+    if (
+      !window.confirm(
+        "Сбросить все тексты, размеры, типы картона и FEFCO к значениям по умолчанию? Сохранить изменения нужно кнопкой «Сохранить»."
+      )
+    ) {
+      return;
+    }
+    updateConfig(() => cloneDefaultCustomBoxesConfig());
+  }
+
+  async function handleCopyLink() {
+    const fullUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}${CUSTOM_BOXES_PUBLIC_PATH}`
+        : CUSTOM_BOXES_PUBLIC_PATH;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt("Скопируйте прямую ссылку на страницу:", fullUrl);
+    }
+  }
+
+  return (
+    <div className="cbxa-page">
+      {/* ── ШАПКА ──────────────────────────────────────────── */}
+      <div className="cbxa-header">
+        <div>
+          <h1 className="cbxa-title">Самосборные коробы на заказ</h1>
+          <p className="cbxa-subtitle">
+            Закрытая страница (не выведена в меню, каталог и sitemap). Заявки
+            приходят в общий раздел «Заявки» с параметрами FEFCO, размером,
+            типом картона, тиражом и подтверждением образца.
+          </p>
+          <div className="cbxa-link-bar">
+            <span className="cbxa-link-pill">{CUSTOM_BOXES_PUBLIC_PATH}</span>
+            <button type="button" className="cbxa-btn" onClick={handleCopyLink}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? "Скопировано" : "Скопировать ссылку"}
+            </button>
+            <a
+              href={CUSTOM_BOXES_PUBLIC_PATH}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="cbxa-btn"
+            >
+              <ExternalLink size={14} /> Открыть страницу
+            </a>
+          </div>
+        </div>
+
+        <div className="cbxa-actions">
+          {dirty && <span className="cbxa-dirty">Есть несохранённые правки</span>}
+          <button
+            type="button"
+            className="cbxa-btn"
+            onClick={handleResetDefaults}
+            disabled={saving}
+          >
+            <RotateCcw size={14} /> По умолчанию
+          </button>
+          <button
+            type="button"
+            className="cbxa-btn cbxa-btn--primary"
+            onClick={handleSave}
+            disabled={saving}
+          >
+            {saving ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Save size={15} />
+            )}
+            {saving ? "Сохраняем..." : "Сохранить"}
+          </button>
+        </div>
+      </div>
+
+      {status && (
+        <div
+          className={`cbxa-status ${
+            status.kind === "ok" ? "cbxa-status--ok" : "cbxa-status--err"
+          }`}
+          role="status"
+        >
+          {status.kind === "ok" ? (
+            <CheckCircle2 size={16} />
+          ) : (
+            <AlertCircle size={16} />
+          )}
+          {status.text}
+        </div>
+      )}
+
+      {/* ── ВКЛАДКИ ────────────────────────────────────────── */}
+      <div className="cbxa-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "general"}
+          className={`cbxa-tab${tab === "general" ? " is-active" : ""}`}
+          onClick={() => setTab("general")}
+        >
+          <SlidersHorizontal size={15} /> Основные условия
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "fefco"}
+          className={`cbxa-tab${tab === "fefco" ? " is-active" : ""}`}
+          onClick={() => setTab("fefco")}
+        >
+          <PackageOpen size={15} /> Конструкции FEFCO
+          <span className="cbxa-tab__count">{config.fefcoTypes.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "cardboards"}
+          className={`cbxa-tab${tab === "cardboards" ? " is-active" : ""}`}
+          onClick={() => setTab("cardboards")}
+        >
+          <Layers size={15} /> Типы картона
+          <span className="cbxa-tab__count">{config.cardboards.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "sizes"}
+          className={`cbxa-tab${tab === "sizes" ? " is-active" : ""}`}
+          onClick={() => setTab("sizes")}
+        >
+          <Ruler size={15} /> Размеры коробов
+          <span className="cbxa-tab__count">{config.sizes.length}</span>
+        </button>
+      </div>
+
+      {/* ── TAB: ОСНОВНЫЕ УСЛОВИЯ ──────────────────────────── */}
+      {tab === "general" && (
+        <div className="cbxa-panel">
+          <div className="cbxa-panel__head">
+            <h2 className="cbxa-panel__title">Заголовки, тираж, сроки и образец</h2>
+          </div>
+
+          <div className="cbxa-grid-2">
+            <div className="cbxa-field">
+              <label>Заголовок страницы</label>
+              <input
+                className="cbxa-input"
+                value={config.general.pageTitle}
+                onChange={(e) => updateGeneral("pageTitle", e.target.value)}
+              />
+            </div>
+            <div className="cbxa-field">
+              <label>Подпись о цене</label>
+              <input
+                className="cbxa-input"
+                value={config.general.priceNote}
+                onChange={(e) => updateGeneral("priceNote", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="cbxa-field">
+            <label>Подзаголовок в первом экране</label>
+            <textarea
+              className="cbxa-textarea"
+              value={config.general.heroSubtitle}
+              onChange={(e) => updateGeneral("heroSubtitle", e.target.value)}
+            />
+          </div>
+
+          <div className="cbxa-grid-3">
+            <div className="cbxa-field">
+              <label>Минимальный тираж (шт.)</label>
+              <input
+                className="cbxa-input"
+                type="number"
+                min={1}
+                max={100000}
+                value={config.general.minQty}
+                onChange={(e) =>
+                  updateGeneral("minQty", Math.max(1, Number(e.target.value) || 1))
+                }
+              />
+            </div>
+            <div className="cbxa-field">
+              <label>Базовый объём для срока (шт.)</label>
+              <input
+                className="cbxa-input"
+                type="number"
+                min={1}
+                max={100000}
+                value={config.general.leadTimeQtyBase}
+                onChange={(e) =>
+                  updateGeneral(
+                    "leadTimeQtyBase",
+                    Math.max(1, Number(e.target.value) || 1)
+                  )
+                }
+              />
+            </div>
+            <div className="cbxa-grid-2" style={{ gap: 10 }}>
+              <div className="cbxa-field">
+                <label>Обычно (дн.)</label>
+                <input
+                  className="cbxa-input"
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={config.general.leadTimeNormalDays}
+                  onChange={(e) =>
+                    updateGeneral(
+                      "leadTimeNormalDays",
+                      Math.max(1, Number(e.target.value) || 1)
+                    )
+                  }
+                />
+              </div>
+              <div className="cbxa-field">
+                <label>При загрузке (дн.)</label>
+                <input
+                  className="cbxa-input"
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={config.general.leadTimeBusyDays}
+                  onChange={(e) =>
+                    updateGeneral(
+                      "leadTimeBusyDays",
+                      Math.max(1, Number(e.target.value) || 1)
+                    )
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="cbxa-field">
+            <label>Текст блока сроков</label>
+            <textarea
+              className="cbxa-textarea"
+              value={config.general.leadTimeNote}
+              onChange={(e) => updateGeneral("leadTimeNote", e.target.value)}
+            />
+          </div>
+
+          <div className="cbxa-field">
+            <label>Заголовок предупреждения об образце</label>
+            <input
+              className="cbxa-input"
+              value={config.general.samplePolicyTitle}
+              onChange={(e) => updateGeneral("samplePolicyTitle", e.target.value)}
+            />
+          </div>
+
+          <div className="cbxa-field">
+            <label>Полный текст условия об образце</label>
+            <textarea
+              className="cbxa-textarea"
+              value={config.general.samplePolicyText}
+              onChange={(e) => updateGeneral("samplePolicyText", e.target.value)}
+            />
+          </div>
+
+          <div className="cbxa-field">
+            <label>Текст обязательного чекбокса перед отправкой заявки</label>
+            <input
+              className="cbxa-input"
+              value={config.general.sampleCheckboxLabel}
+              onChange={(e) =>
+                updateGeneral("sampleCheckboxLabel", e.target.value)
+              }
+            />
+          </div>
+
+          <div className="cbxa-field">
+            <label>Примечание под кнопкой отправки</label>
+            <input
+              className="cbxa-input"
+              value={config.general.contactNote}
+              onChange={(e) => updateGeneral("contactNote", e.target.value)}
+            />
+          </div>
+
+          <div className="cbxa-disclaimer-preview">
+            <strong>{config.general.samplePolicyTitle}</strong>
+            {config.general.samplePolicyText}
+          </div>
+        </div>
+      )}
+
+      {/* ── TAB: FEFCO ─────────────────────────────────────── */}
+      {tab === "fefco" && (
+        <div className="cbxa-panel">
+          <div className="cbxa-panel__head">
+            <h2 className="cbxa-panel__title">Конструкции по каталогу FEFCO</h2>
+            <button type="button" className="cbxa-btn cbxa-btn--primary" onClick={addFefco}>
+              <Plus size={15} /> Добавить конструкцию
+            </button>
+          </div>
+
+          <div className="cbxa-item-list">
+            {config.fefcoTypes.map((item, idx) => {
+              const previewUrl = toSameOriginMediaUrl(item.imageUrl);
+              return (
+                <div
+                  key={item.id}
+                  className={`cbxa-item${item.enabled ? "" : " is-disabled"}`}
+                >
+                  <div className="cbxa-item__bar">
+                    <span className="cbxa-item__label">
+                      FEFCO {item.code || "—"} · {item.name || "Без названия"}
+                    </span>
+                    <div className="cbxa-item__controls">
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, cursor: "pointer", marginRight: 6 }}>
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) =>
+                            updateFefco(item.id, { enabled: e.target.checked })
+                          }
+                        />
+                        Показывать
+                      </label>
+                      <button
+                        type="button"
+                        className="cbxa-btn cbxa-btn--icon"
+                        disabled={idx === 0}
+                        aria-label="Выше"
+                        onClick={() =>
+                          updateConfig((prev) => ({
+                            ...prev,
+                            fefcoTypes: moveItem(prev.fefcoTypes, idx, -1),
+                          }))
+                        }
+                      >
+                        <ArrowUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="cbxa-btn cbxa-btn--icon"
+                        disabled={idx === config.fefcoTypes.length - 1}
+                        aria-label="Ниже"
+                        onClick={() =>
+                          updateConfig((prev) => ({
+                            ...prev,
+                            fefcoTypes: moveItem(prev.fefcoTypes, idx, 1),
+                          }))
+                        }
+                      >
+                        <ArrowDown size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="cbxa-btn cbxa-btn--icon cbxa-btn--danger"
+                        aria-label="Удалить"
+                        onClick={() =>
+                          updateConfig((prev) => ({
+                            ...prev,
+                            fefcoTypes: prev.fefcoTypes.filter((f) => f.id !== item.id),
+                          }))
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="cbxa-fefco-layout">
+                    <div>
+                      <div className="cbxa-preview-box">
+                        {previewUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={previewUrl} alt={`FEFCO ${item.code}`} />
+                        ) : (
+                          <FefcoFallbackDiagram code={item.code || "FEFCO"} />
+                        )}
+                      </div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <label
+                          className="cbxa-btn"
+                          style={{
+                            flex: 1,
+                            justifyContent: "center",
+                            opacity: uploadingId === item.id ? 0.65 : 1,
+                            pointerEvents: uploadingId === item.id ? "none" : "auto",
+                          }}
+                        >
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] ?? null;
+                              void handleUploadFefcoImage(item, file);
+                              e.target.value = "";
+                            }}
+                          />
+                          {uploadingId === item.id ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Upload size={14} />
+                          )}
+                          {uploadingId === item.id ? "Загрузка..." : "Загрузить фото"}
+                        </label>
+                        {item.imageUrl && (
+                          <button
+                            type="button"
+                            className="cbxa-btn cbxa-btn--icon cbxa-btn--danger"
+                            aria-label="Убрать фото"
+                            title="Убрать фото"
+                            onClick={() => void handleClearFefcoImage(item)}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                      <div className="cbxa-grid-2">
+                        <div className="cbxa-field">
+                          <label>Код FEFCO</label>
+                          <input
+                            className="cbxa-input"
+                            placeholder="0427"
+                            value={item.code}
+                            onChange={(e) =>
+                              updateFefco(item.id, { code: e.target.value })
+                            }
+                          />
+                        </div>
+                        <div className="cbxa-field">
+                          <label>Название конструкции</label>
+                          <input
+                            className="cbxa-input"
+                            value={item.name}
+                            onChange={(e) =>
+                              updateFefco(item.id, { name: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="cbxa-field">
+                        <label>Описание</label>
+                        <textarea
+                          className="cbxa-textarea"
+                          value={item.description}
+                          onChange={(e) =>
+                            updateFefco(item.id, { description: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="cbxa-grid-2">
+                        <div className="cbxa-field">
+                          <label>Подходит для</label>
+                          <input
+                            className="cbxa-input"
+                            placeholder="Косметика, подарки, доставка"
+                            value={item.bestFor}
+                            onChange={(e) =>
+                              updateFefco(item.id, { bestFor: e.target.value })
+                            }
+                          />
+                        </div>
+                        <div className="cbxa-field">
+                          <label>Короткая особенность</label>
+                          <input
+                            className="cbxa-input"
+                            placeholder="Сборка без клея и скотча"
+                            value={item.assemblyNote}
+                            onChange={(e) =>
+                              updateFefco(item.id, {
+                                assemblyNote: e.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="cbxa-field">
+                        <label>Прямой URL картинки примера (опционально, если без загрузки)</label>
+                        <input
+                          className="cbxa-input"
+                          placeholder="/images/fefco/fefco-0427.jpg или https://..."
+                          value={item.imageUrl}
+                          onChange={(e) =>
+                            updateFefco(item.id, {
+                              imageUrl: e.target.value,
+                              imagePublicId: "",
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ── TAB: ТИПЫ КАРТОНА ──────────────────────────────── */}
+      {tab === "cardboards" && (
+        <div className="cbxa-panel">
+          <div className="cbxa-panel__head">
+            <h2 className="cbxa-panel__title">Типы и марки гофрокартона</h2>
+            <button
+              type="button"
+              className="cbxa-btn cbxa-btn--primary"
+              onClick={addCardboard}
+            >
+              <Plus size={15} /> Добавить картон
+            </button>
+          </div>
+
+          <div className="cbxa-item-list">
+            {config.cardboards.map((item, idx) => (
+              <div
+                key={item.id}
+                className={`cbxa-item${item.enabled ? "" : " is-disabled"}`}
+              >
+                <div className="cbxa-item__bar">
+                  <span className="cbxa-item__label">
+                    {item.code || "Марка"} — {item.name || "Без названия"}
+                  </span>
+                  <div className="cbxa-item__controls">
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, cursor: "pointer", marginRight: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={item.enabled}
+                        onChange={(e) =>
+                          updateCardboard(item.id, { enabled: e.target.checked })
+                        }
+                      />
+                      Показывать
+                    </label>
+                    <button
+                      type="button"
+                      className="cbxa-btn cbxa-btn--icon"
+                      disabled={idx === 0}
+                      aria-label="Выше"
+                      onClick={() =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          cardboards: moveItem(prev.cardboards, idx, -1),
+                        }))
+                      }
+                    >
+                      <ArrowUp size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cbxa-btn cbxa-btn--icon"
+                      disabled={idx === config.cardboards.length - 1}
+                      aria-label="Ниже"
+                      onClick={() =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          cardboards: moveItem(prev.cardboards, idx, 1),
+                        }))
+                      }
+                    >
+                      <ArrowDown size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cbxa-btn cbxa-btn--icon cbxa-btn--danger"
+                      aria-label="Удалить"
+                      onClick={() =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          cardboards: prev.cardboards.filter((c) => c.id !== item.id),
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="cbxa-grid-3">
+                  <div className="cbxa-field">
+                    <label>Код / марка</label>
+                    <input
+                      className="cbxa-input"
+                      placeholder="Т-23 Е"
+                      value={item.code}
+                      onChange={(e) =>
+                        updateCardboard(item.id, { code: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Название</label>
+                    <input
+                      className="cbxa-input"
+                      value={item.name}
+                      onChange={(e) =>
+                        updateCardboard(item.id, { name: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Бейдж (опционально)</label>
+                    <input
+                      className="cbxa-input"
+                      placeholder="Популярный"
+                      value={item.badge}
+                      onChange={(e) =>
+                        updateCardboard(item.id, { badge: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="cbxa-grid-3">
+                  <div className="cbxa-field">
+                    <label>Профиль (E, B, C, BC...)</label>
+                    <input
+                      className="cbxa-input"
+                      value={item.flute}
+                      onChange={(e) =>
+                        updateCardboard(item.id, { flute: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Слои / толщина</label>
+                    <input
+                      className="cbxa-input"
+                      placeholder="3 слоя (~1,5 мм)"
+                      value={item.layers}
+                      onChange={(e) =>
+                        updateCardboard(item.id, { layers: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Цвет (Бурый / Белый)</label>
+                    <input
+                      className="cbxa-input"
+                      value={item.color}
+                      onChange={(e) =>
+                        updateCardboard(item.id, { color: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="cbxa-field">
+                  <label>Описание</label>
+                  <textarea
+                    className="cbxa-textarea"
+                    value={item.description}
+                    onChange={(e) =>
+                      updateCardboard(item.id, { description: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── TAB: РАЗМЕРЫ ───────────────────────────────────── */}
+      {tab === "sizes" && (
+        <div className="cbxa-panel">
+          <div className="cbxa-panel__head">
+            <h2 className="cbxa-panel__title">Доступные размеры коробов</h2>
+            <button type="button" className="cbxa-btn cbxa-btn--primary" onClick={addSize}>
+              <Plus size={15} /> Добавить размер
+            </button>
+          </div>
+
+          <label className="cbxa-toggle-row">
+            <input
+              type="checkbox"
+              checked={config.general.allowCustomSize}
+              onChange={(e) => updateGeneral("allowCustomSize", e.target.checked)}
+            />
+            Разрешить клиенту вводить свой размер коробки (Д × Ш × В в мм)
+          </label>
+
+          {config.general.allowCustomSize && (
+            <div className="cbxa-field">
+              <label>Подсказка под полями своего размера</label>
+              <input
+                className="cbxa-input"
+                value={config.general.customSizeHint}
+                onChange={(e) => updateGeneral("customSizeHint", e.target.value)}
+              />
+            </div>
+          )}
+
+          <div className="cbxa-item-list">
+            {config.sizes.map((item, idx) => (
+              <div
+                key={item.id}
+                className={`cbxa-item${item.enabled ? "" : " is-disabled"}`}
+              >
+                <div className="cbxa-item__bar">
+                  <span className="cbxa-item__label">
+                    {item.label || `${item.lengthMm} × ${item.widthMm} × ${item.heightMm} мм`}
+                  </span>
+                  <div className="cbxa-item__controls">
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, cursor: "pointer", marginRight: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={item.enabled}
+                        onChange={(e) =>
+                          updateSize(item.id, { enabled: e.target.checked })
+                        }
+                      />
+                      Показывать
+                    </label>
+                    <button
+                      type="button"
+                      className="cbxa-btn cbxa-btn--icon"
+                      disabled={idx === 0}
+                      aria-label="Выше"
+                      onClick={() =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          sizes: moveItem(prev.sizes, idx, -1),
+                        }))
+                      }
+                    >
+                      <ArrowUp size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cbxa-btn cbxa-btn--icon"
+                      disabled={idx === config.sizes.length - 1}
+                      aria-label="Ниже"
+                      onClick={() =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          sizes: moveItem(prev.sizes, idx, 1),
+                        }))
+                      }
+                    >
+                      <ArrowDown size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cbxa-btn cbxa-btn--icon cbxa-btn--danger"
+                      aria-label="Удалить"
+                      onClick={() =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          sizes: prev.sizes.filter((s) => s.id !== item.id),
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="cbxa-grid-3">
+                  <div className="cbxa-field">
+                    <label>Длина (мм)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      min={10}
+                      max={3000}
+                      value={item.lengthMm}
+                      onChange={(e) =>
+                        updateSize(item.id, {
+                          lengthMm: Math.max(10, Number(e.target.value) || 10),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Ширина (мм)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      min={10}
+                      max={3000}
+                      value={item.widthMm}
+                      onChange={(e) =>
+                        updateSize(item.id, {
+                          widthMm: Math.max(10, Number(e.target.value) || 10),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Высота (мм)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      min={10}
+                      max={2000}
+                      value={item.heightMm}
+                      onChange={(e) =>
+                        updateSize(item.id, {
+                          heightMm: Math.max(10, Number(e.target.value) || 10),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="cbxa-grid-2">
+                  <div className="cbxa-field">
+                    <label>Отображаемая подпись</label>
+                    <input
+                      className="cbxa-input"
+                      value={item.label}
+                      onChange={(e) =>
+                        updateSize(item.id, { label: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Для чего подходит (подсказка)</label>
+                    <input
+                      className="cbxa-input"
+                      placeholder="Косметика, наборы, маркетплейсы"
+                      value={item.description}
+                      onChange={(e) =>
+                        updateSize(item.id, { description: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
