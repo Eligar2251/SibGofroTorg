@@ -844,12 +844,12 @@ export function PaymentForm({
                     borderRadius: 6,
                     fontSize: 12,
                     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                    color: "var(--ink)",
+                    color: "var(--adm-ink)",
                     border: "1px dashed var(--adm-border)",
                     lineHeight: 1.45,
                     wordBreak: "break-word",
                   }}>
-                    <div style={{ color: "var(--ink-light)", marginBottom: 4 }}>Предпросмотр как в Клиент-Банке:</div>
+                    <div style={{ color: "var(--adm-ink-muted)", marginBottom: 4 }}>Предпросмотр как в Клиент-Банке:</div>
                     <div>1: {purposePreview.main}</div>
                     <div>2: {purposePreview.sumLine}</div>
                     <div>3: {purposePreview.vatLine}</div>
@@ -1480,7 +1480,7 @@ export function PaymentControls({
                     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
                     border: "1px dashed var(--adm-border)", lineHeight: 1.45, wordBreak: "break-word",
                   }}>
-                    <div style={{ color: "var(--ink-light)", marginBottom: 4 }}>Предпросмотр:</div>
+                    <div style={{ color: "var(--adm-ink-muted)", marginBottom: 4 }}>Предпросмотр:</div>
                     <div>1: {editPurposePreview.main}</div>
                     <div>2: {editPurposePreview.sumLine}</div>
                     <div>3: {editPurposePreview.vatLine}</div>

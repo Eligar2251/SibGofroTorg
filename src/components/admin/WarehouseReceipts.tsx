@@ -714,7 +714,7 @@ export function ReceiptForm({
               <div className="wh-counterparty-details" style={{ marginBottom: 12 }}>
                 <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: "var(--adm-ink)" }}>
                   Банковские реквизиты поставщика <span style={{ color: "var(--adm-kraft)" }}>*</span>
-                  <span style={{ fontWeight: 400, fontSize: 11, color: "var(--ink-light)", marginLeft: 6 }}>
+                  <span style={{ fontWeight: 400, fontSize: 11, color: "var(--adm-ink-muted)", marginLeft: 6 }}>
                     (подставляются из карточки контрагента, нужны для выгрузки платёжки в Альфа-Банк)
                   </span>
                 </div>

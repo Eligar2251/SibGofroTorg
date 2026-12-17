@@ -44,5 +44,5 @@ export function PcWorkingLiveRunner({adminPath}:{adminPath:string}) {
     const timer=window.setInterval(()=>void tick(),5000),configTimer=window.setInterval(()=>void refresh(),30000);
     return ()=>{stopped=true;clearInterval(timer);clearInterval(configTimer);window.removeEventListener('sgt-pc-working-live',update)};
   },[]);
-  return error && isAdminDatabasePath(pathname,adminPath)?<div role="alert" style={{padding:10,background:'#fff4e5',color:'#762d0a'}}>Локальная копия ПК: {error}</div>:null;
+  return error && isAdminDatabasePath(pathname,adminPath)?<div role="alert" style={{padding:10,background:'var(--adm-ui-warning-bg)',color:'var(--adm-ui-warning)',borderBottom:'1px solid var(--adm-ui-warning-line)'}}>Локальная копия ПК: {error}</div>:null;
 }

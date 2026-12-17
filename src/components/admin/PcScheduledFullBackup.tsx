@@ -24,7 +24,7 @@ export function PcScheduledFullBackupRunner({ username, adminPath }: { username:
   }, [username]);
   const error = [scheduleError, liveError].filter(Boolean).join("; ");
   if (!error || !isAdminDatabasePath(pathname, adminPath)) return null;
-  return <div role="alert" style={{ padding: 10, background: "#fff4e5", color: "#762d0a" }}>Бэкап на ПК: {error}</div>;
+  return <div role="alert" style={{ padding: 10, background: "var(--adm-ui-warning-bg)", color: "var(--adm-ui-warning)", borderBottom: "1px solid var(--adm-ui-warning-line)" }}>Бэкап на ПК: {error}</div>;
 }
 
 export function PcScheduledFullBackupPanel({ username }: { username: string }) {

@@ -309,7 +309,7 @@ export function PromotionsManager({
               type="button"
               onClick={handleSeedDefaults}
               className="admin-btn admin-btn--secondary"
-              style={{ background: "var(--green-bg)", border: "1px solid var(--green-border)", color: "var(--green)" }}
+              style={{ background: "var(--adm-pine-pale)", border: "1px solid var(--adm-pine-line)", color: "var(--adm-pine)" }}
             >
               <Plus size={16} /> Заполнить демо-акциями (4 шт.)
             </button>

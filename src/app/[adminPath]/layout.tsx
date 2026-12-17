@@ -129,8 +129,8 @@ export default async function AdminLayout({
           role={session?.role ?? null}
           username={session?.username ?? ""}
         >
-          {pcLocalRoute().kind === "readonly" && <div role="status" style={{padding:12,background:"#fff4e5",color:"#762d0a",fontWeight:600}}>Локальная копия на этом ПК: только чтение. Данные могут быть устаревшими; изменения и синхронизация отключены.</div>}
-          {pcLocalRoute().kind === "error" && <div role="alert" style={{padding:12,background:"#fff4e5",color:"#762d0a"}}>Ошибка настроек локального сервера: доступ к БД остановлен.</div>}
+          {pcLocalRoute().kind === "readonly" && <div role="status" style={{padding:12,background:"var(--adm-ui-warning-bg)",color:"var(--adm-ui-warning)",borderBottom:"1px solid var(--adm-ui-warning-line)",fontWeight:600}}>Локальная копия на этом ПК: только чтение. Данные могут быть устаревшими; изменения и синхронизация отключены.</div>}
+          {pcLocalRoute().kind === "error" && <div role="alert" style={{padding:12,background:"var(--adm-ui-warning-bg)",color:"var(--adm-ui-warning)",borderBottom:"1px solid var(--adm-ui-warning-line)"}}>Ошибка настроек локального сервера: доступ к БД остановлен.</div>}
           {isPcLocalServer() && session?.role === "owner" && pcLocalRoute().kind === "remote" && <PcWorkingLiveRunner adminPath={ADMIN_PATH} />}
           <AdminShell
             adminPath={ADMIN_PATH}
