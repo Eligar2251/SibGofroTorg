@@ -29,24 +29,31 @@ export type CustomBoxPriceEstimate =
       min: number;
       /** Верхняя граница диапазона, ₽/шт (целое). */
       max: number;
-      /** Сколько похожих коробок вошло в диапазон. */
+      /** Сколько ближайших коробок прайса вошло в оценку. */
       matchCount: number;
     }
   | { kind: "after-quote" };
 
-/** Габариты похожей коробки могут отличаться не более чем в 1.75 раза. */
-const SHAPE_RADIUS = 1.75;
-/** Если нашёлся почти точный двойник (±10%), диапазон сужаем до 1.3 раза. */
-const EXACT_RADIUS = 1.1;
-const TIGHT_RADIUS = 1.3;
-/** Сколько самых похожих коробок берём в диапазон. */
-const MAX_MATCHES = 5;
+/**
+ * Цена строится по БЛИЖАЙШЕМУ размеру коробки с сайта — точное
+ * сравнение габаритов, а не разброс цен по всем похожим (иначе
+ * получается «от 19 до 60»). С коробкой, сопоставимой по точности
+ * совпадения (в пределах 3%), усредняем — это случай «тот же размер,
+ * другая цена».
+ */
+const TIE_EPS = 1.03;
+/** Дальше этого не гадаем: ближайшая сторона в SIMILAR_LIMIT раз — «после расчёта». */
+const SIMILAR_LIMIT = 1.5;
+/** Сколько ближайших коробок максимум усредняем в ориентир цены. */
+const MAX_NEAR = 3;
 /**
  * Поправка цены на объём: материал растёт примерно как площадь (линейный
- * масштаб в квадрате), но зажимаем, чтобы дальше похожих коробок не гадать.
+ * масштаб в квадрате), но зажимаем туго, чтобы цена цеплялась за прайс.
  */
-const ADJUST_MIN = 0.75;
-const ADJUST_MAX = 1.35;
+const ADJUST_MIN = 0.85;
+const ADJUST_MAX = 1.2;
+/** Диапазон — коридор ±5 ₽ вокруг ориентира: не шире 10 ₽ («максимум 10р»). */
+const RANGE_HALF = 5;
 /** Минимальный габарит коробки, мм — мельче не считаем. */
 const MIN_DIM_MM = 10;
 
@@ -65,11 +72,14 @@ function sortedDims(
 /**
  * Оценивает примерную цену коробки по прайсу (каталогу) с размерами.
  *
- * Сравниваем три габарита (без привязки к Д/Ш/В — коробку можно
- * повернуть): похожей считаем коробку, у которой каждая сторона
- * отличается не более чем в SHAPE_RADIUS раз. Цены похожих коробок
- * слегка поправляем на отношение объёмов и выдаём диапазон «от…до».
- * Похожих нет — «цена после расчёта».
+ * Точно определяем размер коробки и сравниваем его с коробками сайта:
+ * три габарита сопоставляются без привязки к Д/Ш/В (коробку можно
+ * повернуть). Ориентир цены — БЛИЖАЙШАЯ коробка прайса (равнозначные
+ * по точности совпадения усредняются), с тугой поправкой на объём.
+ * Итоговый диапазон — коридор ±5 ₽ вокруг ориентира, то есть никогда
+ * не шире 10 ₽. Если даже ближайшая коробка отличается любой стороной
+ * более чем в SIMILAR_LIMIT раз (например, заказ очень большой) —
+ * «цена после расчёта».
  */
 export function estimateCustomBoxPrice(
   lengthMm: number,
@@ -102,29 +112,33 @@ export function estimateCustomBoxPrice(
 
   scored.sort((a, b) => a.worstRatio - b.worstRatio);
 
-  // Почти точный двойник — сужаем радиус, чтобы диапазон был «чуть точнее».
-  const radius =
-    scored[0].worstRatio <= Math.log(EXACT_RADIUS)
-      ? Math.log(TIGHT_RADIUS)
-      : Math.log(SHAPE_RADIUS);
-  const similar = scored.filter((m) => m.worstRatio <= radius).slice(0, MAX_MATCHES);
-  if (similar.length === 0) return { kind: "after-quote" };
+  // Ни одна коробка прайса не близка по размеру — не гадаем.
+  const closest = scored[0];
+  if (closest.worstRatio > Math.log(SIMILAR_LIMIT)) {
+    return { kind: "after-quote" };
+  }
 
-  let min = Infinity;
-  let max = -Infinity;
-  for (const match of similar) {
+  // Ориентир цены — ближайшая коробка прайса по размеру. Считаем
+  // равнозначными те, что совпадают с ней по точности в пределах 3%
+  // (тот же размер — другая цена/картон).
+  const matches = scored
+    .filter((m) => m.worstRatio <= closest.worstRatio + Math.log(TIE_EPS))
+    .slice(0, MAX_NEAR);
+
+  let sum = 0;
+  for (const match of matches) {
     const areaScale = Math.pow(customerVolume / match.volume, 2 / 3);
     const adjustment = Math.min(ADJUST_MAX, Math.max(ADJUST_MIN, areaScale));
-    const adjusted = match.price * adjustment;
-    min = Math.min(min, adjusted);
-    max = Math.max(max, adjusted);
+    sum += match.price * adjustment;
   }
+  const anchor = sum / matches.length;
+  const center = Math.round(anchor);
 
   return {
     kind: "range",
-    min: Math.max(1, Math.floor(min)),
-    max: Math.max(1, Math.ceil(max)),
-    matchCount: similar.length,
+    min: Math.max(1, center - RANGE_HALF),
+    max: center + RANGE_HALF,
+    matchCount: matches.length,
   };
 }
 
