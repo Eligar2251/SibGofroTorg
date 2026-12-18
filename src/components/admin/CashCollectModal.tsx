@@ -22,6 +22,8 @@ import {
 import { ModalPortal } from "@/components/admin/ModalPortal";
 import { PaymentDetailsModal } from "@/components/admin/PaymentDetailsModal";
 import { useEscapeClose } from "@/hooks/use-escape-close";
+import { useHiddenMoneyAccounts } from "@/components/admin/HiddenMoneyAccounts";
+import { isMoneyAccountHidden } from "@/lib/money-accounts-shared";
 
 interface PendingCashPayment {
   paymentId: string;
@@ -91,6 +93,11 @@ export function CashCollectModal({
   onClose: () => void;
 }) {
   const router = useRouter();
+  // Скрытые счета (настройка владельца): блоки сводки скрытой карты
+  // не показываем. Исторические строки платежей остаются как есть.
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -437,46 +444,56 @@ export function CashCollectModal({
                     <strong>+{fmt(daySummary.todayIncoming)} ₽</strong>
                     <small>Без уже сохранённых платежей</small>
                   </div>
-                  <div className="cashc-fact cashc-fact--card">
-                    <span><CreditCard size={15} /> ЮМ к сдаче</span>
-                    <strong>+{fmt(daySummary.todayCardIncoming)} ₽</strong>
-                    <small>Без уже сохранённых платежей</small>
-                  </div>
-                  <div className="cashc-fact cashc-fact--card">
-                    <span><CreditCard size={15} /> В.М. к сдаче</span>
-                    <strong>+{fmt(daySummary.todayVmIncoming)} ₽</strong>
-                    <small>Вторая карта — свой счёт</small>
-                  </div>
+                  {!hideYm && (
+                    <div className="cashc-fact cashc-fact--card">
+                      <span><CreditCard size={15} /> ЮМ к сдаче</span>
+                      <strong>+{fmt(daySummary.todayCardIncoming)} ₽</strong>
+                      <small>Без уже сохранённых платежей</small>
+                    </div>
+                  )}
+                  {!hideVm && (
+                    <div className="cashc-fact cashc-fact--card">
+                      <span><CreditCard size={15} /> В.М. к сдаче</span>
+                      <strong>+{fmt(daySummary.todayVmIncoming)} ₽</strong>
+                      <small>Вторая карта — свой счёт</small>
+                    </div>
+                  )}
                   <div className="cashc-fact cashc-fact--expense">
                     <span><ArrowUpRight size={15} /> Расходы всего</span>
                     <strong>−{fmt(daySummary.todayOutgoing)} ₽</strong>
-                    <small>Наличная касса + карта ЮМ</small>
+                    <small>Наличная касса + карты</small>
                   </div>
                   <div className="cashc-fact cashc-fact--expense">
                     <span><Banknote size={15} /> Расходы наличными</span>
                     <strong>−{fmt(daySummary.todayCashOutgoing)} ₽</strong>
                     <small>Платежи и зарплаты из кассы</small>
                   </div>
-                  <div className="cashc-fact cashc-fact--card">
-                    <span><CreditCard size={15} /> Расходы с ЮМ</span>
-                    <strong>−{fmt(daySummary.todayCardOutgoing)} ₽</strong>
-                    <small>Платежи и зарплаты с карты</small>
-                  </div>
+                  {!hideYm && (
+                    <div className="cashc-fact cashc-fact--card">
+                      <span><CreditCard size={15} /> Расходы с ЮМ</span>
+                      <strong>−{fmt(daySummary.todayCardOutgoing)} ₽</strong>
+                      <small>Платежи и зарплаты с карты</small>
+                    </div>
+                  )}
                   <div className="cashc-fact cashc-fact--balance">
                     <span><Banknote size={15} /> Остаток наличных</span>
                     <strong>{fmt(daySummary.closingBalance)} ₽</strong>
                     <small>Факт в наличной кассе</small>
                   </div>
-                  <div className="cashc-fact cashc-fact--card">
-                    <span><CreditCard size={15} /> Остаток на ЮМ</span>
-                    <strong>{fmt(daySummary.closingCardBalance)} ₽</strong>
-                    <small>Факт на карте ЮМ</small>
-                  </div>
-                  <div className="cashc-fact cashc-fact--card">
-                    <span><CreditCard size={15} /> Остаток на В.М.</span>
-                    <strong>{fmt(daySummary.closingVmBalance)} ₽</strong>
-                    <small>Факт на второй карте</small>
-                  </div>
+                  {!hideYm && (
+                    <div className="cashc-fact cashc-fact--card">
+                      <span><CreditCard size={15} /> Остаток на ЮМ</span>
+                      <strong>{fmt(daySummary.closingCardBalance)} ₽</strong>
+                      <small>Факт на карте ЮМ</small>
+                    </div>
+                  )}
+                  {!hideVm && (
+                    <div className="cashc-fact cashc-fact--card">
+                      <span><CreditCard size={15} /> Остаток на В.М.</span>
+                      <strong>{fmt(daySummary.closingVmBalance)} ₽</strong>
+                      <small>Факт на второй карте</small>
+                    </div>
+                  )}
                 </div>
 
                 <div className="cashc-ledgers">
@@ -549,20 +566,32 @@ export function CashCollectModal({
                 <div className="cashc-equation">
                   <strong>{fmt(totalDayIncome)} ₽ к сдаче:</strong>
                   <span>{fmt(daySummary.todayIncoming)} ₽ наличными</span>
-                  <b>+</b>
-                  <span>{fmt(daySummary.todayCardIncoming)} ₽ на ЮМ</span>
-                  <b>+</b>
-                  <span>{fmt(daySummary.todayVmIncoming)} ₽ на В.М.</span>
+                  {!hideYm && (
+                    <>
+                      <b>+</b>
+                      <span>{fmt(daySummary.todayCardIncoming)} ₽ на ЮМ</span>
+                    </>
+                  )}
+                  {!hideVm && (
+                    <>
+                      <b>+</b>
+                      <span>{fmt(daySummary.todayVmIncoming)} ₽ на В.М.</span>
+                    </>
+                  )}
                   <span className="cashc-equation__sep" aria-hidden="true" />
                   <strong>−{fmt(daySummary.todayOutgoing)} ₽ расходов:</strong>
                   <span>{fmt(daySummary.todayCashOutgoing)} ₽ наличными</span>
-                  <b>+</b>
-                  <span>{fmt(daySummary.todayCardOutgoing)} ₽ с ЮМ</span>
+                  {!hideYm && (
+                    <>
+                      <b>+</b>
+                      <span>{fmt(daySummary.todayCardOutgoing)} ₽ с ЮМ</span>
+                    </>
+                  )}
                   <span className="cashc-equation__sep" aria-hidden="true" />
                   <span>Остатки:</span>
                   <strong>{fmt(daySummary.closingBalance)} ₽ наличными</strong>
-                  <strong>{fmt(daySummary.closingCardBalance)} ₽ на ЮМ</strong>
-                  <strong>{fmt(daySummary.closingVmBalance)} ₽ на В.М.</strong>
+                  {!hideYm && <strong>{fmt(daySummary.closingCardBalance)} ₽ на ЮМ</strong>}
+                  {!hideVm && <strong>{fmt(daySummary.closingVmBalance)} ₽ на В.М.</strong>}
                   <span>сводка их не изменит</span>
                 </div>
 

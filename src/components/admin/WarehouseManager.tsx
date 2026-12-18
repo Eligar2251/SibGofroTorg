@@ -39,11 +39,13 @@ import {
   Upload,
   User,
   Clock,
+  Zap,
 } from "lucide-react";
 import {
   type BankPayment,
   type BankAccountTransfer,
   type MoneyAdjustment,
+  type BankAccountId,
   BANK_ACCOUNT_LABELS,
   type CounterpartyBalance,
   getBankSummary,
@@ -94,6 +96,8 @@ import { ProductStockSummaryPanel } from "@/components/admin/WarehouseStockSumma
 import { PaymentDetailsModal } from "@/components/admin/PaymentDetailsModal";
 import { ModalPortal } from "@/components/admin/ModalPortal";
 import { CashSessions } from "@/components/admin/CashSessions";
+import { HiddenMoneyAccountsProvider } from "@/components/admin/HiddenMoneyAccounts";
+import { isMoneyAccountHidden } from "@/lib/money-accounts-shared";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import {
   WarehouseMobileHero,
@@ -422,6 +426,8 @@ interface WarehouseManagerProps {
   companyAddress?: string;
   /** Скидки ценовых уровней контрагентов (из настроек админки). */
   tierDiscounts?: { special: number; exclusive: number };
+  /** Скрытые денежные счета (настройка владельца, например карта ЮМ). */
+  hiddenMoneyAccounts?: readonly BankAccountId[];
 }
 
 export function WarehouseManager({
@@ -461,7 +467,13 @@ export function WarehouseManager({
   companyPhone,
   companyAddress,
   tierDiscounts = { special: 5, exclusive: 10 },
+  hiddenMoneyAccounts = [],
 }: WarehouseManagerProps) {
+  // Скрытые счета (настройка владельца): скрытая карта не показывается
+  // в блоках банка, фильтрах и выборе счетов — исторические подписи в
+  // документах при этом не переписываются.
+  const hideYm = isMoneyAccountHidden(hiddenMoneyAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenMoneyAccounts, "vm_card");
   // ── Услуги (products.is_service) — не складские позиции ──────────────
   // В остатках, статистике склада, резерве и инвентаризации они не участвуют:
   // у услуги нет количества на складе, и нулевой «остаток» только мешал бы.
@@ -1001,6 +1013,21 @@ export function WarehouseManager({
       ),
     [paymentsForTotals, salaries, cashCollections, deals, accountTransfers, moneyAdjustments]
   );
+  // Итоги банка без скрытых карт: «Всего» и прогноз не учитывают
+  // балансы скрытых счетов, чтобы суммы не вводили в заблуждение.
+  const visibleBankTotals = useMemo(
+    () => ({
+      balance:
+        bankSummary.balance -
+        (hideYm ? bankSummary.ymCardBalance : 0) -
+        (hideVm ? bankSummary.vmCardBalance : 0),
+      forecast:
+        bankSummary.forecast -
+        (hideYm ? bankSummary.ymForecast : 0) -
+        (hideVm ? bankSummary.vmForecast : 0),
+    }),
+    [bankSummary, hideYm, hideVm]
+  );
   const cashCarryover = useMemo(
     () =>
       getCashCarryoverSummary(
@@ -1287,6 +1314,38 @@ export function WarehouseManager({
     // расхождение, а не скрывает его.
     setCollectError("");
     setShowCollect(true);
+  }
+
+  // Мгновенно закрыть все кассовые смены за все дни до текущего: для каждого
+  // дня сохраняется фактическая сводка. Ничего не переводит и не списывает.
+  async function handleCloseAllCashShifts() {
+    if (
+      !confirm(
+        "Закрыть все кассовые смены за все дни до текущего?\n\n" +
+          "Для каждого дня сохранится фактическая сводка: поступления пометятся, " +
+          "расходы зафиксируются снимком. Ничего не переводится и не списывается."
+      )
+    ) {
+      return;
+    }
+    setCollecting(true);
+    setCollectError("");
+    try {
+      const response = await fetch("/api/admin/warehouse/cash-collections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "close-all" }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(body.error || "Не удалось закрыть кассовые смены");
+      }
+      router.refresh();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Не удалось закрыть кассовые смены");
+    } finally {
+      setCollecting(false);
+    }
   }
 
   async function handleRestoreLegacyClosure(paymentIds: string[], amount: number) {
@@ -2190,6 +2249,7 @@ export function WarehouseManager({
   );
 
   return (
+    <HiddenMoneyAccountsProvider hidden={hiddenMoneyAccounts}>
     <div className={isMobile ? "wh-mobile" : undefined}>
       <PaymentDetailsModal
         paymentId={detailPaymentId}
@@ -3031,7 +3091,11 @@ export function WarehouseManager({
                   aria-label="Фильтр архива по счёту оплаты"
                 >
                   <span className="deal-account-filters__label">Счёт</span>
-                  {DEAL_ACCOUNT_FILTERS.map((option) => (
+                  {DEAL_ACCOUNT_FILTERS.filter(
+                    (option) =>
+                      !(hideYm && option.value === "ym_card") &&
+                      !(hideVm && option.value === "vm_card")
+                  ).map((option) => (
                     <button
                       key={option.value}
                       type="button"
@@ -3741,8 +3805,8 @@ export function WarehouseManager({
                 vmIn: bankSummary.vmExpectedIn,
                 vmOut: bankSummary.vmExpectedOut,
                 vmForecast: bankSummary.vmForecast,
-                totalBalance: bankSummary.balance,
-                totalForecast: bankSummary.forecast,
+                totalBalance: visibleBankTotals.balance,
+                totalForecast: visibleBankTotals.forecast,
                 receivables: mobileDebts.receivables,
                 payables: mobileDebts.payables,
                 pendingCount: mobilePendingCount,
@@ -3751,6 +3815,8 @@ export function WarehouseManager({
               sub={bankSub}
               onOpenSub={(sub) => setBankSub(sub)}
               debts={renderBankDueLists()}
+              hiddenYm={hideYm}
+              hiddenVm={hideVm}
             />
           ) : (
           <div className="bank-hero">
@@ -3832,6 +3898,7 @@ export function WarehouseManager({
                   </div>
                 </div>
 
+                {!hideYm && (
                 <div style={{ borderLeft: "1px dashed rgba(255,255,255,0.12)", paddingLeft: 16, display: "flex", flexDirection: "column" }} className="bank-hero__ym-card">
                   <div>
                     <div className="bank-hero__label">
@@ -3860,8 +3927,10 @@ export function WarehouseManager({
                     </button>
                   </div>
                 </div>
+                )}
 
                 {/* Карта В.М. — вторая карта: свой счёт, свой баланс. */}
+                {!hideVm && (
                 <div style={{ borderLeft: "1px dashed rgba(255,255,255,0.12)", paddingLeft: 16, display: "flex", flexDirection: "column" }} className="bank-hero__ym-card">
                   <div>
                     <div className="bank-hero__label">
@@ -3890,12 +3959,13 @@ export function WarehouseManager({
                     </button>
                   </div>
                 </div>
+                )}
               </div>
 
               <div className="bank-hero__note" style={{ marginTop: 'auto', paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: 11, lineHeight: 1.4, color: 'rgba(255,255,255,0.65)' }}>
                 <div>Р/С: {fmt(bankSummary.bankBalance)} ₽ · +{fmt(bankSummary.expectedIn)} −{fmt(bankSummary.expectedOut)} = <b style={{ color: '#fff' }}>{fmt(bankSummary.bankForecast)} ₽</b></div>
-                <div>Касса: {fmt(bankSummary.cashBalance)} ₽ · ЮМ: {fmt(bankSummary.ymCardBalance)} ₽ (прогн. {fmt(bankSummary.ymForecast)} ₽) · В.М.: {fmt(bankSummary.vmCardBalance)} ₽ (прогн. {fmt(bankSummary.vmForecast)} ₽)</div>
-                <div>Всего: {fmt(bankSummary.balance)} ₽ · прогноз {fmt(bankSummary.forecast)} ₽</div>
+                <div>Касса: {fmt(bankSummary.cashBalance)} ₽{!hideYm && <> · ЮМ: {fmt(bankSummary.ymCardBalance)} ₽ (прогн. {fmt(bankSummary.ymForecast)} ₽)</>}{!hideVm && <> · В.М.: {fmt(bankSummary.vmCardBalance)} ₽ (прогн. {fmt(bankSummary.vmForecast)} ₽)</>}</div>
+                <div>Всего: {fmt(visibleBankTotals.balance)} ₽ · прогноз {fmt(visibleBankTotals.forecast)} ₽</div>
               </div>
             </div>
 
@@ -4087,6 +4157,7 @@ export function WarehouseManager({
               <History size={12} />
               История (архив)
             </button>
+            {!hideYm && (
             <button
               onClick={() => setBankSub("ym")}
               className={`admin-filter${bankSub === "ym" ? " admin-filter--active" : ""}`}
@@ -4094,6 +4165,8 @@ export function WarehouseManager({
               <CreditCard size={12} />
               Карта ЮМ · {fmt(bankSummary.ymCardBalance)} ₽
             </button>
+            )}
+            {!hideVm && (
             <button
               onClick={() => setBankSub("vm")}
               className={`admin-filter${bankSub === "vm" ? " admin-filter--active" : ""}`}
@@ -4101,6 +4174,7 @@ export function WarehouseManager({
               <CreditCard size={12} />
               Карта В.М. · {fmt(bankSummary.vmCardBalance)} ₽
             </button>
+            )}
             <button
               onClick={() => setBankSub("cash")}
               className={`admin-filter${bankSub === "cash" ? " admin-filter--active" : ""}`}
@@ -4340,13 +4414,25 @@ export function WarehouseManager({
                     Клик по смене — полная сводка в модалке. Смена — снимок факта, она ничего не переводит
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--outline admin-btn--sm"
+                    disabled={collecting}
+                    onClick={handleCloseAllCashShifts}
+                    title="Мгновенно сохранить сводку по каждому незакрытому дню. Ничего не переводит и не списывает."
+                  >
+                    {collecting ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />}
+                    Закрыть все смены
+                  </button>
                   <span className="admin-badge admin-badge--muted">
                     Наличная касса: {fmt(Math.round(bankSummary.cashBalance * 100) / 100)} ₽
                   </span>
-                  <span className="admin-badge admin-badge--blue">
-                    Карта ЮМ: {fmt(Math.round(bankSummary.ymCardBalance * 100) / 100)} ₽
-                  </span>
+                  {!hideYm && (
+                    <span className="admin-badge admin-badge--blue">
+                      Карта ЮМ: {fmt(Math.round(bankSummary.ymCardBalance * 100) / 100)} ₽
+                    </span>
+                  )}
                   <span className="admin-badge admin-badge--green">
                     <ArrowDownLeft size={10} /> Всего поступило: {fmt(Math.round(collectionsIncomeTotal * 100) / 100)} ₽
                   </span>
@@ -4825,6 +4911,7 @@ export function WarehouseManager({
         </div>
       )}
     </div>
+    </HiddenMoneyAccountsProvider>
   );
 }
 

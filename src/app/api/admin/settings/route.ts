@@ -6,8 +6,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidateTag } from "next/cache";
 import { getSettings, updateSettings } from "@/lib/supabase-queries";
 import { hasPermission, requireAdminApi } from "@/lib/auth";
-import { isOperationalSettingKey } from "@/lib/admin-rbac";
+import { isOperationalSettingKey, isOwner } from "@/lib/admin-rbac";
 import { isAdminNavLayoutSettingKey } from "@/lib/admin-nav";
+import { HIDDEN_MONEY_ACCOUNTS_KEY } from "@/lib/money-accounts-shared";
 
 /**
  * GET: администратору отдаёт все настройки. Менеджеру — только рабочие
@@ -77,8 +78,15 @@ export async function PUT(request: NextRequest) {
       }
     }
 
+    // Скрытые денежные счета меняет только владелец. Чужой ключ
+    // молча отбрасываем (не 403): остальные настройки из того же
+    // запроса сохраняются как обычно.
     const settingsBody = Object.fromEntries(
-      Object.entries(body).filter(([key]) => !isAdminNavLayoutSettingKey(key)),
+      Object.entries(body).filter(
+        ([key]) =>
+          !isAdminNavLayoutSettingKey(key) &&
+          !(key === HIDDEN_MONEY_ACCOUNTS_KEY && !isOwner(auth.role)),
+      ),
     );
     if (Object.keys(settingsBody).length === 0) {
       return NextResponse.json({ error: "Некорректные настройки" }, { status: 400 });

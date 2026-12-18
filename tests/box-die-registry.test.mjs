@@ -13,6 +13,8 @@ import {
   BOX_DIE_ID_PREFIX,
   boxDieEntryToCartonDie,
   boxDieRegistryToCartonDies,
+  classifyBoxDieProductKind,
+  compareBoxDieProducts,
   findBoxDieEntry,
   parseBoxDieRegistry,
   productFefcoMap,
@@ -265,4 +267,54 @@ test("страница и API доступны owner/admin/manager, но не м
     canAccessAdminApi("wastepaper", "/api/admin/box-die-registry", "PUT"),
     false
   );
+});
+
+// ─── Фильтры и сортировка списка штанцформ ─────────────────
+
+test("классификация товаров: лотки, самосборные, прочие", () => {
+  assert.equal(classifyBoxDieProductKind("Лоток 200×150×80"), "tray");
+  assert.equal(classifyBoxDieProductKind("Гофролотки 300×200"), "tray");
+  assert.equal(classifyBoxDieProductKind("Лотковая упаковка"), "tray");
+  assert.equal(
+    classifyBoxDieProductKind("Коробка самосборная 300×200×150"),
+    "self-assembly"
+  );
+  assert.equal(classifyBoxDieProductKind("Самосборный короб 250×250×100"), "self-assembly");
+  // FEFCO серии 4xx — самосборные конструкции, даже без слова в названии.
+  assert.equal(classifyBoxDieProductKind("Коробка 300×200×150", "0427"), "self-assembly");
+  assert.equal(classifyBoxDieProductKind("Коробка 300×200×150", "430"), "self-assembly");
+  // Лоток остаётся лотком, даже если FEFCO 4xx.
+  assert.equal(classifyBoxDieProductKind("Лоток 200×150×80", "0427"), "tray");
+  assert.equal(classifyBoxDieProductKind("Гофрокартон в листах"), "other");
+  assert.equal(classifyBoxDieProductKind("Коробка 300×200×150", "201"), "other");
+  assert.equal(classifyBoxDieProductKind(""), "other");
+});
+
+test("сортировка списка: по имени, FEFCO и «сначала без штанцформы»", () => {
+  const rows = [
+    { name: "Ящик", fefco: "", bound: false },
+    { name: "Ананас", fefco: "0427", bound: true },
+    { name: "Лоток", fefco: "201", bound: true },
+    { name: "Банан", fefco: "", bound: true },
+  ];
+  const sortWith = (sort) =>
+    [...rows].sort((a, b) => compareBoxDieProducts(sort, a, b)).map((r) => r.name);
+
+  assert.deepEqual(sortWith("name-asc"), ["Ананас", "Банан", "Лоток", "Ящик"]);
+  assert.deepEqual(sortWith("name-desc"), ["Ящик", "Лоток", "Банан", "Ананас"]);
+  // Пустой FEFCO уходит в конец.
+  assert.deepEqual(sortWith("fefco"), ["Ананас", "Лоток", "Банан", "Ящик"]);
+  // Сначала строки без штанцформы, внутри групп — по имени.
+  assert.deepEqual(sortWith("unbound-first"), ["Ящик", "Ананас", "Банан", "Лоток"]);
+});
+
+test("фильтры и сортировка реестра сохраняются в localStorage", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync("src/components/admin/BoxDieRegistryClient.tsx", "utf8");
+  assert.match(source, /sibgofro:box-die-registry:ui/);
+  assert.match(source, /localStorage\.setItem/);
+  assert.match(source, /localStorage\.getItem/);
+  assert.match(source, /Только без штанцформы/);
+  assert.match(source, /classifyBoxDieProductKind/);
+  assert.match(source, /compareBoxDieProducts/);
 });

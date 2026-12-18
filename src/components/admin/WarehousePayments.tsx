@@ -36,6 +36,8 @@ import { ModalPortal } from "@/components/admin/ModalPortal";
 import { includedVat, VAT_RATE } from "@/lib/vat";
 import type { CounterpartyOption } from "@/components/admin/WarehouseCounterparties";
 import type { BankPaymentType, CashKind } from "@/lib/warehouse-shared";
+import { useHiddenMoneyAccounts } from "@/components/admin/HiddenMoneyAccounts";
+import { isMoneyAccountHidden } from "@/lib/money-accounts-shared";
 import { useEscapeClose } from "@/hooks/use-escape-close";
 import {
   buildPurposeLines,
@@ -522,10 +524,19 @@ export function PaymentForm({
           { value: "none", label: "Без привязки" },
         ];
 
+  // Скрытые счета (настройка владельца): скрытая карта не предлагается
+  // как тип платежа — чтобы не маячилась в выборе. «Безнал на карту» (transfer)
+  // тоже зачитывается на ЮМ, поэтому прячем его вместе с картой ЮМ.
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
+
   const paymentTypes: { value: BankPaymentType; label: string; icon: any }[] = [
     { value: "regular", label: "Оплата счёта (расчётный счёт)", icon: CheckCircle },
     { value: "refund", label: "Возврат", icon: RotateCcw },
     { value: "cash", label: "Наличка (в кассу)", icon: Banknote },
+    // «Безнал на карту» — это зачёт на карту ЮМ (isImmediateYmPayment),
+    // поэтому прячем вместе с ней.
     { value: "transfer", label: "Безнал на карту (в кассу)", icon: CreditCard },
     { value: "ym_card", label: "Карта ЮМ", icon: CreditCard },
     { value: "vm_card", label: "Карта В.М.", icon: CreditCard },
@@ -600,7 +611,13 @@ export function PaymentForm({
               <div className="admin-field" style={{ marginBottom: 12 }}>
                 <label className="admin-label">Тип платежа</label>
                 <div className="wh-linkmode">
-                  {paymentTypes.map((t) => (
+                  {paymentTypes
+                    .filter(
+                      (t) =>
+                        !(hideYm && (t.value === "ym_card" || t.value === "transfer")) &&
+                        !(hideVm && t.value === "vm_card")
+                    )
+                    .map((t) => (
                     <button
                       key={t.value}
                       type="button"
@@ -952,6 +969,12 @@ export function PaymentControls({
   // тяжёлые списки заказов/поступлений в каждой строке банка.
   const [showCopy, setShowCopy] = useState(false);
   const [editDate, setEditDate] = useState(edit.date);
+  // Скрытые счета (настройка владельца) не предлагаются при выборе.
+  // «Безнал на карту» (transfer) зачитывается на ЮМ — прячем вместе с ней.
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
+
   const [editType, setEditType] = useState<BankPaymentType>(
     edit.type || "regular"
   );
@@ -1327,7 +1350,13 @@ export function PaymentControls({
                     { value: "advertising", label: "Реклама", icon: CreditCard },
                     { value: "website", label: "Сайт/хостинг", icon: CreditCard },
                     { value: "monthly", label: "Ежемесячные платежи", icon: Banknote },
-                  ] as const).map((t) => (
+                  ] as const)
+                    .filter(
+                      (t) =>
+                        !(hideYm && (t.value === "ym_card" || t.value === "transfer")) &&
+                        !(hideVm && t.value === "vm_card")
+                    )
+                    .map((t) => (
                     <button
                       key={t.value}
                       type="button"
@@ -1346,8 +1375,12 @@ export function PaymentControls({
                   <label className="admin-label">После сдачи кассы</label>
                   <div className="wh-direction wh-direction--compact">
                     <button type="button" className={`wh-direction__btn${editCashDestination === "cash" ? " wh-direction__btn--active" : ""}`} onClick={() => setEditCashDestination("cash")}><Banknote size={13} /> Оставить в кассе</button>
-                    <button type="button" className={`wh-direction__btn${editCashDestination === "card" ? " wh-direction__btn--active" : ""}`} onClick={() => setEditCashDestination("card")}><CreditCard size={13} /> На карту Ю. М.</button>
-                    <button type="button" className={`wh-direction__btn${editCashDestination === "vm_card" ? " wh-direction__btn--active" : ""}`} onClick={() => setEditCashDestination("vm_card")} title="Деньги сразу учтутся на карте В.М. и попадут в отдельный фильтр архива"><CreditCard size={13} /> На карту В.М.</button>
+                    {!hideYm && (
+                      <button type="button" className={`wh-direction__btn${editCashDestination === "card" ? " wh-direction__btn--active" : ""}`} onClick={() => setEditCashDestination("card")}><CreditCard size={13} /> На карту Ю. М.</button>
+                    )}
+                    {!hideVm && (
+                      <button type="button" className={`wh-direction__btn${editCashDestination === "vm_card" ? " wh-direction__btn--active" : ""}`} onClick={() => setEditCashDestination("vm_card")} title="Деньги сразу учтутся на карте В.М. и попадут в отдельный фильтр архива"><CreditCard size={13} /> На карту В.М.</button>
+                    )}
                   </div>
                 </div>
               )}

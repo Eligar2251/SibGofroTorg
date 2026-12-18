@@ -31,6 +31,7 @@ import {
 } from "@/lib/warehouse-shared";
 import {
   formatMoneyDelta,
+  isMoneyAccountHidden,
   MONEY_ACCOUNT_SHORT_LABELS,
 } from "@/lib/money-accounts-shared";
 
@@ -60,7 +61,12 @@ function fmtDate(raw: string | null | undefined): string {
   return `${day}.${month}.${year}`;
 }
 
-export function OwnerMoneyPanel() {
+export function OwnerMoneyPanel({
+  hiddenAccounts,
+}: {
+  /** Скрытые счета (настройка владельца): не показываем их строки и суммы. */
+  hiddenAccounts?: readonly BankAccountId[];
+}) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -165,10 +171,16 @@ export function OwnerMoneyPanel() {
   const accountsByOrder = useMemo(() => {
     const order = new Map<string, number>();
     MONEY_ACCOUNT_IDS.forEach((id, index) => order.set(id, index));
-    return [...accounts].sort(
-      (a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99)
-    );
-  }, [accounts]);
+    return [...accounts]
+      .filter((account) => !isMoneyAccountHidden(hiddenAccounts, account.id))
+      .sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99));
+  }, [accounts, hiddenAccounts]);
+
+  // Итог по видимым счетам: скрытые карты не входят в сумму.
+  const visibleTotal = useMemo(() => {
+    if (!hiddenAccounts || hiddenAccounts.length === 0) return total;
+    return round2(accountsByOrder.reduce((sum, account) => sum + account.balance, 0));
+  }, [accountsByOrder, hiddenAccounts, total]);
 
   return (
     <div className="owner-money">
@@ -185,7 +197,7 @@ export function OwnerMoneyPanel() {
         </div>
         <div className="owner-money__totals">
           <span>Всего на счетах</span>
-          <strong>{money(total)} ₽</strong>
+          <strong>{money(visibleTotal)} ₽</strong>
           <button
             type="button"
             className="admin-btn admin-btn--ghost admin-btn--sm"

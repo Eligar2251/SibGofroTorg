@@ -42,6 +42,8 @@ import {
   normalizePriceTier,
 } from "@/lib/warehouse-shared";
 import type { BankPayment } from "@/lib/warehouse-shared";
+import { useHiddenMoneyAccounts } from "@/components/admin/HiddenMoneyAccounts";
+import { isMoneyAccountHidden } from "@/lib/money-accounts-shared";
 import { useEscapeClose } from "@/hooks/use-escape-close";
 
 /** Округление до копеек */
@@ -276,6 +278,12 @@ export function DealForm({
   const [paymentMethod, setPaymentMethod] = useState<DealPaymentMethod>(
     normalizeDealPaymentMethod(initialDeal?.paymentMethod)
   );
+
+  // Скрытые счета (настройка владельца): скрытая карта не предлагается
+  // как способ оплаты — чтобы не маячилась в выборе.
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
 
   // Резерв товара (выставлен счёт — не продаём другим).
   const [isReserved, setIsReserved] = useState<boolean>(Boolean(initialDeal?.isReserved));
@@ -1163,23 +1171,27 @@ export function DealForm({
                   >
                     <Banknote size={14} /> Наличные
                   </button>
-                  <button
-                    type="button"
-                    className={`admin-btn ${paymentMethod === 'ym_card' ? 'admin-btn--primary' : 'admin-btn--ghost'}`}
-                    style={{ flex: 1 }}
-                    onClick={() => setPaymentMethod('ym_card')}
-                  >
-                    <CreditCard size={14} /> Карта ЮМ
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-btn ${paymentMethod === 'vm_card' ? 'admin-btn--primary' : 'admin-btn--ghost'}`}
-                    style={{ flex: 1 }}
-                    onClick={() => setPaymentMethod('vm_card')}
-                    title="Вторая карта — свой счёт"
-                  >
-                    <CreditCard size={14} /> Карта В.М.
-                  </button>
+                  {!hideYm && (
+                    <button
+                      type="button"
+                      className={`admin-btn ${paymentMethod === 'ym_card' ? 'admin-btn--primary' : 'admin-btn--ghost'}`}
+                      style={{ flex: 1 }}
+                      onClick={() => setPaymentMethod('ym_card')}
+                    >
+                      <CreditCard size={14} /> Карта ЮМ
+                    </button>
+                  )}
+                  {!hideVm && (
+                    <button
+                      type="button"
+                      className={`admin-btn ${paymentMethod === 'vm_card' ? 'admin-btn--primary' : 'admin-btn--ghost'}`}
+                      style={{ flex: 1 }}
+                      onClick={() => setPaymentMethod('vm_card')}
+                      title="Вторая карта — свой счёт"
+                    >
+                      <CreditCard size={14} /> Карта В.М.
+                    </button>
+                  )}
                 </div>
                 {paymentMethod !== 'regular' && (
                   <p className="wh-form-hint" style={{ margin: 0 }}>

@@ -4461,6 +4461,50 @@ export async function collectCash(
 }
 
 /**
+ * Мгновенно закрыть все кассовые смены за все дни до текущего включительно.
+ *
+ * Для каждой даты, где есть неотмеченные поступления смены (или расходы дня
+ * без сохранённой сводки), сохраняется одна фактическая сводка — ровно как
+ * «Сдать кассу» за эту дату. Документ ничего не переводит и не списывает:
+ * поступления только помечаются, расходы фиксируются снимком.
+ */
+export async function closeAllCashShifts(note?: string | null): Promise<{
+  closedDates: string[];
+  closedCount: number;
+}> {
+  const [payments, salaries, collections] = await Promise.all([
+    fetchPayments(),
+    fetchSalaries(),
+    fetchCashCollections(),
+  ]);
+  const today = getWarehouseBusinessDate();
+
+  // Даты с неотмеченными поступлениями смены — незакрытые смены.
+  const dateSet = new Set<string>();
+  for (const payment of listPendingCashPayments(payments, collections)) {
+    const date = String(payment.date || "").slice(0, 10);
+    if (date && date <= today) dateSet.add(date);
+  }
+
+  // Дни, где были расходы смены (наличные или карты), но сводки ещё нет.
+  const submittedShiftDates = getSubmittedShiftDates(collections);
+  for (const expense of listCashExpenses(payments, salaries)) {
+    if (!expense.date || expense.date > today) continue;
+    if (submittedShiftDates.has(expense.date)) continue;
+    dateSet.add(expense.date);
+  }
+
+  // Сводки сохраняем по одной и строго последовательно: collectCash
+  // перечитывает данные перед каждой датой, поэтому уже отмеченные
+  // платежи не попадут в следующие смены повторно.
+  const closedDates = [...dateSet].sort();
+  for (const date of closedDates) {
+    await collectCash(note ?? null, undefined, date);
+  }
+  return { closedDates, closedCount: closedDates.length };
+}
+
+/**
  * Закрыть старые наличные платежи без инкассации.
  *
  * Инкассация ведётся с определённой даты, а в списке висят более ранние

@@ -90,6 +90,8 @@ import {
   stripSalaryMetaTags,
   wastepaperSalaryAccount,
 } from "@/lib/warehouse-shared";
+import { useHiddenMoneyAccounts } from "@/components/admin/HiddenMoneyAccounts";
+import { isMoneyAccountHidden } from "@/lib/money-accounts-shared";
 import { SGT_SALARY_SCOPE, type SalaryScope } from "@/lib/salary-scope";
 import {
   moveEmployeeBy,
@@ -587,6 +589,12 @@ function SalaryFormModal({
       ? salaryPeriodKey(initial)
       : defaultPeriodMonth || shiftMonth(monthKey(todayIso()), -1)
   );
+  // Скрытые счета (настройка владельца): скрытая карта не предлагается
+  // как источник выплаты — чтобы не маячилась в выборе.
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
+
   const [source, setSource] = useState<SalarySource>(() => {
     if (initial?.source) {
       // В модуле макулатуры чужой счёт показать нечем — подставляем наличку.
@@ -855,25 +863,29 @@ function SalaryFormModal({
                 >
                   <Banknote size={14} /> Касса (наличные)
                 </button>
-                <button
-                  type="button"
-                  className={`wh-direction__btn wh-direction__btn--out${
-                    source === "ym_card" ? " wh-direction__btn--active" : ""
-                  }`}
-                  onClick={() => setSource("ym_card")}
-                >
-                  <CreditCard size={14} /> Карта ЮМ (перевод)
-                </button>
-                <button
-                  type="button"
-                  className={`wh-direction__btn wh-direction__btn--out${
-                    source === "vm_card" ? " wh-direction__btn--active" : ""
-                  }`}
-                  onClick={() => setSource("vm_card")}
-                  title="Вторая карта — свой счёт: списывает только карту В.М."
-                >
-                  <CreditCard size={14} /> Карта В.М. (перевод)
-                </button>
+                {!hideYm && (
+                  <button
+                    type="button"
+                    className={`wh-direction__btn wh-direction__btn--out${
+                      source === "ym_card" ? " wh-direction__btn--active" : ""
+                    }`}
+                    onClick={() => setSource("ym_card")}
+                  >
+                    <CreditCard size={14} /> Карта ЮМ (перевод)
+                  </button>
+                )}
+                {!hideVm && (
+                  <button
+                    type="button"
+                    className={`wh-direction__btn wh-direction__btn--out${
+                      source === "vm_card" ? " wh-direction__btn--active" : ""
+                    }`}
+                    onClick={() => setSource("vm_card")}
+                    title="Вторая карта — свой счёт: списывает только карту В.М."
+                  >
+                    <CreditCard size={14} /> Карта В.М. (перевод)
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`wh-direction__btn wh-direction__btn--out${
@@ -1236,6 +1248,12 @@ function QuickPayForm({
 }) {
   const isWpScope = scope.kind === "wastepaper";
   const [amount, setAmount] = useState("");
+  // Скрытые счета (настройка владельца): скрытая карта не предлагается
+  // как источник выплаты — чтобы не маячилась в выборе.
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
+
   const [source, setSource] = useState<QuickSource>(scope.defaultSource);
   const [thirdPartyOrigin, setThirdPartyOrigin] = useState("");
   const [paid, setPaid] = useState(true);
@@ -1346,22 +1364,26 @@ function QuickPayForm({
         >
           <Banknote size={12} /> Касса
         </button>
-        <button
-          type="button"
-          className={`whsal-seg__btn${source === "ym_card" ? " whsal-seg__btn--bank" : ""}`}
-          onClick={() => setSource("ym_card")}
-          title="С карты ЮМ (перевод)"
-        >
-          <CreditCard size={12} /> Карта ЮМ
-        </button>
-        <button
-          type="button"
-          className={`whsal-seg__btn${source === "vm_card" ? " whsal-seg__btn--bank" : ""}`}
-          onClick={() => setSource("vm_card")}
-          title="С карты В.М. (перевод)"
-        >
-          <CreditCard size={12} /> Карта В.М.
-        </button>
+        {!hideYm && (
+          <button
+            type="button"
+            className={`whsal-seg__btn${source === "ym_card" ? " whsal-seg__btn--bank" : ""}`}
+            onClick={() => setSource("ym_card")}
+            title="С карты ЮМ (перевод)"
+          >
+            <CreditCard size={12} /> Карта ЮМ
+          </button>
+        )}
+        {!hideVm && (
+          <button
+            type="button"
+            className={`whsal-seg__btn${source === "vm_card" ? " whsal-seg__btn--bank" : ""}`}
+            onClick={() => setSource("vm_card")}
+            title="С карты В.М. (перевод)"
+          >
+            <CreditCard size={12} /> Карта В.М.
+          </button>
+        )}
         <button
           type="button"
           className={`whsal-seg__btn${source === "rent" ? " whsal-seg__btn--rent" : ""}`}

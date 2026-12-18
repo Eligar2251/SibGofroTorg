@@ -42,6 +42,13 @@ import {
   formatCardHolderName,
 } from "@/lib/warehouse-shared";
 import {
+  HIDDEN_MONEY_ACCOUNTS_KEY,
+  HIDEABLE_MONEY_ACCOUNTS,
+  isMoneyAccountHidden,
+  parseHiddenMoneyAccounts,
+  serializeHiddenMoneyAccounts,
+} from "@/lib/money-accounts-shared";
+import {
   WASTEPAPER_RATE_IDS,
   WASTEPAPER_RATE_DEFAULTS,
   WASTEPAPER_SELF_BONUS,
@@ -74,6 +81,8 @@ import { SITE_NAME, SITE_URL } from "@/lib/seo";
 interface SettingsFormProps {
   settings: Record<string, string>;
   adminPath: string;
+  /** Режим владельца: блок «Видимость счетов» и полные данные карт. */
+  ownerMode?: boolean;
 }
 
 const contactFields = [
@@ -193,7 +202,7 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: "logs", label: "Логи", icon: <ListChecks size={14} /> },
 ];
 
-export function SettingsForm({ settings, adminPath }: SettingsFormProps) {
+export function SettingsForm({ settings, adminPath, ownerMode = false }: SettingsFormProps) {
   const [values, setValues] = useState<Record<string, string>>(() => {
     const defaults: Record<string, string> = {
       delivery_price: "800",
@@ -206,6 +215,8 @@ export function SettingsForm({ settings, adminPath }: SettingsFormProps) {
       box_badge_text: "подобрать коробку под ваши размеры",
       emergency_banner_enabled: "true",
       [CASH_CARD_HOLDER_SETTING_KEY]: DEFAULT_CASH_CARD_HOLDER,
+      // Скрытые денежные счета (только владелец) — JSON-массив id.
+      [HIDDEN_MONEY_ACCOUNTS_KEY]: "[]",
       // Карта ЮМ исторически заполнялась в «Сдаче кассы» — значение то же.
       bank_card_ym_holder: String(
         settings[CASH_CARD_HOLDER_SETTING_KEY] || DEFAULT_CASH_CARD_HOLDER
@@ -224,6 +235,21 @@ export function SettingsForm({ settings, adminPath }: SettingsFormProps) {
     );
     return { ...defaults, ...siteSettings };
   });
+  // Скрытые денежные счета (настройка владельца): скрытая карта не
+  // показывается в настройках и печатной форме.
+  const hiddenAccounts = parseHiddenMoneyAccounts(values[HIDDEN_MONEY_ACCOUNTS_KEY]);
+  const isCardHidden = (cardId: string) =>
+    isMoneyAccountHidden(hiddenAccounts, cardId === "vm" ? "vm_card" : "ym_card");
+  function toggleMoneyAccountVisibility(account: string, hidden: boolean) {
+    const next = new Set(hiddenAccounts);
+    if (hidden) next.add(account as (typeof HIDEABLE_MONEY_ACCOUNTS)[number]);
+    else next.delete(account as (typeof HIDEABLE_MONEY_ACCOUNTS)[number]);
+    setValues({
+      ...values,
+      [HIDDEN_MONEY_ACCOUNTS_KEY]: serializeHiddenMoneyAccounts([...next]),
+    });
+  }
+
   const [messengerCells, setMessengerCells] = useState<MessengerCell[]>(() =>
     parseMessengerCells({
       ...settings,
@@ -826,7 +852,49 @@ export function SettingsForm({ settings, adminPath }: SettingsFormProps) {
                   печати листа A4.
                 </p>
 
-                {BANK_CARDS.map((card) => {
+                {ownerMode && (
+                  <div
+                    className="admin-card"
+                    style={{
+                      border: "1px solid var(--adm-line)",
+                      background: "var(--adm-paper)",
+                    }}
+                  >
+                    <div className="admin-card__pad" style={{ display: "grid", gap: 8 }}>
+                      <h3 className="admin-h3" style={{ margin: 0 }}>
+                        Видимость счетов
+                      </h3>
+                      <p className="admin-hint" style={{ margin: 0 }}>
+                        Скрытая карта не показывается в банке, настройках и расчётах
+                        (выбор карты или счёта). Уже созданные документы не меняются.
+                        Менять может только владелец.
+                      </p>
+                      {HIDEABLE_MONEY_ACCOUNTS.map((account) => {
+                        const card = BANK_CARDS.find(
+                          (c) => (c.id === "vm" ? "vm_card" : "ym_card") === account
+                        );
+                        const hidden = isMoneyAccountHidden(hiddenAccounts, account);
+                        return (
+                          <label key={account} className="admin-check">
+                            <input
+                              type="checkbox"
+                              checked={!hidden}
+                              onChange={(e) =>
+                                toggleMoneyAccountVisibility(account, !e.target.checked)
+                              }
+                            />
+                            <span>
+                              Показывать «{card?.label ?? account}»
+                              {hidden ? " — сейчас скрыта" : ""}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {BANK_CARDS.filter((card) => !isCardHidden(card.id)).map((card) => {
                   const holder = values[card.holderKey] ?? "";
                   return (
                     <div
@@ -942,7 +1010,7 @@ export function SettingsForm({ settings, adminPath }: SettingsFormProps) {
                 </h3>
                 <BankCardPrint
                   companyName={SITE_NAME}
-                  cards={BANK_CARDS.map((card) => ({
+                  cards={BANK_CARDS.filter((card) => !isCardHidden(card.id)).map((card) => ({
                     id: card.id,
                     label: card.label,
                     holder: values[card.holderKey] ?? "",

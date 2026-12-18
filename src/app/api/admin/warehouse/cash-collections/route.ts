@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   collectCash,
+  closeAllCashShifts,
   closeOldCashPayments,
   restoreClosedOldCashPayments,
   getCashCollections,
@@ -72,6 +73,22 @@ export async function POST(request: NextRequest) {
         "cash-close",
         `Закрыто ${res.closed} наличных платежей за ${res.date} на ${res.amount} ₽ без перевода`,
         { closed: res.closed, amount: res.amount, date: res.date }
+      );
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    // action=close-all — мгновенно закрыть все смены за все дни до текущего.
+    // Для каждого дня сохраняется фактическая сводка; ничего не переводится.
+    if (body.action === "close-all") {
+      const res = await closeAllCashShifts("Массовое закрытие смен");
+      await logAdminAction(
+        auth.displayName,
+        auth.role,
+        "bulk_update",
+        "cash-collection",
+        "cash-close-all",
+        `Закрыты все кассовые смены за ${res.closedCount} дн.`,
+        { closedDates: res.closedDates }
       );
       return NextResponse.json({ success: true, ...res });
     }
