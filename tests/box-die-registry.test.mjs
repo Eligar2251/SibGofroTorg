@@ -1,0 +1,268 @@
+// =========================================================
+// FILE: tests/box-die-registry.test.mjs
+// Проверки реестра «коробка → FEFCO + штанцформа», примерной цены
+// самосборной коробки по прайсу и навигации страницы «Штанцформы».
+//
+// Запуск: npm run test:box-die
+// =========================================================
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  BOX_DIE_ID_PREFIX,
+  boxDieEntryToCartonDie,
+  boxDieRegistryToCartonDies,
+  findBoxDieEntry,
+  parseBoxDieRegistry,
+  productFefcoMap,
+  customSizeFefcoMap,
+  sanitizeBoxDieRegistry,
+} from "../src/lib/box-die-registry.ts";
+import {
+  estimateCustomBoxPrice,
+  formatCustomBoxPriceRange,
+} from "../src/lib/custom-box-price.ts";
+import {
+  buildCustomBoxOrderPayload,
+} from "../src/lib/custom-boxes.ts";
+import {
+  ADMIN_NAV_CATALOG,
+  ADMIN_NAV_DEFAULT_GROUP,
+  ADMIN_NAV_LAYOUT_VERSION,
+  presetNavLayout,
+  sanitizeNavLayout,
+} from "../src/lib/admin-nav.ts";
+import { canAccessAdminApi, canAccessAdminPage } from "../src/lib/admin-rbac.ts";
+
+const ALL_NAV_IDS = ADMIN_NAV_CATALOG.map((item) => item.id);
+
+// ─── Реестр ───────────────────────────────────────────────
+
+test("sanitizeBoxDieRegistry отбрасывает пустые записи и битые цели", () => {
+  const cleaned = sanitizeBoxDieRegistry({
+    entries: [
+      // Валидная запись с FEFCO.
+      {
+        id: "reg-1",
+        target: "product",
+        targetId: "p-1",
+        title: "Коробка 300×200×150",
+        lengthMm: 300,
+        widthMm: 200,
+        heightMm: 150,
+        fefco: " 0427 ",
+        dieA: 640,
+        dieB: 430,
+        note: "хорошая",
+      },
+      // Пустая (нет FEFCO и габарита) — не сохраняется.
+      {
+        target: "product",
+        targetId: "p-2",
+        title: "Без привязки",
+        fefco: "",
+        dieA: 0,
+        dieB: 0,
+      },
+      // Неизвестная цель — не сохраняется.
+      { target: "alien", targetId: "x", fefco: "0201" },
+      // Дубль (product:p-1) — берём только первый.
+      { target: "product", targetId: "p-1", fefco: "0201" },
+      // FEFCO без габарита — сохраняется (номер показывается на сайте).
+      { target: "custom-size", targetId: "size-1", fefco: "0421" },
+    ],
+  });
+  assert.equal(cleaned.entries.length, 2);
+  assert.equal(cleaned.entries[0].fefco, "0427");
+  assert.equal(cleaned.entries[0].dieA, 640);
+  assert.equal(cleaned.entries[1].target, "custom-size");
+
+  const parsed = parseBoxDieRegistry("{broken");
+  assert.equal(parsed.entries.length, 0);
+  assert.deepEqual(parseBoxDieRegistry(null), { version: 1, entries: [] });
+});
+
+test("boxDieEntryToCartonDie создаёт стабильные штанцформы для калькулятора", () => {
+  const entry = sanitizeBoxDieRegistry({
+    entries: [
+      {
+        id: "reg-7",
+        target: "product",
+        targetId: "p-1",
+        title: "Коробка 300×200×150",
+        lengthMm: 300,
+        widthMm: 200,
+        heightMm: 150,
+        fefco: "0427",
+        dieA: 640,
+        dieB: 430,
+        note: "станок №2",
+      },
+    ],
+  }).entries[0];
+
+  const die = boxDieEntryToCartonDie(entry);
+  assert.ok(die);
+  assert.equal(die.id, `${BOX_DIE_ID_PREFIX}reg-7`);
+  assert.equal(die.a, 640);
+  assert.equal(die.b, 430);
+  assert.match(die.name, /FEFCO 0427/);
+  assert.match(die.name, /Коробка 300×200×150/);
+  assert.match(die.note, /300×200×150/);
+  assert.match(die.note, /станок №2/);
+
+  // Без габарита штанцформы — в калькулятор не попадает.
+  assert.equal(
+    boxDieEntryToCartonDie({ ...entry, dieA: 0, dieB: 0 }),
+    null
+  );
+  // Менее 10 мм — тоже нет.
+  assert.equal(
+    boxDieEntryToCartonDie({ ...entry, dieA: 5, dieB: 430 }),
+    null
+  );
+
+  const registry = {
+    version: 1,
+    entries: [entry, { ...entry, id: "reg-8", dieA: 0, dieB: 0 }],
+  };
+  assert.equal(boxDieRegistryToCartonDies(registry).length, 1);
+});
+
+test("карты FEFCO по товарам и пресетам + поиск записи", () => {
+  const registry = sanitizeBoxDieRegistry({
+    entries: [
+      { id: "reg-1", target: "product", targetId: "p-1", fefco: "0427" },
+      { id: "reg-2", target: "custom-size", targetId: "size-1", fefco: "0421" },
+    ],
+  });
+  assert.deepEqual(productFefcoMap(registry), { "p-1": "0427" });
+  assert.deepEqual(customSizeFefcoMap(registry), { "size-1": "0421" });
+  assert.equal(findBoxDieEntry(registry, "product", "p-1")?.fefco, "0427");
+  assert.equal(findBoxDieEntry(registry, "product", "p-2"), null);
+});
+
+// ─── Примерная цена по прайсу ──────────────────────────────
+
+const PRICES = [
+  { id: "b-30", name: "Коробка 200×150×80", lengthMm: 200, widthMm: 150, heightMm: 80, price: 30 },
+  { id: "b-45", name: "Коробка 250×180×100", lengthMm: 250, widthMm: 180, heightMm: 100, price: 45 },
+  { id: "b-60", name: "Коробка 300×220×100", lengthMm: 300, widthMm: 220, heightMm: 100, price: 60 },
+];
+
+test("примерная цена: точный двойник даёт узкий диапазон вокруг его цены", () => {
+  const estimate = estimateCustomBoxPrice(200, 150, 80, PRICES);
+  assert.equal(estimate.kind, "range");
+  assert.ok(estimate.min <= 30 && 30 <= estimate.max, `30 ₽ в диапазоне: ${estimate.min}..${estimate.max}`);
+  assert.ok(estimate.max <= 40, `диапазон узкий: ${estimate.min}..${estimate.max}`);
+});
+
+test("примерная цена: похожие коробки дают диапазон «от 30 до 45»-подобного вида", () => {
+  // Размер между первыми двумя коробками — обе похожи.
+  const estimate = estimateCustomBoxPrice(225, 165, 90, PRICES);
+  assert.equal(estimate.kind, "range");
+  assert.ok(estimate.min >= 25, `нижняя граница: ${estimate.min}`);
+  assert.ok(estimate.max <= 55, `верхняя граница: ${estimate.max}`);
+  assert.ok(estimate.min < estimate.max, "диапазон должен быть шире одной цены");
+  const text = formatCustomBoxPriceRange(estimate);
+  assert.match(text, /^от [\d\s]+ до [\d\s]+ ₽$/);
+});
+
+test("примерная цена: очень большая коробка ни на что не похожа — «цена после расчёта»", () => {
+  const estimate = estimateCustomBoxPrice(1500, 1200, 1000, PRICES);
+  assert.equal(estimate.kind, "after-quote");
+  assert.equal(formatCustomBoxPriceRange(estimate), "");
+});
+
+test("примерная цена: мусорные размеры и пустой прайс — «после расчёта»", () => {
+  assert.equal(estimateCustomBoxPrice(0, 150, 80, PRICES).kind, "after-quote");
+  assert.equal(estimateCustomBoxPrice(NaN, 150, 80, PRICES).kind, "after-quote");
+  assert.equal(estimateCustomBoxPrice(200, 150, 80, []).kind, "after-quote");
+  // Коробки без цены в прайс не берутся.
+  assert.equal(
+    estimateCustomBoxPrice(200, 150, 80, [
+      { id: "x", name: "Без цены", lengthMm: 200, widthMm: 150, heightMm: 80, price: 0 },
+    ]).kind,
+    "after-quote"
+  );
+});
+
+// ─── Заявка ───────────────────────────────────────────────
+
+test("в заявку попадает примерная цена по подбору, если она есть", () => {
+  const base = {
+    fefcoCode: "0427",
+    fefcoName: "Самосборный",
+    sizeText: "200 × 150 × 80 мм",
+    isCustomSize: false,
+    cardboardCode: "Т-23 Е",
+    cardboardName: "Микрогофрокартон",
+    quantity: 500,
+    sampleAcknowledged: true,
+    userComment: "",
+    leadTimeQtyBase: 1000,
+    leadTimeNormalDays: 2,
+    leadTimeBusyDays: 5,
+  };
+  const withoutEstimate = buildCustomBoxOrderPayload(base);
+  assert.ok(!withoutEstimate.comment.includes("Примерная цена"));
+
+  const withEstimate = buildCustomBoxOrderPayload({
+    ...base,
+    estimatedPriceText: "от 30 до 45 ₽ за шт.",
+  });
+  assert.match(withEstimate.comment, /Примерная цена по подбору: от 30 до 45 ₽ за шт\./);
+});
+
+// ─── Навигация и права ────────────────────────────────────
+
+test("«Штанцформы коробок» есть в каталоге меню и группе «Инструменты»", () => {
+  const item = ADMIN_NAV_CATALOG.find((i) => i.id === "box-die-registry");
+  assert.ok(item, "пункт box-die-registry должен быть в каталоге");
+  assert.equal(item.suffix, "/box-die-registry");
+  assert.equal(item.icon, "scissors");
+  assert.equal(ADMIN_NAV_DEFAULT_GROUP["box-die-registry"], "g_tools");
+
+  const preset = presetNavLayout(ALL_NAV_IDS);
+  const tools = preset.groups.find((group) => group.id === "g_tools");
+  assert.ok(tools.itemIds.includes("box-die-registry"));
+});
+
+test("сохранённая раскладка получает новую вкладку в «Инструменты»", () => {
+  const stored = {
+    version: ADMIN_NAV_LAYOUT_VERSION,
+    order: [{ type: "group", id: "g_tools" }],
+    groups: [
+      { id: "g_tools", label: "Инструменты", icon: "wrench", itemIds: ["carton-calc"] },
+    ],
+    icons: {},
+    labels: {},
+  };
+  const layout = sanitizeNavLayout(stored, ALL_NAV_IDS);
+  const tools = layout.groups.find((group) => group.id === "g_tools");
+  assert.ok(tools.itemIds.includes("box-die-registry"));
+});
+
+test("страница и API доступны owner/admin/manager, но не макулатурщику", () => {
+  for (const role of ["owner", "admin", "manager"]) {
+    assert.equal(
+      canAccessAdminPage(role, "/secret/box-die-registry", "secret"),
+      true,
+      `${role} видит страницу`
+    );
+    assert.equal(
+      canAccessAdminApi(role, "/api/admin/box-die-registry", "PUT"),
+      true,
+      `${role} пишет API`
+    );
+  }
+  assert.equal(
+    canAccessAdminPage("wastepaper", "/secret/box-die-registry", "secret"),
+    false
+  );
+  assert.equal(
+    canAccessAdminApi("wastepaper", "/api/admin/box-die-registry", "PUT"),
+    false
+  );
+});

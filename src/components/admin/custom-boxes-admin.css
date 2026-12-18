@@ -402,3 +402,97 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── Модальное окно (кадрирование фото) ─────────────────── */
+
+.cbxa-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--adm-ink-deep) 45%, transparent);
+}
+
+.cbxa-modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  background: var(--adm-card);
+  border: 1px solid var(--adm-border);
+  border-radius: var(--adm-r, 12px);
+  padding: 16px 18px;
+  box-shadow: var(--adm-sh-md, 0 12px 32px rgba(0, 0, 0, 0.22));
+}
+
+.cbxa-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cbxa-modal__head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--adm-ink);
+}
+
+.cbxa-modal__hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--adm-ink-muted);
+}
+
+.cbxa-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.cbxa-crop-stage {
+  width: 100%;
+  border-radius: var(--adm-r-sm, 10px);
+  overflow: hidden;
+  border: 1px solid var(--adm-border);
+  background: var(--adm-paper);
+}
+
+.cbxa-crop-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  touch-action: none;
+  cursor: grab;
+}
+
+.cbxa-crop-canvas:active {
+  cursor: grabbing;
+}
+
+.cbxa-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cbxa-crop-zoom input[type="range"] {
+  flex: 1;
+  accent-color: var(--adm-pine);
+}
+
+.cbxa-crop-zoom__val {
+  min-width: 44px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--adm-ink-muted);
+}

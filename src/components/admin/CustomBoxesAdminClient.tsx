@@ -39,6 +39,7 @@ import {
 } from "@/lib/custom-boxes";
 import { toSameOriginMediaUrl } from "@/lib/media";
 import { FefcoFallbackDiagram } from "@/components/custom-boxes/FefcoFallbackDiagram";
+import { ImageCropModal } from "@/components/admin/ImageCropModal";
 import "./custom-boxes-admin.css";
 
 type EditorTab = "general" | "fefco" | "cardboards" | "sizes";
@@ -63,6 +64,10 @@ export function CustomBoxesAdminClient({
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [cropTarget, setCropTarget] = useState<{
+    item: CustomBoxFefcoOption;
+    file: File;
+  } | null>(null);
 
   async function handleUploadFefcoImage(item: CustomBoxFefcoOption, file: File | null) {
     if (!file) return;
@@ -647,7 +652,7 @@ export function CustomBoxesAdminClient({
                             style={{ display: "none" }}
                             onChange={(e) => {
                               const file = e.target.files?.[0] ?? null;
-                              void handleUploadFefcoImage(item, file);
+                              if (file) setCropTarget({ item, file });
                               e.target.value = "";
                             }}
                           />
@@ -1092,6 +1097,19 @@ export function CustomBoxesAdminClient({
             ))}
           </div>
         </div>
+      )}
+
+      {cropTarget && (
+        <ImageCropModal
+          file={cropTarget.file}
+          title={`Кадрирование фото FEFCO ${cropTarget.item.code || ""}`.trim()}
+          onCancel={() => setCropTarget(null)}
+          onConfirm={(cropped) => {
+            const { item } = cropTarget;
+            setCropTarget(null);
+            void handleUploadFefcoImage(item, cropped);
+          }}
+        />
       )}
     </div>
   );

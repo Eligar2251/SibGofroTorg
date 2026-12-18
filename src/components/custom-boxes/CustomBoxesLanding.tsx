@@ -30,6 +30,12 @@ import {
   type CustomBoxFefcoOption,
   type CustomBoxesConfig,
 } from "@/lib/custom-boxes";
+import {
+  estimateCustomBoxPrice,
+  formatCustomBoxPriceRange,
+  type CatalogBoxPriceInput,
+  type CustomBoxPriceEstimate,
+} from "@/lib/custom-box-price";
 import { toSameOriginMediaUrl } from "@/lib/media";
 import { digitsPhone, formatPhoneMask } from "@/lib/phone-mask";
 import { ConsentCheckbox, ConsentNote } from "@/components/forms/ConsentCheckbox";
@@ -82,8 +88,14 @@ type CommOption = (typeof COMM_OPTIONS)[number]["id"];
 
 export function CustomBoxesLanding({
   config,
+  boxPriceCatalog = [],
+  sizeFefcoMap = {},
 }: {
   config: CustomBoxesConfig;
+  /** Коробки нашего прайса (каталога) с габаритами и ценами — для примерной цены. */
+  boxPriceCatalog?: CatalogBoxPriceInput[];
+  /** Номера FEFCO по id пресета размера (из реестра штанцформ). */
+  sizeFefcoMap?: Record<string, string>;
 }) {
   const { general } = config;
   const { phone, phoneHref, messengerBanner } = useSiteSettings();
@@ -166,6 +178,54 @@ export function CustomBoxesLanding({
     }
     return currentSizePreset?.label ?? "Не указан";
   }, [isCustomActive, customL, customW, customH, currentSizePreset]);
+
+  /** Текущие габариты (Д × Ш × В в мм) для подбора примерной цены. */
+  const selectedDims = useMemo(() => {
+    if (isCustomActive) {
+      const l = Math.round(Number(customL));
+      const w = Math.round(Number(customW));
+      const h = Math.round(Number(customH));
+      if (
+        Number.isFinite(l) &&
+        Number.isFinite(w) &&
+        Number.isFinite(h) &&
+        l >= 10 &&
+        w >= 10 &&
+        h >= 10
+      ) {
+        return { l, w, h };
+      }
+      return null;
+    }
+    if (!currentSizePreset) return null;
+    return {
+      l: currentSizePreset.lengthMm,
+      w: currentSizePreset.widthMm,
+      h: currentSizePreset.heightMm,
+    };
+  }, [isCustomActive, customL, customW, customH, currentSizePreset]);
+
+  /**
+   * Примерная цена по прайсу (коробки нашего каталога с размерами):
+   * диапазон по похожим коробкам, «цена после расчёта» — если не похожа.
+   */
+  const priceEstimate: CustomBoxPriceEstimate | null = useMemo(() => {
+    if (!selectedDims) return null;
+    return estimateCustomBoxPrice(
+      selectedDims.l,
+      selectedDims.w,
+      selectedDims.h,
+      boxPriceCatalog
+    );
+  }, [selectedDims, boxPriceCatalog]);
+
+  const priceEstimateLabel = useMemo(() => {
+    if (!priceEstimate) return "";
+    if (priceEstimate.kind === "range") {
+      return `${formatCustomBoxPriceRange(priceEstimate)} за шт.`;
+    }
+    return "Цена после расчёта";
+  }, [priceEstimate]);
 
   const qtyPresets = useMemo(() => {
     const base = general.minQty;
@@ -273,6 +333,11 @@ export function CustomBoxesLanding({
       leadTimeQtyBase: general.leadTimeQtyBase,
       leadTimeNormalDays: general.leadTimeNormalDays,
       leadTimeBusyDays: general.leadTimeBusyDays,
+      estimatedPriceText: priceEstimate
+        ? priceEstimate.kind === "range"
+          ? `${formatCustomBoxPriceRange(priceEstimate)} за шт. (примерно, по похожим коробкам прайса)`
+          : "после расчёта (коробка не похожа на типовые размеры прайса)"
+        : "",
     });
 
     try {
@@ -782,6 +847,11 @@ export function CustomBoxesLanding({
                                   {size.description}
                                 </span>
                               )}
+                              {sizeFefcoMap[size.id] && (
+                                <span className="cbx-size-chip__fefco">
+                                  FEFCO {sizeFefcoMap[size.id]}
+                                </span>
+                              )}
                             </button>
                           );
                         })}
@@ -856,6 +926,26 @@ export function CustomBoxesLanding({
                           <span className="cbx-hint">{general.customSizeHint}</span>
                         )}
                       </>
+                    )}
+
+                    {selectedDims && priceEstimate && (
+                      <div
+                        className={`cbx-price-estimate${
+                          priceEstimate.kind === "after-quote" ? " is-quote" : ""
+                        }`}
+                      >
+                        <span className="cbx-price-estimate__label">
+                          Примерная цена
+                        </span>
+                        <strong className="cbx-price-estimate__val">
+                          {priceEstimateLabel}
+                        </strong>
+                        <span className="cbx-price-estimate__hint">
+                          {priceEstimate.kind === "range"
+                            ? "Подобрана по похожим коробкам нашего прайса с размерами. Точную цену по тиражу посчитает менеджер после заявки."
+                            : "Такой размер не похож на типовые коробки нашего прайса — цену посчитаем индивидуально после заявки."}
+                        </span>
+                      </div>
                     )}
                   </div>
 
@@ -1132,7 +1222,9 @@ export function CustomBoxesLanding({
 
               <div className="cbx-summary__price-box">
                 <div className="cbx-summary__price-label">Стоимость</div>
-                <div className="cbx-summary__price-val">{general.priceNote}</div>
+                <div className="cbx-summary__price-val">
+                  {priceEstimateLabel || general.priceNote}
+                </div>
               </div>
 
               <p className="cbx-summary__note">

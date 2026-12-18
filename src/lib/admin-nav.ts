@@ -203,6 +203,12 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavCatalogItem[] = [
     label: "Калькулятор картона",
     icon: "calculator",
   },
+  {
+    id: "box-die-registry",
+    suffix: "/box-die-registry",
+    label: "Штанцформы коробок",
+    icon: "scissors",
+  },
   { id: "database", suffix: "/database", label: "База Данных", icon: "database" },
   { id: "settings", suffix: "/settings", label: "Настройки", icon: "settings" },
 ];
@@ -425,6 +431,7 @@ export function sanitizeNavLayout(
 export const ADMIN_NAV_DEFAULT_GROUP: Record<string, string> = {
   "carton-calc": "g_tools",
   "custom-boxes": "g_tools",
+  "box-die-registry": "g_tools",
 };
 
 /** Готовые группы «по смыслу». Пустые для текущей роли не попадают в меню. */
@@ -464,6 +471,7 @@ export function presetNavLayout(allowedItemIds: readonly string[]): AdminNavLayo
         "box-finder",
         "custom-boxes",
         "carton-calc",
+        "box-die-registry",
       ],
     },
     {

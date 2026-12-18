@@ -76,6 +76,12 @@ import {
   sanitizeCustomBoxesConfig,
   type CustomBoxesConfig,
 } from "./custom-boxes";
+import {
+  BOX_DIE_REGISTRY_SETTING_KEY,
+  parseBoxDieRegistry,
+  sanitizeBoxDieRegistry,
+  type BoxDieRegistry,
+} from "./box-die-registry";
 
 export const FEATURED_PRODUCTS_ORDER_SETTING_KEY = "featured_products_order";
 
@@ -2086,6 +2092,23 @@ export async function saveCustomBoxesConfig(
   const clean = sanitizeCustomBoxesConfig(raw);
   await updateSettings({
     [CUSTOM_BOXES_SETTING_KEY]: JSON.stringify(clean),
+  });
+  return clean;
+}
+
+// ─── Реестр «коробка → FEFCO + штанцформа» ─────────────────
+
+export async function getBoxDieRegistry(): Promise<BoxDieRegistry> {
+  const settings = await getSettings().catch(() => ({} as Record<string, string>));
+  return parseBoxDieRegistry(settings[BOX_DIE_REGISTRY_SETTING_KEY]);
+}
+
+export async function saveBoxDieRegistry(
+  raw: BoxDieRegistry
+): Promise<BoxDieRegistry> {
+  const clean = sanitizeBoxDieRegistry(raw);
+  await updateSettings({
+    [BOX_DIE_REGISTRY_SETTING_KEY]: JSON.stringify(clean),
   });
   return clean;
 }
