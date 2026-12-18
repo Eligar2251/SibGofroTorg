@@ -156,19 +156,55 @@ const PRICES = [
 test("примерная цена: точный двойник даёт узкий диапазон вокруг его цены", () => {
   const estimate = estimateCustomBoxPrice(200, 150, 80, PRICES);
   assert.equal(estimate.kind, "range");
-  assert.ok(estimate.min <= 30 && 30 <= estimate.max, `30 ₽ в диапазоне: ${estimate.min}..${estimate.max}`);
-  assert.ok(estimate.max <= 40, `диапазон узкий: ${estimate.min}..${estimate.max}`);
+  // Ориентир — цена самой коробки (30 ₽), коридор ±5 ₽.
+  assert.equal(estimate.min, 25);
+  assert.equal(estimate.max, 35);
+  assert.equal(estimate.matchCount, 1);
 });
 
-test("примерная цена: похожие коробки дают диапазон «от 30 до 45»-подобного вида", () => {
-  // Размер между первыми двумя коробками — обе похожи.
+test("примерная цена: размер между двумя коробками — узкий диапазон по ближайшим", () => {
+  // Размер между первыми двумя коробками — обе почти одинаково близки.
   const estimate = estimateCustomBoxPrice(225, 165, 90, PRICES);
   assert.equal(estimate.kind, "range");
-  assert.ok(estimate.min >= 25, `нижняя граница: ${estimate.min}`);
-  assert.ok(estimate.max <= 55, `верхняя граница: ${estimate.max}`);
-  assert.ok(estimate.min < estimate.max, "диапазон должен быть шире одной цены");
+  assert.equal(estimate.min, 32);
+  assert.equal(estimate.max, 42);
+  assert.equal(estimate.matchCount, 2);
+  assert.ok(estimate.max - estimate.min <= 10, "диапазон не шире 10 ₽");
   const text = formatCustomBoxPriceRange(estimate);
   assert.match(text, /^от [\d\s]+ до [\d\s]+ ₽$/);
+});
+
+test("примерная цена: диапазон никогда не шире 10 ₽", () => {
+  for (const [l, w, h] of [
+    [200, 150, 80],
+    [225, 165, 90],
+    [210, 155, 85],
+    [260, 190, 110],
+    [300, 220, 100],
+    [150, 120, 70],
+  ]) {
+    const estimate = estimateCustomBoxPrice(l, w, h, PRICES);
+    if (estimate.kind !== "range") continue;
+    assert.ok(
+      estimate.max - estimate.min <= 10,
+      `${l}×${w}×${h}: ${estimate.min}..${estimate.max} шире 10 ₽`
+    );
+  }
+});
+
+test("примерная цена: дальние коробки не размывают диапазон (регресс «от 19 до 60»)", () => {
+  // В прайсе есть дешёвая коробка совсем другого размера (19 ₽) и
+  // дорогая большая (60 ₽) — они НЕ должны растягивать диапазон.
+  const catalog = [
+    { id: "b-30", name: "Коробка 200×150×80", lengthMm: 200, widthMm: 150, heightMm: 80, price: 30 },
+    { id: "b-19", name: "Коробка 600×100×66", lengthMm: 600, widthMm: 100, heightMm: 66, price: 19 },
+    { id: "b-60", name: "Коробка 300×220×100", lengthMm: 300, widthMm: 220, heightMm: 100, price: 60 },
+  ];
+  const estimate = estimateCustomBoxPrice(200, 150, 80, catalog);
+  assert.equal(estimate.kind, "range");
+  assert.equal(estimate.min, 25);
+  assert.equal(estimate.max, 35);
+  assert.equal(estimate.matchCount, 1);
 });
 
 test("примерная цена: очень большая коробка ни на что не похожа — «цена после расчёта»", () => {
