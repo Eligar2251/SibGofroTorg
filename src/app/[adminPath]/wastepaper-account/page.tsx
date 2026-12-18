@@ -124,8 +124,8 @@ export default async function WastepaperAccountPage({
   return (
     <>
       {route.kind === "readonly" && (
-        <div role="status" style={{ padding: "10px 12px", border: "1px solid #f0c36d", background: "#fff8e6", borderRadius: 10, marginBottom: 12, fontSize: 13 }}>
-          <strong>Работа от локальной копии на этом ПК.</strong> Приёмы, сдачи, перевозки, платежи и справочники
+        <div role="status" style={{ padding: "10px 12px", border: "1px solid var(--adm-ui-warning-line)", background: "var(--adm-ui-warning-bg)", color: "var(--adm-ink)", borderRadius: 10, marginBottom: 12, fontSize: 13 }}>
+          <strong style={{ color: "var(--adm-ui-warning)" }}>Работа от локальной копии на этом ПК.</strong> Приёмы, сдачи, перевозки, платежи и справочники
           читаются из файла {local.configured ? `${local.root} \ pc-${local.computerId} \ sgt-working-db.json` : "локальной копии"} —
           раздел работает, даже когда база и интернет недоступны. Добавление и правка документов на время такого
           просмотра выключены, чтобы ничего не потерялось: проведите их после возврата к Supabase.
@@ -138,7 +138,7 @@ export default async function WastepaperAccountPage({
         </div>
       )}
       {loadError && (
-        <div role="alert" style={{ padding: "10px 12px", border: "1px solid #d29", background: "#fff0f3", borderRadius: 10, marginBottom: 12, fontSize: 13 }}>
+        <div role="alert" style={{ padding: "10px 12px", border: "1px solid var(--adm-ui-danger-line)", background: "var(--adm-ui-danger-bg)", color: "var(--adm-ui-danger)", borderRadius: 10, marginBottom: 12, fontSize: 13 }}>
           Данные макулатуры не загрузились, поэтому показан пустой раздел: {loadError}
         </div>
       )}

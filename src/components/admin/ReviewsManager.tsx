@@ -160,18 +160,18 @@ export function ReviewsManager() {
           <h3 className="admin-h2" style={{ marginBottom: 16 }}>Статистика отзывов</h3>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 24, alignItems: "center" }}>
             <div style={{ textAlign: "center", minWidth: 100 }}>
-              <div style={{ fontSize: 48, fontWeight: 800, color: "var(--ink)", lineHeight: 1 }}>
+              <div style={{ fontSize: 48, fontWeight: 800, color: "var(--adm-ink)", lineHeight: 1 }}>
                 {stats.averageRating.toFixed(1)}
               </div>
-              <div style={{ color: "var(--ink-muted)", fontSize: 14 }}>Средний рейтинг</div>
+              <div style={{ color: "var(--adm-ink-muted)", fontSize: 14 }}>Средний рейтинг</div>
             </div>
-            <div style={{ width: 1, height: 60, background: "var(--border)" }} />
+            <div style={{ width: 1, height: 60, background: "var(--adm-border)" }} />
             <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 200 }}>
               {[5,4,3,2,1].map(star => (
                 <div key={star} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <Star size={14} style={{ color: "var(--adm-kraft)" }} />
                   <span style={{ width: 30, textAlign: "right", fontSize: 13 }}>{star}</span>
-                  <div style={{ flex: 1, height: 8, background: "var(--border)", borderRadius: 4, overflow: "hidden" }}>
+                  <div style={{ flex: 1, height: 8, background: "var(--adm-border)", borderRadius: 4, overflow: "hidden" }}>
                     <div 
                       style={{ 
                         width: `${getDistributionBar(stats, star)}%`, 
@@ -182,21 +182,21 @@ export function ReviewsManager() {
                       }} 
                     />
                   </div>
-                  <span style={{ width: 50, textAlign: "right", fontSize: 13, color: "var(--ink-muted)" }}>
+                  <span style={{ width: 50, textAlign: "right", fontSize: 13, color: "var(--adm-ink-muted)" }}>
                     {stats.distribution[star as keyof typeof stats.distribution] || 0}%
                   </span>
                 </div>
               ))}
             </div>
-            <div style={{ width: 1, height: 60, background: "var(--border)" }} />
+            <div style={{ width: 1, height: 60, background: "var(--adm-border)" }} />
             <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 24, fontWeight: 700, color: "var(--ink)" }}>{stats.totalReviews}</div>
-              <div style={{ color: "var(--ink-muted)", fontSize: 13 }}>Всего отзывов</div>
+              <div style={{ fontSize: 24, fontWeight: 700, color: "var(--adm-ink)" }}>{stats.totalReviews}</div>
+              <div style={{ color: "var(--adm-ink-muted)", fontSize: 13 }}>Всего отзывов</div>
             </div>
-            <div style={{ width: 1, height: 60, background: "var(--border)" }} />
+            <div style={{ width: 1, height: 60, background: "var(--adm-border)" }} />
             <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 24, fontWeight: 700, color: "var(--ink)" }}>{stats.withPhotos}</div>
-              <div style={{ color: "var(--ink-muted)", fontSize: 13 }}>С фото</div>
+              <div style={{ fontSize: 24, fontWeight: 700, color: "var(--adm-ink)" }}>{stats.withPhotos}</div>
+              <div style={{ color: "var(--adm-ink-muted)", fontSize: 13 }}>С фото</div>
             </div>
           </div>
         </div>
@@ -212,7 +212,7 @@ export function ReviewsManager() {
       <div className="admin-card" style={{ padding: 16, marginBottom: 16 }}>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
           <div style={{ position: "relative", flex: 1, minWidth: 200 }}>
-            <Filter size={16} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--ink-muted)" }} />
+            <Filter size={16} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--adm-ink-muted)" }} />
             <input
               type="text"
               className="admin-input"
@@ -245,7 +245,7 @@ export function ReviewsManager() {
             <h3 className="admin-h2" style={{ marginBottom: 16 }}>
               {moderationData.action === "approve" ? "Одобрить отзыв?" : "Отклонить отзыв?"}
             </h3>
-            <p style={{ color: "var(--ink-muted)", marginBottom: 16 }}>
+            <p style={{ color: "var(--adm-ink-muted)", marginBottom: 16 }}>
               {moderationData.action === "approve" 
                 ? "Отзыв станет видимым на сайте." 
                 : "Отзыв не будет показан покупателям. Укажите причину отклонения."}
@@ -350,12 +350,12 @@ export function ReviewsManager() {
                       <p style={{ fontWeight: 600, marginBottom: 8 }}>Фото ({r.images.length}):</p>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                         {r.images.map((img, i) => (
-                          <NextImage key={i} src={img.url} alt="" width={100} height={100} sizes="100px" style={{ width: 100, height: 100, objectFit: "cover", borderRadius: 8, border: "1px solid var(--border)" }} />
+                          <NextImage key={i} src={img.url} alt="" width={100} height={100} sizes="100px" style={{ width: 100, height: 100, objectFit: "cover", borderRadius: 8, border: "1px solid var(--adm-border)" }} />
                         ))}
                       </div>
                     </div>
                   )}
-                  <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", paddingTop: 16, borderTop: "1px solid var(--border)" }}>
+                  <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", paddingTop: 16, borderTop: "1px solid var(--adm-border)" }}>
                     {r.moderationStatus === "pending" && (
                       <>
                         <button onClick={() => { setViewingId(null); startModeration(r.id, "approve"); }} className="admin-btn admin-btn--primary">Одобрить</button>
@@ -477,7 +477,7 @@ export function ReviewsManager() {
             >
               <ChevronLeft size={16} />
             </button>
-            <span style={{ padding: "0 16px", color: "var(--ink-muted)" }}>
+            <span style={{ padding: "0 16px", color: "var(--adm-ink-muted)" }}>
               Страница {currentPage} из {totalPages}
             </span>
             <button

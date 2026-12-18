@@ -522,9 +522,9 @@ export function ProductListClient({
                                   fontWeight: 700,
                                   padding: "1px 6px",
                                   borderRadius: 5,
-                                  background: product.isGroupPrimary ? "#FFF3D6" : "#EEF4FF",
-                                  color: product.isGroupPrimary ? "#966000" : "#2356A8",
-                                  border: product.isGroupPrimary ? "1px solid #EBD094" : "1px solid #C8DBFA",
+                                  background: product.isGroupPrimary ? "var(--adm-kraft-pale)" : "var(--adm-steel-pale)",
+                                  color: product.isGroupPrimary ? "var(--adm-kraft)" : "var(--adm-steel)",
+                                  border: product.isGroupPrimary ? "1px solid var(--adm-kraft-line)" : "1px solid var(--adm-steel-line)",
                                 }}
                                 title="Карточка объединена с другими товарами в одну карточку на витрине"
                               >

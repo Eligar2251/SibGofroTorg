@@ -53,7 +53,7 @@
 .ptg-step--active {
   border-color: var(--adm-kraft, #c8860a);
   background: var(--adm-kraft-pale, #fdf3dc);
-  color: #7a5206;
+  color: var(--adm-kraft, #7a5206);
 }
 
 .ptg-step--active .ptg-step__num {
@@ -175,7 +175,7 @@
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: #ffffff;
+  background: var(--adm-card, #ffffff);
   border: 1px solid var(--adm-border, #dbd8d0);
   font-size: 20px;
 }
@@ -575,7 +575,7 @@
   height: 22px;
   border: 1px solid var(--adm-border, #dbd8d0);
   border-radius: 5px;
-  background: #ffffff;
+  background: var(--adm-card, #ffffff);
   color: var(--adm-ink-muted, #6b6b60);
   cursor: pointer;
 }

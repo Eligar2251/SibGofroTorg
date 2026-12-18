@@ -471,6 +471,11 @@ export interface CustomBoxOrderDraft {
   leadTimeQtyBase: number;
   leadTimeNormalDays: number;
   leadTimeBusyDays: number;
+  /**
+   * Примерная цена по подбору (диапазон по похожим коробкам прайса),
+   * например «от 30 до 45 ₽/шт». Пусто — не считалась.
+   */
+  estimatedPriceText?: string;
 }
 
 /**
@@ -494,6 +499,9 @@ export function buildCustomBoxOrderPayload(draft: CustomBoxOrderDraft): {
     `Размер: ${draft.sizeText}${draft.isCustomSize ? " (свой размер)" : " (стандартный пресет)"}`,
     `Тип картона: ${draft.cardboardCode}${draft.cardboardName ? ` — ${draft.cardboardName}` : ""}`,
     `Тираж: ${qty} шт.`,
+    ...(draft.estimatedPriceText
+      ? [`Примерная цена по подбору: ${draft.estimatedPriceText}`]
+      : []),
     "Цена: рассчитывается по заявке",
     `Сроки: ${draft.leadTimeQtyBase} шт. — до ${draft.leadTimeNormalDays} дн. (при большой загрузке до ${draft.leadTimeBusyDays} дн.)`,
     `Согласование образца: ${draft.sampleAcknowledged ? "подтверждено клиентом (запуск только после утверждения образца)" : "не подтверждено"}`,

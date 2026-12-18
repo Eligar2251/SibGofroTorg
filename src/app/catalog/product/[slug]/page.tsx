@@ -7,6 +7,7 @@ import {
   getAllCategories,
   getProductReviews,
   getProductReviewStats,
+  getBoxDieRegistry,
 } from "@/lib/supabase-queries";
 import {
   ProductDetailClient,
@@ -38,6 +39,7 @@ import {
   resolveLinkedCardLabels,
   resolveLinkedGroupTitle,
 } from "@/lib/product-links";
+import { productFefcoMap } from "@/lib/box-die-registry";
 
 export const revalidate = 120;
 
@@ -117,6 +119,7 @@ function buildPdpCardEntry(
   isPrimary: boolean,
   reviewsRaw: any[],
   reviewStatsRaw: any,
+  fefco?: string,
 ): PdpCardEntry {
   const category = allCats.find((c) => c.id === p.categoryId) || null;
   const outOfStock = isOutOfStock(p);
@@ -141,6 +144,7 @@ function buildPdpCardEntry(
         : "Размеры (ДхШхВ)",
       value: dims,
     },
+    fefco && { label: "FEFCO", value: fefco },
     p.material && { label: "Материал", value: p.material },
     p.packQty && { label: "В упаковке", value: `${p.packQty} шт.` },
     p.weight && { label: "Вес единицы", value: `${p.weight} кг` },
@@ -271,6 +275,14 @@ export default async function ProductPage({
     perCardReviews.map((entry) => [entry.id, entry] as const),
   );
 
+  // Номера FEFCO из реестра штанцформ — показываем в характеристиках.
+  const fefcoMap = productFefcoMap(
+    await getBoxDieRegistry().catch(() => ({
+      version: 1 as const,
+      entries: [],
+    })),
+  );
+
   const cards: PdpCardEntry[] = groupMembers.map((member) => {
     const revEntry = reviewsMap.get(member.id);
     return buildPdpCardEntry(
@@ -280,6 +292,7 @@ export default async function ProductPage({
       member.id === primaryId,
       revEntry?.reviews || [],
       revEntry?.reviewStats || EMPTY_REVIEW_STATS,
+      fefcoMap[member.id],
     );
   });
 

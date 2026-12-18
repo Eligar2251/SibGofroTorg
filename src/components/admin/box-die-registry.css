@@ -1,0 +1,242 @@
+/* =========================================================
+   FILE: src/components/admin/box-die-registry.css
+   Страница «Штанцформы коробок» в админке.
+   Все цвета — через токены темы --adm-*, чтобы тёмные темы
+   админки работали без отдельных правок.
+   ========================================================= */
+
+.bdr-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bdr-panel {
+  background: var(--adm-card);
+  border: 1px solid var(--adm-border);
+  border-radius: var(--adm-r, 12px);
+  padding: 16px 18px;
+}
+
+.bdr-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.bdr-panel__head--sub {
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.bdr-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--adm-ink);
+}
+
+.bdr-panel__subtitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--adm-ink);
+}
+
+.bdr-panel__hint {
+  margin: 8px 0 0;
+  max-width: 720px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--adm-ink-muted);
+}
+
+.bdr-panel__stats {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--adm-ink-soft);
+}
+
+.bdr-panel__stats strong {
+  color: var(--adm-ink);
+}
+
+.bdr-status {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--adm-r-sm, 10px);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.bdr-status--ok {
+  background: var(--adm-ui-success-bg);
+  border: 1px solid var(--adm-ui-success-line);
+  color: var(--adm-ui-success);
+}
+
+.bdr-status--err {
+  background: var(--adm-ui-danger-bg);
+  border: 1px solid var(--adm-ui-danger-line);
+  color: var(--adm-ui-danger);
+}
+
+.bdr-status--hint {
+  background: var(--adm-ui-warning-bg);
+  border: 1px solid var(--adm-ui-warning-line);
+  color: var(--adm-ui-warning);
+}
+
+.bdr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--adm-r-sm, 10px);
+  border: 1px solid var(--adm-border);
+  background: var(--adm-ui-surface-2);
+  color: var(--adm-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bdr-btn:hover:not(:disabled) {
+  background: var(--adm-ui-hover);
+}
+
+.bdr-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bdr-btn--primary {
+  background: var(--adm-pine);
+  border-color: var(--adm-pine-line);
+  color: var(--adm-on-accent);
+}
+
+.bdr-btn--primary:hover:not(:disabled) {
+  background: var(--adm-pine);
+  filter: brightness(1.1);
+}
+
+.bdr-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--adm-ink-muted);
+  min-width: 260px;
+  flex: 0 1 320px;
+}
+
+.bdr-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.bdr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--adm-border);
+  flex-wrap: wrap;
+}
+
+.bdr-row:first-child {
+  border-top: none;
+}
+
+.bdr-row__box {
+  min-width: 220px;
+  flex: 1 1 260px;
+}
+
+.bdr-row__title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--adm-ink);
+  line-height: 1.35;
+}
+
+.bdr-row__meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--adm-ink-muted);
+}
+
+.bdr-row__fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bdr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bdr-field span {
+  font-size: 11px;
+  color: var(--adm-ink-muted);
+  white-space: nowrap;
+}
+
+.bdr-field--fefco {
+  width: 110px;
+}
+
+.bdr-field--mm {
+  width: 120px;
+}
+
+.bdr-field--note {
+  width: 190px;
+}
+
+.bdr-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--adm-r-sm, 10px);
+  border: 1px solid var(--adm-border-mid);
+  background: var(--adm-ui-surface);
+  color: var(--adm-ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.bdr-input:focus {
+  border-color: var(--adm-steel);
+  background: var(--adm-ui-surface-2);
+}
+
+.bdr-input::placeholder {
+  color: var(--adm-ink-muted);
+}
+
+.bdr-empty {
+  padding: 18px 4px;
+  font-size: 13px;
+  color: var(--adm-ink-muted);
+}
+
+@media (max-width: 720px) {
+  .bdr-row__fields {
+    width: 100%;
+  }
+
+  .bdr-search {
+    min-width: 0;
+  }
+}

@@ -370,7 +370,7 @@ export function LinkedProductsEditor({
           flexWrap: "wrap",
         }}
       >
-        <p style={{ margin: 0, fontSize: 12.5, color: "#6A635C", lineHeight: 1.5 }}>
+        <p style={{ margin: 0, fontSize: 12.5, color: "var(--adm-ink-muted)", lineHeight: 1.5 }}>
           Объедините несколько отдельных товаров (разные размеры, цвета, намотки или марки)
           в <strong>одну карточку как на Ozon</strong>. У каждого товара остаётся свой артикул,
           цена, штрихкод и складской остаток, а покупатель переключается между ними в один клик
@@ -387,7 +387,7 @@ export function LinkedProductsEditor({
               display: "inline-flex",
               alignItems: "center",
               gap: 6,
-              color: "#A43D2B",
+              color: "var(--adm-rust)",
               flexShrink: 0,
             }}
           >
@@ -412,7 +412,7 @@ export function LinkedProductsEditor({
               left: 12,
               top: "50%",
               transform: "translateY(-50%)",
-              color: "#8B8177",
+              color: "var(--adm-ink-muted)",
               pointerEvents: "none",
             }}
           />
@@ -439,7 +439,7 @@ export function LinkedProductsEditor({
                 background: "none",
                 border: "none",
                 cursor: "pointer",
-                color: "#8B8177",
+                color: "var(--adm-ink-muted)",
                 padding: 4,
               }}
             >
@@ -452,10 +452,10 @@ export function LinkedProductsEditor({
           <div
             style={{
               marginTop: 6,
-              border: "1px solid #DDD6CB",
+              border: "1px solid var(--adm-border-mid)",
               borderRadius: 10,
-              background: "#FFFFFF",
-              boxShadow: "0 10px 28px rgba(31, 25, 20, 0.09)",
+              background: "var(--adm-card)",
+              boxShadow: "var(--adm-sh-md)",
               maxHeight: 280,
               overflowY: "auto",
               zIndex: 20,
@@ -466,9 +466,9 @@ export function LinkedProductsEditor({
                 padding: "7px 12px",
                 fontSize: 11,
                 fontWeight: 600,
-                color: "#8B8177",
-                borderBottom: "1px solid #EFEAE2",
-                background: "#FAF8F4",
+                color: "var(--adm-ink-muted)",
+                borderBottom: "1px solid var(--adm-border)",
+                background: "var(--adm-paper-warm)",
                 display: "flex",
                 justifyContent: "space-between",
               }}
@@ -488,7 +488,7 @@ export function LinkedProductsEditor({
                 style={{
                   padding: "16px 14px",
                   fontSize: 13,
-                  color: "#8B8177",
+                  color: "var(--adm-ink-muted)",
                   textAlign: "center",
                 }}
               >
@@ -515,7 +515,7 @@ export function LinkedProductsEditor({
                       padding: "8px 12px",
                       background: "transparent",
                       border: "none",
-                      borderBottom: "1px solid #F3EFE8",
+                      borderBottom: "1px solid var(--adm-border-soft)",
                       cursor: "pointer",
                       textAlign: "left",
                     }}
@@ -525,8 +525,8 @@ export function LinkedProductsEditor({
                         width: 38,
                         height: 38,
                         borderRadius: 7,
-                        background: "#F5F2EC",
-                        border: "1px solid #E6E0D6",
+                        background: "var(--adm-paper-warm)",
+                        border: "1px solid var(--adm-border)",
                         overflow: "hidden",
                         display: "flex",
                         alignItems: "center",
@@ -546,7 +546,7 @@ export function LinkedProductsEditor({
                           }}
                         />
                       ) : (
-                        <Package size={16} color="#9A9086" />
+                        <Package size={16} color="var(--adm-ink-muted)" />
                       )}
                     </div>
 
@@ -555,7 +555,7 @@ export function LinkedProductsEditor({
                         style={{
                           fontSize: 13,
                           fontWeight: 600,
-                          color: "#1F1B16",
+                          color: "var(--adm-ink)",
                           whiteSpace: "nowrap",
                           overflow: "hidden",
                           textOverflow: "ellipsis",
@@ -569,7 +569,7 @@ export function LinkedProductsEditor({
                           flexWrap: "wrap",
                           gap: 8,
                           fontSize: 11.5,
-                          color: "#7B7268",
+                          color: "var(--adm-ink-muted)",
                           marginTop: 2,
                         }}
                       >
@@ -582,7 +582,7 @@ export function LinkedProductsEditor({
                         </span>
                         <span
                           style={{
-                            color: stock > 0 ? "#246B3D" : "#8B8177",
+                            color: stock > 0 ? "var(--adm-pine)" : "var(--adm-ink-muted)",
                             fontWeight: 600,
                           }}
                         >
@@ -591,8 +591,8 @@ export function LinkedProductsEditor({
                         {groupCount >= 2 && (
                           <span
                             style={{
-                              background: "#EEF4FF",
-                              color: "#2356A8",
+                              background: "var(--adm-steel-pale)",
+                              color: "var(--adm-steel)",
                               padding: "0 6px",
                               borderRadius: 4,
                               fontWeight: 600,
@@ -611,11 +611,11 @@ export function LinkedProductsEditor({
                         gap: 4,
                         fontSize: 12,
                         fontWeight: 700,
-                        color: "#C8860A",
+                        color: "var(--adm-kraft)",
                         padding: "5px 10px",
                         borderRadius: 7,
-                        background: "#FFF8EB",
-                        border: "1px solid #F0D49B",
+                        background: "var(--adm-kraft-pale)",
+                        border: "1px solid var(--adm-kraft-line)",
                         flexShrink: 0,
                       }}
                     >
@@ -636,16 +636,16 @@ export function LinkedProductsEditor({
           style={{
             padding: "12px 14px",
             borderRadius: 10,
-            background: "#FAF8F4",
-            border: "1px dashed #DED7CC",
+            background: "var(--adm-paper-warm)",
+            border: "1px dashed var(--adm-border-mid)",
             fontSize: 12.5,
-            color: "#7A7167",
+            color: "var(--adm-ink-muted)",
             display: "flex",
             alignItems: "center",
             gap: 10,
           }}
         >
-          <Layers size={16} color="#9C9286" style={{ flexShrink: 0 }} />
+          <Layers size={16} color="var(--adm-ink-muted)" style={{ flexShrink: 0 }} />
           <span>
             Сейчас этот товар отображается как отдельная карточка. Выберите другой товар
             в поиске выше, чтобы показывать их вместе в одной карточке.
@@ -657,9 +657,9 @@ export function LinkedProductsEditor({
       {isLinked && (
         <div
           style={{
-            border: "1px solid #E3DCD1",
+            border: "1px solid var(--adm-border)",
             borderRadius: 12,
-            background: "#FCFBF9",
+            background: "var(--adm-paper-warm)",
             padding: 14,
             display: "flex",
             flexDirection: "column",
@@ -671,15 +671,15 @@ export function LinkedProductsEditor({
             style={{
               padding: "10px 12px",
               borderRadius: 9,
-              background: "#FFFFFF",
-              border: "1px solid #EAE4DA",
+              background: "var(--adm-card)",
+              border: "1px solid var(--adm-border)",
             }}
           >
             <div
               style={{
                 fontSize: 11.5,
                 fontWeight: 700,
-                color: "#6A635C",
+                color: "var(--adm-ink-muted)",
                 marginBottom: 8,
                 display: "flex",
                 alignItems: "center",
@@ -689,11 +689,11 @@ export function LinkedProductsEditor({
             >
               <span>
                 Предпросмотр на сайте ·{" "}
-                <strong style={{ color: "#1F1B16" }}>
+                <strong style={{ color: "var(--adm-ink)" }}>
                   {(groupTitle.trim() || autoGroupTitle) + ":"}
                 </strong>
               </span>
-              <span style={{ fontWeight: 500, color: "#8B8177" }}>
+              <span style={{ fontWeight: 500, color: "var(--adm-ink-muted)" }}>
                 Всего вариантов: {resolvedMembers.length}
               </span>
             </div>
@@ -712,9 +712,9 @@ export function LinkedProductsEditor({
                       padding: "5px 10px 5px 6px",
                       borderRadius: 9,
                       border: isSelf
-                        ? "2px solid #1E6B4B"
-                        : "1px solid #DCD5C9",
-                      background: isSelf ? "#F1FAF5" : "#FFFFFF",
+                        ? "2px solid var(--adm-pine)"
+                        : "1px solid var(--adm-border-mid)",
+                      background: isSelf ? "var(--adm-pine-pale)" : "var(--adm-paper-warm)",
                       opacity: stock > 0 ? 1 : 0.72,
                     }}
                   >
@@ -723,7 +723,7 @@ export function LinkedProductsEditor({
                         width: 28,
                         height: 28,
                         borderRadius: 6,
-                        background: "#F5F2EC",
+                        background: "var(--adm-paper)",
                         overflow: "hidden",
                         display: "flex",
                         alignItems: "center",
@@ -743,7 +743,7 @@ export function LinkedProductsEditor({
                           }}
                         />
                       ) : (
-                        <Package size={13} color="#9A9086" />
+                        <Package size={13} color="var(--adm-ink-muted)" />
                       )}
                     </div>
                     <div style={{ lineHeight: 1.2 }}>
@@ -751,7 +751,7 @@ export function LinkedProductsEditor({
                         style={{
                           fontSize: 12,
                           fontWeight: 700,
-                          color: "#1F1B16",
+                          color: "var(--adm-ink)",
                           display: "flex",
                           alignItems: "center",
                           gap: 4,
@@ -761,13 +761,13 @@ export function LinkedProductsEditor({
                         {isPrimary && (
                           <span
                             title="Главная карточка в каталоге"
-                            style={{ color: "#C8860A", display: "inline-flex" }}
+                            style={{ color: "var(--adm-kraft)", display: "inline-flex" }}
                           >
                             <Crown size={11} />
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: 10.5, color: "#6F675E" }}>
+                      <div style={{ fontSize: 10.5, color: "var(--adm-ink-muted)" }}>
                         {m.price != null
                           ? `${m.price.toLocaleString("ru-RU")} ₽`
                           : "По запросу"}
@@ -797,7 +797,7 @@ export function LinkedProductsEditor({
 
           {/* Список карточек в связке */}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "#4E473F" }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--adm-ink-soft)" }}>
               Карточки в одной связке (главная показывается в каталоге первой):
             </div>
 
@@ -815,10 +815,10 @@ export function LinkedProductsEditor({
                     gap: 10,
                     padding: "9px 11px",
                     borderRadius: 10,
-                    background: isPrimary ? "#FFFDF7" : "#FFFFFF",
+                    background: isPrimary ? "var(--adm-kraft-pale)" : "var(--adm-card)",
                     border: isPrimary
-                      ? "1.5px solid #E2B866"
-                      : "1px solid #E5DFD5",
+                      ? "1.5px solid var(--adm-kraft-line)"
+                      : "1px solid var(--adm-border)",
                     flexWrap: "wrap",
                   }}
                 >
@@ -838,10 +838,10 @@ export function LinkedProductsEditor({
                       padding: "5px 9px",
                       borderRadius: 7,
                       border: isPrimary
-                        ? "1px solid #D99B26"
-                        : "1px solid #DDD6CB",
-                      background: isPrimary ? "#FFF3D6" : "#F8F6F2",
-                      color: isPrimary ? "#966000" : "#6F675E",
+                        ? "1px solid var(--adm-kraft)"
+                        : "1px solid var(--adm-border-mid)",
+                      background: isPrimary ? "var(--adm-kraft)" : "var(--adm-paper-warm)",
+                      color: isPrimary ? "var(--adm-on-accent)" : "var(--adm-ink-soft)",
                       fontSize: 11.5,
                       fontWeight: 700,
                       cursor: isPrimary ? "default" : "pointer",
@@ -858,8 +858,8 @@ export function LinkedProductsEditor({
                       width: 36,
                       height: 36,
                       borderRadius: 7,
-                      background: "#F5F2EC",
-                      border: "1px solid #E6E0D6",
+                      background: "var(--adm-paper)",
+                      border: "1px solid var(--adm-border)",
                       overflow: "hidden",
                       display: "flex",
                       alignItems: "center",
@@ -879,7 +879,7 @@ export function LinkedProductsEditor({
                         }}
                       />
                     ) : (
-                      <Package size={15} color="#9A9086" />
+                      <Package size={15} color="var(--adm-ink-muted)" />
                     )}
                   </div>
 
@@ -893,7 +893,7 @@ export function LinkedProductsEditor({
                         flexWrap: "wrap",
                         fontSize: 13,
                         fontWeight: 600,
-                        color: "#1F1B16",
+                        color: "var(--adm-ink)",
                       }}
                     >
                       <span>{member.name}</span>
@@ -904,8 +904,9 @@ export function LinkedProductsEditor({
                             fontWeight: 700,
                             padding: "1px 6px",
                             borderRadius: 4,
-                            background: "#E7F6EE",
-                            color: "#1E6B4B",
+                            background: "var(--adm-pine-pale)",
+                            color: "var(--adm-pine)",
+                            border: "1px solid var(--adm-pine-line)",
                           }}
                         >
                           {productId ? "Эта карточка" : "Создаваемая карточка"}
@@ -917,8 +918,9 @@ export function LinkedProductsEditor({
                             fontSize: 10.5,
                             padding: "1px 6px",
                             borderRadius: 4,
-                            background: "#F2EFEA",
-                            color: "#7B7268",
+                            background: "var(--adm-paper-warm)",
+                            color: "var(--adm-ink-muted)",
+                            border: "1px solid var(--adm-border)",
                           }}
                         >
                           Скрыт
@@ -928,7 +930,7 @@ export function LinkedProductsEditor({
                     <div
                       style={{
                         fontSize: 11.5,
-                        color: "#7B7268",
+                        color: "var(--adm-ink-muted)",
                         display: "flex",
                         gap: 8,
                         flexWrap: "wrap",
@@ -944,7 +946,7 @@ export function LinkedProductsEditor({
                       </span>
                       <span
                         style={{
-                          color: stock > 0 ? "#246B3D" : "#8B8177",
+                          color: stock > 0 ? "var(--adm-pine)" : "var(--adm-ink-muted)",
                           fontWeight: 600,
                         }}
                       >
@@ -990,8 +992,9 @@ export function LinkedProductsEditor({
                         width: 28,
                         height: 28,
                         borderRadius: 6,
-                        border: "1px solid #E1DBD0",
-                        background: "#FFFFFF",
+                        border: "1px solid var(--adm-border-mid)",
+                        background: "var(--adm-paper-warm)",
+                        color: "var(--adm-ink-soft)",
                         cursor: index === 0 ? "not-allowed" : "pointer",
                         opacity: index === 0 ? 0.35 : 1,
                         display: "inline-flex",
@@ -1010,8 +1013,9 @@ export function LinkedProductsEditor({
                         width: 28,
                         height: 28,
                         borderRadius: 6,
-                        border: "1px solid #E1DBD0",
-                        background: "#FFFFFF",
+                        border: "1px solid var(--adm-border-mid)",
+                        background: "var(--adm-paper-warm)",
+                        color: "var(--adm-ink-soft)",
                         cursor:
                           index === resolvedMembers.length - 1
                             ? "not-allowed"
@@ -1034,9 +1038,9 @@ export function LinkedProductsEditor({
                           width: 28,
                           height: 28,
                           borderRadius: 6,
-                          border: "1px solid #E1DBD0",
-                          background: "#FFFFFF",
-                          color: "#5E564E",
+                          border: "1px solid var(--adm-border-mid)",
+                          background: "var(--adm-paper-warm)",
+                          color: "var(--adm-ink-soft)",
                           display: "inline-flex",
                           alignItems: "center",
                           justifyContent: "center",
@@ -1057,9 +1061,9 @@ export function LinkedProductsEditor({
                         width: 28,
                         height: 28,
                         borderRadius: 6,
-                        border: "1px solid #ECD2CE",
-                        background: "#FFF6F5",
-                        color: "#B43E2F",
+                        border: "1px solid var(--adm-rust-line)",
+                        background: "var(--adm-rust-pale)",
+                        color: "var(--adm-rust)",
                         cursor: "pointer",
                         display: "inline-flex",
                         alignItems: "center",

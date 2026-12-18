@@ -841,11 +841,12 @@ export function BoxReportClient({ products }: { products: BoxProduct[] }) {
         }
         .box-report-table--compact th,
         .box-report-table--compact td {
-          border: 1px solid #999;
+          border: 1px solid var(--adm-border-mid);
+          color: var(--adm-ink);
           padding: 6px 8px;
           font-size: 11px;
         }
-        .box-report-table--compact th { background: #eee; font-weight: 700; }
+        .box-report-table--compact th { background: var(--adm-ui-surface-2); font-weight: 700; }
         .box-report-scale-hint {
           display: inline-flex;
           align-items: center;
@@ -1002,6 +1003,14 @@ export function BoxReportClient({ products }: { products: BoxProduct[] }) {
              с самого верха листа и корректно переносилась на страницы. */
           .admin-shell,
           .admin-content,
+          .box-report-table--compact th,
+          .box-report-table--compact td {
+            border-color: #999 !important;
+            color: #111 !important;
+          }
+          .box-report-table--compact th {
+            background: #eee !important;
+          }
           .box-report {
             display: block !important;
             min-height: 0 !important;
@@ -1580,7 +1589,7 @@ export function BoxReportClient({ products }: { products: BoxProduct[] }) {
                   ariaLabel="Заголовок таблицы"
                 />
               </h2>
-              <div style={{ fontSize: 12, color: "#666", marginBottom: 12 }}>
+              <div style={{ fontSize: 12, color: "var(--adm-ink-muted)", marginBottom: 12 }}>
                 <EditableText
                   value={currentSubtitle}
                   onChange={setSubtitleEdit}

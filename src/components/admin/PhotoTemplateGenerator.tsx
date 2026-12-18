@@ -138,8 +138,8 @@ function DragNumberInput({
           gap: 6,
           height: 32,
           padding: "0 8px",
-          background: "var(--bg-soft)",
-          border: "1px solid var(--border)",
+          background: "var(--adm-paper-warm)",
+          border: "1px solid var(--adm-border)",
           borderRadius: 6,
           cursor: "col-resize",
           userSelect: "none",
@@ -150,7 +150,7 @@ function DragNumberInput({
         onMouseUp={onMouseUp}
         onMouseLeave={onMouseUp}
       >
-        <span style={{ color: "var(--ink-faint)", fontSize: 11, letterSpacing: "0.06em" }}>
+        <span style={{ color: "var(--adm-ink-muted)", fontSize: 11, letterSpacing: "0.06em" }}>
           ↔
         </span>
         <input
@@ -165,7 +165,7 @@ function DragNumberInput({
             width: 48,
             font: "inherit",
             fontWeight: 700,
-            color: "var(--ink)",
+            color: "var(--adm-ink)",
             textAlign: "right",
             outline: "none",
           }}
@@ -3212,7 +3212,7 @@ export function PhotoTemplateGenerator({
                       </p>
 
                       {/* Тень текста (drag-based) */}
-                      <div className="ptg-side__title" style={{ marginTop: 8, fontSize: 12, color: "var(--ink-faint)" }}>
+                      <div className="ptg-side__title" style={{ marginTop: 8, fontSize: 12, color: "var(--adm-ink-muted)" }}>
                         Тень (drag для смещения)
                       </div>
                       <div className="ptg-grid2">
