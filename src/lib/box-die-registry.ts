@@ -240,3 +240,57 @@ export function parseBoxDieRegistry(raw: string | null | undefined): BoxDieRegis
     return emptyBoxDieRegistry();
   }
 }
+
+// ─── Фильтрация и сортировка списка реестра ─────────────────
+// Реестр показывает все товары каталога, но пользователю обычно нужны
+// только лотки и самосборные. Классификация — по названию товара
+// («Лоток …», «Коробка самосборная …») плюс номеру FEFCO: серия 4xx —
+// это самосборные конструкции (FEFCO 400, folder type).
+
+export type BoxDieProductKind = "tray" | "self-assembly" | "other";
+
+/** К какому типу относится товар: лоток, самосборная коробка или прочее. */
+export function classifyBoxDieProductKind(
+  name: string,
+  fefco?: string | null
+): BoxDieProductKind {
+  const text = String(name || "").toLowerCase();
+  // «Лоток», «лотки», «лотков», «гофролотки» и т.п.
+  if (/лоток|лотк/.test(text)) return "tray";
+  const code = String(fefco || "").trim();
+  // «Самосборная» в названии либо FEFCO серии 4xx (0427, 430 и т.д.).
+  if (/самосбор/.test(text) || /^0?4\d\d$/.test(code)) return "self-assembly";
+  return "other";
+}
+
+export type BoxDieProductSort =
+  | "name-asc"
+  | "name-desc"
+  | "fefco"
+  | "unbound-first";
+
+/** Сортировка строк списка штанцформ. */
+export function compareBoxDieProducts(
+  sort: BoxDieProductSort,
+  a: { name: string; fefco: string; bound: boolean },
+  b: { name: string; fefco: string; bound: boolean }
+): number {
+  const byName = a.name.localeCompare(b.name, "ru");
+  switch (sort) {
+    case "name-desc":
+      return -byName;
+    case "fefco": {
+      const af = a.fefco.trim();
+      const bf = b.fefco.trim();
+      if (af && bf && af !== bf) return af.localeCompare(bf, "ru");
+      if (af !== bf) return af ? -1 : 1; // пустой FEFCO — в конец
+      return byName;
+    }
+    case "unbound-first":
+      if (a.bound !== b.bound) return a.bound ? 1 : -1;
+      return byName;
+    case "name-asc":
+    default:
+      return byName;
+  }
+}

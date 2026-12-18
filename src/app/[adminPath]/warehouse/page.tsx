@@ -34,6 +34,10 @@ import { WarehouseManager } from "@/components/admin/WarehouseManager";
 import { WarehouseRealtime } from "@/components/admin/WarehouseRealtime";
 import { getAdminDb } from "@/lib/supabase";
 import { getSettings } from "@/lib/supabase-queries";
+import {
+  HIDDEN_MONEY_ACCOUNTS_KEY,
+  parseHiddenMoneyAccounts,
+} from "@/lib/money-accounts-shared";
 import { verifySession } from "@/lib/auth";
 import { getMoneyAdjustments } from "@/lib/money-accounts";
 import { redactMoneyAdjustments } from "@/lib/money-accounts-shared";
@@ -377,10 +381,12 @@ export default async function AdminWarehousePage({
     takenIds: receiptTakenIdsFromTransports(transportsData),
   });
 
-  const needSettings = ["deals", "deliveries", "bank", "reports", "counterparties"].includes(initialTab);
-  const settings = needSettings
-    ? await getSettings().catch(() => ({} as Record<string, string>))
-    : ({} as Record<string, string>);
+  // Настройки нужны всегда: от них зависят скрытые денежные счета и
+  // вкладки банка (например, скрытая карта ЮМ).
+  const settings = await getSettings().catch(() => ({} as Record<string, string>));
+  const hiddenMoneyAccounts = parseHiddenMoneyAccounts(
+    settings[HIDDEN_MONEY_ACCOUNTS_KEY]
+  );
   const deliveryPriceRaw = Number(settings.delivery_price);
   const freeThresholdRaw = Number(settings.free_delivery_threshold);
   const deliveryPrice =
@@ -433,6 +439,7 @@ export default async function AdminWarehousePage({
       companyPhone={settings.phone || undefined}
       companyAddress={settings.address || undefined}
       tierDiscounts={tierDiscounts}
+      hiddenMoneyAccounts={hiddenMoneyAccounts}
     />
     </div>
   );

@@ -8,13 +8,20 @@
 // При сохранении реестра штанцформы АВТОМАТИЧЕСКИ выгружаются в базу
 // калькулятора листа картона (API /api/admin/box-die-registry), а
 // номера FEFCO появляются на сайте у товаров и у пресетов самосборных.
+//
+// Поиск, фильтры (лотки / самосборные / прочие, «только без
+// штанцформы») и сортировка сохраняются в localStorage и не
+// сбрасываются после сохранения реестра или перезагрузки страницы.
 // =========================================================
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Save, Scissors, Search } from "lucide-react";
 import {
   boxDieRegistryToCartonDies,
+  classifyBoxDieProductKind,
+  compareBoxDieProducts,
   createBoxDieEntryId,
+  type BoxDieProductSort,
   type BoxDieRegistry,
   type BoxDieRegistryEntry,
 } from "@/lib/box-die-registry";
@@ -98,6 +105,58 @@ export function BoxDieRegistryClient({
     null
   );
   const [filter, setFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState<
+    "all" | "tray" | "self-assembly" | "other"
+  >("all");
+  const [onlyUnbound, setOnlyUnbound] = useState(false);
+  const [sort, setSort] = useState<BoxDieProductSort>("name-asc");
+
+  // Поиск, фильтры и сортировка живут в localStorage: список не
+  // сбрасывается после сохранения реестра или перезагрузки страницы.
+  const uiStorageKey = "sibgofro:box-die-registry:ui";
+  const uiHydratedRef = useRef(false);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(uiStorageKey);
+      if (raw) {
+        const saved = JSON.parse(raw) as Record<string, unknown>;
+        if (typeof saved.filter === "string") setFilter(saved.filter);
+        if (
+          saved.kindFilter === "all" ||
+          saved.kindFilter === "tray" ||
+          saved.kindFilter === "self-assembly" ||
+          saved.kindFilter === "other"
+        ) {
+          setKindFilter(saved.kindFilter);
+        }
+        if (typeof saved.onlyUnbound === "boolean") {
+          setOnlyUnbound(saved.onlyUnbound);
+        }
+        if (
+          saved.sort === "name-asc" ||
+          saved.sort === "name-desc" ||
+          saved.sort === "fefco" ||
+          saved.sort === "unbound-first"
+        ) {
+          setSort(saved.sort);
+        }
+      }
+    } catch {
+      // localStorage недоступен — работаем с настройками по умолчанию.
+    }
+    uiHydratedRef.current = true;
+  }, []);
+  useEffect(() => {
+    if (!uiHydratedRef.current) return;
+    try {
+      window.localStorage.setItem(
+        uiStorageKey,
+        JSON.stringify({ filter, kindFilter, onlyUnbound, sort })
+      );
+    } catch {
+      // localStorage недоступен — просто не запоминаем.
+    }
+  }, [filter, kindFilter, onlyUnbound, sort]);
 
   const generatedDies = useMemo(
     () => boxDieRegistryToCartonDies(initialRegistry).length,
@@ -111,16 +170,59 @@ export function BoxDieRegistryClient({
     [rows]
   );
 
-  const filteredProducts = useMemo(() => {
+  /** Заполнена ли строка: FEFCO или габарит штанцформы A×B. */
+  function draftBound(key: string): boolean {
+    const r = rows[key];
+    return Boolean(
+      r && (r.fefco.trim() || (parseMm(r.dieA) > 0 && parseMm(r.dieB) > 0))
+    );
+  }
+
+  const visibleCustomSizes = useMemo(() => {
+    // Пресеты самосборных: при фильтре «лотки»/«прочие» секция не нужна.
+    if (kindFilter === "tray" || kindFilter === "other") return [];
     const q = filter.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
+    return customSizes.filter((size) => {
+      if (onlyUnbound && draftBound(rowKey("custom-size", size.id))) return false;
+      if (!q) return true;
+      return size.label.toLowerCase().includes(q);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customSizes, filter, kindFilter, onlyUnbound, rows]);
+
+  const visibleProducts = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const list = products.filter((p) => {
+      const key = rowKey("product", p.id);
+      const fefco = rows[key]?.fefco ?? "";
+      if (
+        kindFilter !== "all" &&
+        classifyBoxDieProductKind(p.name, fefco) !== kindFilter
+      ) {
+        return false;
+      }
+      if (onlyUnbound && draftBound(key)) return false;
+      if (!q) return true;
+      return (
         p.name.toLowerCase().includes(q) ||
         `${p.lengthMm} ${p.widthMm} ${p.heightMm}`.includes(q) ||
-        `${p.lengthMm}x${p.widthMm}x${p.heightMm}`.includes(q)
+        `${p.lengthMm}x${p.widthMm}x${p.heightMm}`.includes(q) ||
+        fefco.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) =>
+      compareBoxDieProducts(sort, {
+        name: a.name,
+        fefco: rows[rowKey("product", a.id)]?.fefco ?? "",
+        bound: draftBound(rowKey("product", a.id)),
+      }, {
+        name: b.name,
+        fefco: rows[rowKey("product", b.id)]?.fefco ?? "",
+        bound: draftBound(rowKey("product", b.id)),
+      })
     );
-  }, [products, filter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products, filter, kindFilter, onlyUnbound, sort, rows]);
 
   function updateRow(key: string, patch: Partial<RowDraft>) {
     setRows((prev) => {
@@ -315,15 +417,18 @@ export function BoxDieRegistryClient({
         )}
       </div>
 
-      {customSizes.length > 0 && (
+      {visibleCustomSizes.length > 0 && (
         <div className="bdr-panel">
           <div className="bdr-panel__head bdr-panel__head--sub">
             <h2 className="bdr-panel__subtitle">
-              Размеры самосборных коробок ({customSizes.length})
+              Размеры самосборных коробок ({visibleCustomSizes.length}
+              {visibleCustomSizes.length !== customSizes.length
+                ? ` из ${customSizes.length}`
+                : ""})
             </h2>
           </div>
           <div className="bdr-list">
-            {customSizes.map((size) =>
+            {visibleCustomSizes.map((size) =>
               renderRow(
                 rowKey("custom-size", size.id),
                 size.label,
@@ -338,20 +443,64 @@ export function BoxDieRegistryClient({
       <div className="bdr-panel">
         <div className="bdr-panel__head bdr-panel__head--sub">
           <h2 className="bdr-panel__subtitle">
-            Товары-коробки каталога ({products.length})
+            Товары-коробки каталога ({visibleProducts.length}
+            {visibleProducts.length !== products.length ? ` из ${products.length}` : ""})
           </h2>
           <label className="bdr-search">
             <Search size={14} />
             <input
               className="bdr-input"
-              placeholder="Поиск по названию или размеру"
+              placeholder="Поиск по названию, размеру или FEFCO"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
           </label>
         </div>
+        <div className="bdr-toolbar" role="group" aria-label="Фильтры и сортировка">
+          <div className="bdr-chips" role="group" aria-label="Тип товара">
+            {(
+              [
+                { value: "all", label: "Все" },
+                { value: "tray", label: "Лотки" },
+                { value: "self-assembly", label: "Самосборные" },
+                { value: "other", label: "Прочие" },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`bdr-chip${kindFilter === option.value ? " bdr-chip--active" : ""}`}
+                aria-pressed={kindFilter === option.value}
+                onClick={() => setKindFilter(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <label className="bdr-check">
+            <input
+              type="checkbox"
+              checked={onlyUnbound}
+              onChange={(e) => setOnlyUnbound(e.target.checked)}
+            />
+            <span>Только без штанцформы</span>
+          </label>
+          <label className="bdr-sort">
+            <span>Сортировка</span>
+            <select
+              className="bdr-input"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as BoxDieProductSort)}
+            >
+              <option value="name-asc">По названию (А–Я)</option>
+              <option value="name-desc">По названию (Я–А)</option>
+              <option value="fefco">По FEFCO</option>
+              <option value="unbound-first">Сначала без штанцформы</option>
+            </select>
+          </label>
+        </div>
         <div className="bdr-list">
-          {filteredProducts.map((product) =>
+          {visibleProducts.map((product) =>
             renderRow(
               rowKey("product", product.id),
               product.name,
@@ -359,7 +508,7 @@ export function BoxDieRegistryClient({
               product.price > 0 ? `${product.price.toLocaleString("ru-RU")} ₽` : undefined
             )
           )}
-          {filteredProducts.length === 0 && (
+          {visibleProducts.length === 0 && (
             <div className="bdr-empty">Ничего не найдено</div>
           )}
         </div>

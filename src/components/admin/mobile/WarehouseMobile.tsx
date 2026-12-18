@@ -254,6 +254,8 @@ export function WarehouseMobileBankDetails({
   sub,
   onOpenSub,
   debts,
+  hiddenYm = false,
+  hiddenVm = false,
 }: {
   data: WarehouseMobileBankData;
   /** Активная подвкладка — подсветка плитки. */
@@ -261,9 +263,19 @@ export function WarehouseMobileBankDetails({
   onOpenSub: (sub: WarehouseMobileBankSub) => void;
   /** Списки «Покупатели должны нам / Поставщики — мы должны» (.bank-due). */
   debts?: ReactNode;
+  /** Скрытая карта ЮМ (настройка владельца) — не показываем счёт и вкладку. */
+  hiddenYm?: boolean;
+  /** Скрытая карта В.М. — аналогично. */
+  hiddenVm?: boolean;
 }) {
   const [debtsOpen, setDebtsOpen] = useState(false);
   const todaySign = data.cashTodayNet >= 0 ? "+" : "−";
+  const balanceParts = [
+    "р/с",
+    "касса",
+    ...(hiddenYm ? [] : ["карта ЮМ"]),
+    ...(hiddenVm ? [] : ["карта В.М."]),
+  ].join(" + ");
   return (
     <section className={styles.bank} aria-label="Деньги и счета">
       {/* 1. Карточка баланса — тёмная, как десктопный hero */}
@@ -276,7 +288,7 @@ export function WarehouseMobileBankDetails({
         </div>
         <strong className={styles.bankHeroValue}>{r0(data.totalBalance)} ₽</strong>
         <div className={styles.bankHeroForecast}>
-          <span>р/с + касса + карта ЮМ</span>
+          <span>{balanceParts}</span>
           <span className={styles.bankHeroForecastVal}>
             прогноз <b>{r0(data.totalForecast)} ₽</b>
           </span>
@@ -313,37 +325,44 @@ export function WarehouseMobileBankDetails({
             </BankChip>
           </BankAccount>
 
-          <BankAccount
-            icon={<CreditCard size={17} />}
-            name="Карта ЮМ"
-            value={data.ymBalance}
-            tone="ym"
-            hint="Открыть карту ЮМ"
-            onOpen={() => onOpenSub("ym")}
-          >
-            <BankChip tone="pos">+{r0(data.ymIn)} ожидаем</BankChip>
-            <BankChip tone="neg">−{r0(data.ymOut)} к оплате</BankChip>
-            <BankChip tone="gold">→ {r0(data.ymForecast)} ₽</BankChip>
-          </BankAccount>
+          {!hiddenYm && (
+            <BankAccount
+              icon={<CreditCard size={17} />}
+              name="Карта ЮМ"
+              value={data.ymBalance}
+              tone="ym"
+              hint="Открыть карту ЮМ"
+              onOpen={() => onOpenSub("ym")}
+            >
+              <BankChip tone="pos">+{r0(data.ymIn)} ожидаем</BankChip>
+              <BankChip tone="neg">−{r0(data.ymOut)} к оплате</BankChip>
+              <BankChip tone="gold">→ {r0(data.ymForecast)} ₽</BankChip>
+            </BankAccount>
+          )}
 
-          <BankAccount
-            icon={<CreditCard size={17} />}
-            name="Карта В.М."
-            value={data.vmBalance}
-            tone="vm"
-            hint="Открыть карту В.М."
-            onOpen={() => onOpenSub("vm")}
-          >
-            <BankChip tone="pos">+{r0(data.vmIn)} ожидаем</BankChip>
-            <BankChip tone="neg">−{r0(data.vmOut)} к оплате</BankChip>
-            <BankChip tone="gold">→ {r0(data.vmForecast)} ₽</BankChip>
-          </BankAccount>
+          {!hiddenVm && (
+            <BankAccount
+              icon={<CreditCard size={17} />}
+              name="Карта В.М."
+              value={data.vmBalance}
+              tone="vm"
+              hint="Открыть карту В.М."
+              onOpen={() => onOpenSub("vm")}
+            >
+              <BankChip tone="pos">+{r0(data.vmIn)} ожидаем</BankChip>
+              <BankChip tone="neg">−{r0(data.vmOut)} к оплате</BankChip>
+              <BankChip tone="gold">→ {r0(data.vmForecast)} ₽</BankChip>
+            </BankAccount>
+          )}
         </div>
       </div>
 
       {/* 2. Подвкладки банка — ряд плиток, как действия в макулатуре */}
       <div className={styles.subs} role="tablist" aria-label="Разделы банка">
-        {BANK_SUBS.map((item) => {
+        {BANK_SUBS.filter(
+          (item) =>
+            !(hiddenYm && item.key === "ym") && !(hiddenVm && item.key === "vm")
+        ).map((item) => {
           const active = item.key === sub;
           const badge = item.key === "pending" ? data.pendingCount : 0;
           return (

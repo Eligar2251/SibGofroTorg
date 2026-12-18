@@ -33,6 +33,12 @@ import {
   getTransports,
 } from "@/lib/warehouse";
 import { getMoneyAdjustments } from "@/lib/money-accounts";
+import { getSettings } from "@/lib/supabase-queries";
+import {
+  HIDDEN_MONEY_ACCOUNTS_KEY,
+  isMoneyAccountHidden,
+  parseHiddenMoneyAccounts,
+} from "@/lib/money-accounts-shared";
 import { getWpFinanceData } from "@/lib/wastepaper-account";
 import {
   getWpBalance,
@@ -209,6 +215,19 @@ export default async function AdminDashboard() {
     accountTransfers,
     moneyAdjustments,
   );
+  // Скрытые счета (настройка владельца, например карта ЮМ): их плитки
+  // и суммы не показываем, чтобы карта не маячила в интерфейсе.
+  const hiddenAccounts = parseHiddenMoneyAccounts(
+    (await getSettings().catch(() => ({} as Record<string, string>)))[
+      HIDDEN_MONEY_ACCOUNTS_KEY
+    ]
+  );
+  const hideYm = isMoneyAccountHidden(hiddenAccounts, "ym_card");
+  const hideVm = isMoneyAccountHidden(hiddenAccounts, "vm_card");
+  const visibleAccountsBalance =
+    bankSummary.balance -
+    (hideYm ? bankSummary.ymCardBalance : 0) -
+    (hideVm ? bankSummary.vmCardBalance : 0);
   const cashCarryover = getCashCarryoverSummary(
     payments,
     salaries,
@@ -403,14 +422,18 @@ export default async function AdminDashboard() {
           </div>
           <div className="dash-control-card__balance">
             <span>Всего на счетах учёта</span>
-            <strong>{money(bankSummary.balance)}</strong>
+            <strong>{money(visibleAccountsBalance)}</strong>
             <small>Ожидает поступления {money(bankSummary.expectedIn)}</small>
           </div>
           <div className="dash-control-card__accounts">
             <div><span><CreditCard size={14} />Расчётный счёт</span><b>{money(bankSummary.bankBalance)}</b></div>
             <div><span><Banknote size={14} />Касса</span><b>{money(bankSummary.cashBalance)}</b></div>
-            <div><span><Wallet size={14} />Карта ЮМ</span><b>{money(bankSummary.ymCardBalance)}</b></div>
-            <div><span><Wallet size={14} />Карта В.М.</span><b>{money(bankSummary.vmCardBalance)}</b></div>
+            {!hideYm && (
+              <div><span><Wallet size={14} />Карта ЮМ</span><b>{money(bankSummary.ymCardBalance)}</b></div>
+            )}
+            {!hideVm && (
+              <div><span><Wallet size={14} />Карта В.М.</span><b>{money(bankSummary.vmCardBalance)}</b></div>
+            )}
           </div>
           <div className="dash-control-card__turnover">
             <span>Движение за месяц <b>{formatMonth(monthKey)}</b></span>

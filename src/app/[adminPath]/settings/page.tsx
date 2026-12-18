@@ -13,6 +13,10 @@ import { redirect } from "next/navigation";
 import { hasPermission, verifySession } from "@/lib/auth";
 import { isOwner } from "@/lib/admin-rbac";
 import { ADMIN_PATH } from "@/lib/admin-path";
+import {
+  HIDDEN_MONEY_ACCOUNTS_KEY,
+  parseHiddenMoneyAccounts,
+} from "@/lib/money-accounts-shared";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +38,10 @@ export default async function AdminSettingsPage() {
   // Владелец получает дополнительный блок: прямую правку денежных
   // счетов без документов. Обычный администратор его не видит.
   const ownerMode = isOwner(session.role);
+  // Скрытые счета (карта ЮМ и т.п.) — одна настройка на всех.
+  const hiddenAccounts = parseHiddenMoneyAccounts(
+    settingsMap[HIDDEN_MONEY_ACCOUNTS_KEY]
+  );
 
   return (
     <div>
@@ -42,7 +50,7 @@ export default async function AdminSettingsPage() {
       {ownerMode && (
         <div className="admin-card" style={{ marginBottom: "1.5rem" }}>
           <div className="admin-card__pad">
-            <OwnerMoneyPanel />
+            <OwnerMoneyPanel hiddenAccounts={hiddenAccounts} />
           </div>
         </div>
       )}
@@ -68,7 +76,7 @@ export default async function AdminSettingsPage() {
       <AdminUsersManager />
 
       <div className="admin-settings-section">
-        <SettingsForm settings={settingsMap} adminPath={ADMIN_PATH} />
+        <SettingsForm settings={settingsMap} adminPath={ADMIN_PATH} ownerMode={ownerMode} />
       </div>
 
       <div style={{ marginTop: "2.5rem" }}>

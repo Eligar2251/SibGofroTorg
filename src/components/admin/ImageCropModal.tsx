@@ -5,6 +5,10 @@
 // Кадрирование фото перед загрузкой: рамка 16:10, зум кнопками
 // и ползунком («отдалить / приблизить»), перетаскивание мышью.
 // Результат — PNG (прозрачность сохраняется).
+//
+// Зум НЕ привязан к размеру фото: отдалять можно меньше «вписания
+// в кадр» — картинка уменьшается вплоть до полей за рамкой (для PNG
+// с прозрачным фоном это нормально, поля остаются прозрачными).
 // =========================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,8 +20,29 @@ const FRAME_H = 300;
 /** Размер результата, px. */
 const OUT_W = 1600;
 const OUT_H = 1000;
-const MIN_ZOOM = 1;
+// Фиксированный предел отдаления, без привязки к размеру фото:
+// на 20% картинка спокойно меньше кадра, поля остаются прозрачными.
+const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 4;
+
+/**
+ * Позиция картинки по одной оси: картинка может быть и больше, и меньше
+ * кадра. Держим её в пределах кадра, но не заставляем закрывать его целиком.
+ */
+function clampAxis(pos: number, frameLen: number, drawLen: number): number {
+  const lo = Math.min(0, frameLen - drawLen);
+  const hi = Math.max(0, frameLen - drawLen);
+  return Math.min(hi, Math.max(lo, pos));
+}
+
+/** Размеры картинки на холсте при данном зуме. */
+function drawSize(img: HTMLImageElement, zoom: number) {
+  // base — «cover»-масштаб: при zoom=1 картинка закрывает кадр. Зум
+  // масштабируется вокруг него, но вниз не ограничен «вписанием».
+  const base = Math.max(FRAME_W / img.naturalWidth, FRAME_H / img.naturalHeight);
+  const scale = base * zoom;
+  return { dw: img.naturalWidth * scale, dh: img.naturalHeight * scale };
+}
 
 interface Point {
   x: number;
@@ -49,13 +74,9 @@ export function ImageCropModal({
     if (!canvas || !img || !img.naturalWidth) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const base = Math.max(FRAME_W / img.naturalWidth, FRAME_H / img.naturalHeight);
-    const scale = base * zoom;
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
-    // Не даём кадру уехать за край фото.
-    const ox = Math.min(0, Math.max(FRAME_W - dw, offset.x));
-    const oy = Math.min(0, Math.max(FRAME_H - dh, offset.y));
+    const { dw, dh } = drawSize(img, zoom);
+    const ox = clampAxis(offset.x, FRAME_W, dw);
+    const oy = clampAxis(offset.y, FRAME_H, dh);
     ctx.clearRect(0, 0, FRAME_W, FRAME_H);
     ctx.drawImage(img, ox, oy, dw, dh);
   }, [zoom, offset]);
@@ -85,13 +106,10 @@ export function ImageCropModal({
   function clampOffset(next: Point, z: number): Point {
     const img = imgRef.current;
     if (!img) return next;
-    const base = Math.max(FRAME_W / img.naturalWidth, FRAME_H / img.naturalHeight);
-    const scale = base * z;
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
+    const { dw, dh } = drawSize(img, z);
     return {
-      x: Math.min(0, Math.max(FRAME_W - dw, next.x)),
-      y: Math.min(0, Math.max(FRAME_H - dh, next.y)),
+      x: clampAxis(next.x, FRAME_W, dw),
+      y: clampAxis(next.y, FRAME_H, dh),
     };
   }
 
@@ -131,10 +149,8 @@ export function ImageCropModal({
     try {
       const base = Math.max(FRAME_W / img.naturalWidth, FRAME_H / img.naturalHeight);
       const s = base * zoom;
-      const dw = img.naturalWidth * s;
-      const dh = img.naturalHeight * s;
-      const ox = Math.min(0, Math.max(FRAME_W - dw, offset.x));
-      const oy = Math.min(0, Math.max(FRAME_H - dh, offset.y));
+      const ox = clampAxis(offset.x, FRAME_W, img.naturalWidth * s);
+      const oy = clampAxis(offset.y, FRAME_H, img.naturalHeight * s);
       const out = document.createElement("canvas");
       out.width = OUT_W;
       out.height = OUT_H;
@@ -236,8 +252,9 @@ export function ImageCropModal({
 
             <p className="cbxa-modal__hint">
               Ползунок или кнопки «− / +» — отдалить или приблизить фото,
-              перетаскивание мышью — сдвинуть в кадре. Результат сохраняется
-              как PNG (прозрачность не теряется).
+              перетаскивание мышью — сдвинуть в кадре. Отдалять можно меньше
+              размера кадра: фото уменьшится, а пустые поля останутся
+              прозрачными (результат — PNG, прозрачность не теряется).
             </p>
           </>
         )}

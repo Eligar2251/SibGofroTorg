@@ -7,6 +7,8 @@ import {
   BANK_ACCOUNT_LABELS,
   type BankAccountId,
 } from "@/lib/warehouse-shared";
+import { useHiddenMoneyAccounts } from "@/components/admin/HiddenMoneyAccounts";
+import { isMoneyAccountHidden } from "@/lib/money-accounts-shared";
 
 const ACCOUNTS: BankAccountId[] = ["cash", "bank", "ym_card", "vm_card"];
 
@@ -17,6 +19,11 @@ function localDateIso() {
 
 export function WarehouseAccountTransfer() {
   const router = useRouter();
+  const hiddenAccounts = useHiddenMoneyAccounts();
+  // Скрытые счета (настройка владельца) не предлагаем для выбора.
+  const accounts = ACCOUNTS.filter(
+    (account) => !isMoneyAccountHidden(hiddenAccounts, account)
+  );
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(localDateIso);
   const [fromAccount, setFromAccount] = useState<BankAccountId>("bank");
@@ -109,13 +116,13 @@ export function WarehouseAccountTransfer() {
                 <div className="admin-field">
                   <label className="admin-label">Счёт-источник *</label>
                   <select className="admin-select" value={fromAccount} onChange={(event) => setFromAccount(event.target.value as BankAccountId)}>
-                    {ACCOUNTS.map((account) => <option key={account} value={account}>{BANK_ACCOUNT_LABELS[account]}</option>)}
+                    {accounts.map((account) => <option key={account} value={account}>{BANK_ACCOUNT_LABELS[account]}</option>)}
                   </select>
                 </div>
                 <div className="admin-field">
                   <label className="admin-label">Счёт-получатель *</label>
                   <select className="admin-select" value={toAccount} onChange={(event) => setToAccount(event.target.value as BankAccountId)}>
-                    {ACCOUNTS.map((account) => <option key={account} value={account}>{BANK_ACCOUNT_LABELS[account]}</option>)}
+                    {accounts.map((account) => <option key={account} value={account}>{BANK_ACCOUNT_LABELS[account]}</option>)}
                   </select>
                 </div>
               </div>
