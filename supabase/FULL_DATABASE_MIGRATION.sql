@@ -10,10 +10,11 @@
 --   Он сам создаёт недостающие роли и функцию auth.role(), поэтому
 --   применяется и к обычному PostgreSQL без установленного Supabase.
 --
--- Включает абсолютно ВСЕ миграции проекта (schema.sql + все 80 файла
+-- Включает абсолютно ВСЕ миграции проекта (schema.sql + все 81 файла
 -- migration_*.sql, включая прошлые и текущие пул-реквесты/мержи):
---   • Все 58 таблиц проекта (каталог, связки карточек product_link_groups,
+--   • 61 таблица проекта (каталог, связки карточек product_link_groups,
 --     заказы, склад, поставки, КМП-комплектации warehouse_assemblies,
+--     планы на изготовление warehouse_production_plans,
 --     перевозки, банк, касса, зарплаты, табели, штанцформы, аренда,
 --     макулатура, журнал синхронизации локальной БД db_sync_runs и др.)
 --   • Все представления с security_invoker = true (die_calc_job_stats), индексы и GIN-индексы
@@ -2793,6 +2794,52 @@ END $$;
 INSERT INTO doc_counters (key, value)
 VALUES ('warehouse_assembly', 0)
 ON CONFLICT (key) DO NOTHING;
+
+
+-- =====================================================================
+-- МИГРАЦИЯ: migration_production_plans.sql
+-- =====================================================================
+-- =========================================================
+-- ПЛАНЫ НА ИЗГОТОВЛЕНИЕ (ПЛ-…)
+-- План составляется отдельно и склад не трогает. Его можно провести —
+-- тогда создаётся комплектация КМП-… (warehouse_assemblies) — или не
+-- проводить совсем.
+-- Идемпотентная миграция: безопасно запускать повторно.
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS warehouse_production_plans (
+  id TEXT PRIMARY KEY,
+  number INT NOT NULL DEFAULT 1,
+  date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'posted')),
+  lines JSONB NOT NULL DEFAULT '[]'::jsonb,
+  comment TEXT,
+  created_by TEXT,
+  assembly_id TEXT,
+  assembly_number INT,
+  -- Номер версии: растёт с каждой записью, защищает от затирания правок.
+  rev INT NOT NULL DEFAULT 1,
+  -- Метка «план сейчас проводится»: защищает от двойного проведения.
+  posting_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_warehouse_production_plans_number
+  ON warehouse_production_plans(number DESC);
+
+DROP TRIGGER IF EXISTS trg_warehouse_production_plans_updated ON warehouse_production_plans;
+CREATE TRIGGER trg_warehouse_production_plans_updated
+  BEFORE UPDATE ON warehouse_production_plans
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Внутренний модуль: политик для anon/authenticated нет.
+ALTER TABLE warehouse_production_plans ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS wpp_service_all ON warehouse_production_plans;
+CREATE POLICY wpp_service_all ON warehouse_production_plans
+  FOR ALL USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
 
 
 -- =====================================================================
@@ -6221,6 +6268,7 @@ DECLARE
     'customer_deals',
     'warehouse_receipts',
     'warehouse_assemblies',
+    'warehouse_production_plans',
     'bank_payments',
     'bank_account_transfers',
     'salaries',

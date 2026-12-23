@@ -68,6 +68,7 @@ const ORDERED_MIGRATIONS = [
   "migration_purchase_plan_spend.sql",
   "migration_purchase_payments.sql",
   "migration_warehouse_assemblies.sql",
+  "migration_production_plans.sql",
   "migration_warehouse_product_history_indexes.sql",
 
   // 5. Банк, касса, 1С, карты, табели охраны
@@ -345,8 +346,9 @@ chunks.push(`-- ================================================================
 --
 -- Включает абсолютно ВСЕ миграции проекта (schema.sql + все ${ORDERED_MIGRATIONS.length} файла
 -- migration_*.sql, включая прошлые и текущие пул-реквесты/мержи):
---   • Все 58 таблиц проекта (каталог, связки карточек product_link_groups,
+--   • 61 таблица проекта (каталог, связки карточек product_link_groups,
 --     заказы, склад, поставки, КМП-комплектации warehouse_assemblies,
+--     планы на изготовление warehouse_production_plans,
 --     перевозки, банк, касса, зарплаты, табели, штанцформы, аренда,
 --     макулатура, журнал синхронизации локальной БД db_sync_runs и др.)
 --   • Все представления с security_invoker = true (die_calc_job_stats), индексы и GIN-индексы
@@ -475,6 +477,7 @@ DECLARE
     'customer_deals',
     'warehouse_receipts',
     'warehouse_assemblies',
+    'warehouse_production_plans',
     'bank_payments',
     'bank_account_transfers',
     'salaries',

@@ -29,6 +29,7 @@ import {
   Package,
   Plus,
   RefreshCw,
+  RotateCw,
   Ruler,
   Save,
   Search,
@@ -54,6 +55,7 @@ import {
   maxOnSheet,
   mixBatchBreakdown,
   mixBoxPrice,
+  mixCoverage,
   mixDieMaterial,
   nestDies,
   optimizeMix,
@@ -63,6 +65,7 @@ import {
   serializeDatabase,
   sheetAreaM2,
   sheetPricePerM2,
+  summarizePlacements,
   type CartonCalcDatabase,
   type CartonCalcImportReport,
   type CartonDie,
@@ -74,6 +77,12 @@ import {
 } from "@/lib/carton-calc";
 import { calcSaveMessage } from "@/lib/carton-calc/save-message";
 import { adminErrorText, adminFetch } from "@/lib/admin-fetch";
+import {
+  usableBlanks,
+  withUnplaced,
+  type BlankOrientation,
+} from "@/lib/sheet-manual-layout";
+import { SheetLayoutCanvas } from "@/components/admin/SheetLayoutCanvas";
 import "./CartonCalc.css";
 
 // ── Локальное хранилище ───────────────────────────────────
@@ -196,6 +205,23 @@ function importReportText(report: CartonCalcImportReport): string {
     lines.push("Расчёт из старого файла восстановлен.");
   }
   return lines.join(". ");
+}
+
+/** Положение заготовки по настройкам строки. */
+function rowOrientation(row: {
+  allowRotate: boolean;
+  forceRotate: boolean;
+}): BlankOrientation {
+  if (row.forceRotate) return "rotated";
+  return row.allowRotate ? "auto" : "straight";
+}
+
+/** Положение заготовки → настройки строки (так они хранятся). */
+function orientationPatch(orientation: BlankOrientation) {
+  return {
+    allowRotate: orientation !== "straight",
+    forceRotate: orientation === "rotated",
+  };
 }
 
 /** Состояние расчёта из старого файла → состояние текущего калькулятора. */
@@ -446,22 +472,40 @@ export function CartonCalcClient() {
   );
 
   /** Одиночная раскладка (одна штанцформа сеткой). */
-  const singleLayout = useMemo(() => {
-    const first = rows[0];
-    if (!first) return null;
-    return gridLayout({
+  const singlePlacements = useMemo<Placement[]>(() => {
+    if (rows.length !== 1) return [];
+    const { die, ...row } = rows[0];
+    const orientation = rowOrientation(row);
+    const rotated = orientation === "rotated";
+    const { rects } = gridLayout({
       sheetW,
       sheetL,
-      a: first.die.a,
-      b: first.die.b,
+      a: rotated ? die.b : die.a,
+      b: rotated ? die.a : die.b,
       gap: calc.gap,
       edge: calc.edge,
-      mode: calc.mode,
+      // Положение задано — перебирать повороты нечего, нужна ровная сетка.
+      mode:
+        orientation === "auto" && calc.allowRotation ? calc.mode : "none",
     });
-  }, [rows, sheetW, sheetL, calc.gap, calc.edge, calc.mode]);
+    return rects.map((rect) => ({
+      ...rect,
+      rot: rotated || rect.rot,
+      dieId: die.id,
+      dieName: die.name,
+    }));
+  }, [
+    rows,
+    sheetW,
+    sheetL,
+    calc.gap,
+    calc.edge,
+    calc.mode,
+    calc.allowRotation,
+  ]);
 
   /** Микс: несколько штанцформ на одном листе. */
-  const mix = useMemo(() => {
+  const autoMix = useMemo(() => {
     if (rows.length < 2) return null;
     const forms = rows.map((row) => ({
       id: row.die.id,
@@ -494,36 +538,59 @@ export function CartonCalcClient() {
     });
   }, [rows, sheetW, sheetL, calc.gap, calc.edge, calc.allowRotation]);
 
-  /** Итоговая раскладка для схемы: одна форма сеткой или микс. */
-  const layout: NestResult | null = useMemo(() => {
-    if (mix) return mix;
-    if (rows.length === 1 && singleLayout) {
-      const first = rows[0];
-      const placements: Placement[] = singleLayout.rects.map((rect) => ({
-        x: rect.x,
-        y: rect.y,
-        w: rect.w,
-        h: rect.h,
-        rot: rect.rot,
-        dieId: first.die.id,
-        dieName: first.die.name,
+  /**
+   * Что предлагает программа. Формы, которые на лист не легли, тоже
+   * показываем — рядом с листом, с выходом за край.
+   */
+  const autoPlacements = useMemo<Placement[]>(() => {
+    const placed = autoMix ? autoMix.placements : singlePlacements;
+    const missing = rows
+      .filter(({ die }) => !placed.some((p) => p.dieId === die.id))
+      .map(({ die, forceRotate }) => ({
+        x: 0,
+        y: 0,
+        w: forceRotate ? die.b : die.a,
+        h: forceRotate ? die.a : die.b,
+        rot: forceRotate,
+        dieId: die.id,
+        dieName: die.name,
       }));
-      return {
-        placements,
-        counts: { [first.die.id]: placements.length },
-        total: placements.length,
-        usedAreaM2: singleLayout.usedAreaM2,
-        sheetAreaM2: singleLayout.sheetAreaM2,
-        wasteAreaM2: Math.max(
-          0,
-          singleLayout.sheetAreaM2 - singleLayout.usedAreaM2,
-        ),
-        utilization: singleLayout.utilization,
-        cuts: placements.length,
-      };
-    }
-    return null;
-  }, [mix, rows, singleLayout]);
+    return withUnplaced(placed, missing, { gap: calc.gap, edge: calc.edge });
+  }, [autoMix, singlePlacements, rows, calc.gap, calc.edge]);
+
+  /**
+   * Правка руками: живёт, пока не поменялась сама раскладка. Сменили
+   * лист, зазор или штанцформу — правка больше не подходит.
+   */
+  const [manualLayout, setManualLayout] = useState<{
+    base: Placement[];
+    placements: Placement[];
+  } | null>(null);
+  const isManualLayout = manualLayout?.base === autoPlacements;
+  const placements =
+    manualLayout && isManualLayout ? manualLayout.placements : autoPlacements;
+
+  /** Итог по схеме: считаем только то, что целиком легло на лист. */
+  const layout = useMemo<NestResult | null>(() => {
+    if (!rows.length) return null;
+    const usable = usableBlanks(placements, sheetW, sheetL);
+    return summarizePlacements(
+      placements.filter((_, index) => usable[index]),
+      sheetW,
+      sheetL,
+    );
+  }, [placements, rows.length, sheetW, sheetL]);
+
+  /** Микс с учётом правки руками: состав листа берём со схемы. */
+  const mix = useMemo(() => {
+    if (!autoMix || !layout) return null;
+    return {
+      ...autoMix,
+      ...layout,
+      perSheet: layout.counts,
+      ...mixCoverage(autoMix.demand, layout.counts),
+    };
+  }, [autoMix, layout]);
 
   /** Коробок с листа по итоговой раскладке. */
   const perSheet = layout?.total ?? 0;
@@ -752,6 +819,13 @@ export function CartonCalcClient() {
     [],
   );
 
+  /** Повернуть все заготовки формы: от того, как они лежат сейчас. */
+  const rotateDie = (dieId: string) => {
+    const own = placements.filter((p) => p.dieId === dieId);
+    const rotated = own.filter((p) => p.rot).length * 2 > own.length;
+    updateRow(dieId, orientationPatch(rotated ? "straight" : "rotated"));
+  };
+
   const removeRow = useCallback((dieId: string) => {
     setCalc((prev) => ({
       ...prev,
@@ -971,7 +1045,7 @@ export function CartonCalcClient() {
                       updateCalc({ allowRotation: e.target.checked })
                     }
                   />
-                  <span>Разрешить поворот заготовок</span>
+                  <span>Программа может сама поворачивать заготовки</span>
                 </label>
               </div>
             </section>
@@ -1037,35 +1111,34 @@ export function CartonCalcClient() {
                               }
                             />
                           </label>
-                          <label className="cc-check cc-check--sm">
-                            <input
-                              type="checkbox"
-                              checked={row.allowRotate}
+                          <label className="admin-field">
+                            <span className="admin-label">Положение</span>
+                            <select
+                              className="admin-select"
+                              value={rowOrientation(row)}
                               onChange={(e) =>
-                                updateRow(row.die.id, {
-                                  allowRotate: e.target.checked,
-                                  forceRotate:
-                                    e.target.checked && row.forceRotate
-                                      ? false
-                                      : row.forceRotate,
-                                })
+                                updateRow(
+                                  row.die.id,
+                                  orientationPatch(
+                                    e.target.value as BlankOrientation,
+                                  ),
+                                )
                               }
-                            />
-                            <span>Можно поворачивать</span>
+                            >
+                              <option value="auto">Подобрать само</option>
+                              <option value="straight">Как есть</option>
+                              <option value="rotated">Повёрнута на 90°</option>
+                            </select>
                           </label>
-                          <label className="cc-check cc-check--sm">
-                            <input
-                              type="checkbox"
-                              checked={row.forceRotate}
-                              disabled={!row.allowRotate}
-                              onChange={(e) =>
-                                updateRow(row.die.id, {
-                                  forceRotate: e.target.checked,
-                                })
-                              }
-                            />
-                            <span>Только повёрнутая</span>
-                          </label>
+                          <button
+                            type="button"
+                            className="admin-btn"
+                            onClick={() => rotateDie(row.die.id)}
+                            title="Повернуть все заготовки этой штанцформы на 90°"
+                          >
+                            <RotateCw size={14} aria-hidden="true" />
+                            Повернуть
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -1149,6 +1222,15 @@ export function CartonCalcClient() {
               <div className="admin-card__pad">
                 <SheetPreview
                   layout={layout}
+                  placements={placements}
+                  gap={calc.gap}
+                  edge={calc.edge}
+                  onChange={(next) =>
+                    setManualLayout({ base: autoPlacements, placements: next })
+                  }
+                  onReset={
+                    isManualLayout ? () => setManualLayout(null) : undefined
+                  }
                   sheetW={sheetW}
                   sheetL={sheetL}
                   dies={rows.map((row) => ({
@@ -1166,7 +1248,9 @@ export function CartonCalcClient() {
               <div className="admin-card__pad">
                 {!layout || !layout.total ? (
                   <p className="admin-muted">
-                    Выберите штанцформу — покажем раскладку и деньги.
+                    {rows.length
+                      ? "На лист целиком не легла ни одна заготовка — поверните или подвиньте её на схеме либо возьмите лист больше."
+                      : "Выберите штанцформу — покажем раскладку и деньги."}
                   </p>
                 ) : (
                   <>
@@ -1770,73 +1854,73 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Схема листа: прямоугольники заготовок в масштабе листа. */
+/** Схема листа: заготовки можно повернуть нажатием и подвинуть. */
 function SheetPreview({
   layout,
+  placements,
   sheetW,
   sheetL,
+  gap,
+  edge,
   dies,
+  onChange,
+  onReset,
 }: {
   layout: NestResult | null;
+  placements: Placement[];
   sheetW: number;
   sheetL: number;
+  gap: number;
+  edge: number;
   dies: Array<{ id: string; name: string }>;
+  onChange: (next: Placement[]) => void;
+  /** Есть, только когда раскладку правили руками. */
+  onReset?: () => void;
 }) {
-  const maxDim = Math.max(sheetW, sheetL, 1);
-  const size = 520;
-  const scale = size / maxDim;
-  const w = sheetW * scale;
-  const h = sheetL * scale;
-
   if (!(sheetW > 0) || !(sheetL > 0)) {
     return <p className="admin-muted">Укажите размер листа.</p>;
   }
 
+  const unusable = placements.length - (layout?.total ?? 0);
+
   return (
     <div className="cc-preview">
-      <svg
-        viewBox={`0 0 ${w} ${h}`}
-        className="cc-preview__svg"
-        role="img"
-        aria-label="Схема раскладки заготовок на листе"
-      >
-        <rect x={0} y={0} width={w} height={h} className="cc-preview__sheet" />
-        {layout?.placements.map((p, index) => {
-          const color = dieColor(
-            Math.max(0, dies.findIndex((die) => die.id === p.dieId)),
-          );
-          const px = p.x * scale;
-          const py = p.y * scale;
-          const pw = p.w * scale;
-          const ph = p.h * scale;
-          return (
-            <g key={`${p.dieId}-${index}`}>
-              <rect
-                x={px}
-                y={py}
-                width={pw}
-                height={ph}
-                fill={color}
-                fillOpacity={0.18}
-                stroke={color}
-                strokeWidth={1}
-              />
-              {pw > 26 && ph > 14 ? (
-                <text
-                  x={px + pw / 2}
-                  y={py + ph / 2}
-                  className="cc-preview__label"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  {p.rot ? "⟳" : ""}
-                  {Math.round(p.w)}×{Math.round(p.h)}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
-      </svg>
+      <div className="cc-preview__frame">
+        <SheetLayoutCanvas
+          sheetW={sheetW}
+          sheetH={sheetL}
+          gap={gap}
+          edge={edge}
+          blanks={placements}
+          onChange={onChange}
+          colorOf={(p) =>
+            dieColor(Math.max(0, dies.findIndex((die) => die.id === p.dieId)))
+          }
+          maxHeight={460}
+        />
+      </div>
+      {placements.length ? (
+        <p className="admin-hint cc-note">
+          Нажмите на заготовку — она повернётся на 90°. Потяните — подвинется.
+        </p>
+      ) : null}
+      {unusable > 0 ? (
+        <p className="cc-preview__warn">
+          Красным — {formatInt(unusable)} шт.: выходят за край листа или лежат
+          поверх других. В расчёт они не идут.
+        </p>
+      ) : null}
+      {onReset ? (
+        <button
+          type="button"
+          className="admin-btn admin-btn--sm"
+          style={{ alignSelf: "flex-start" }}
+          onClick={onReset}
+        >
+          <RefreshCw size={13} aria-hidden="true" />
+          Вернуть раскладку программы
+        </button>
+      ) : null}
       <div className="cc-legend">
         {dies.map((die, index) => (
           <span key={die.id} className="cc-legend__item">

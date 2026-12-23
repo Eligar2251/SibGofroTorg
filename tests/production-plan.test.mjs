@@ -1,12 +1,7 @@
 // =========================================================
 // FILE: tests/production-plan.test.mjs
-// План на изготовление по комплектации.
-//
-// Проверяется то, что работник увидит на бумаге:
-//   • дата плана (по умолчанию — дата комплектации);
-//   • позиции к изготовлению и их количество;
-//   • сколько листов потрачено — считается автоматически;
-//   • сумма листов по позициям совпадает с потраченным сырьём.
+// План на изготовление: расчёт строк, проверка перед проведением,
+// перевод в комплектацию и печатный бланк.
 //
 // Запуск: npm run test:production-plan
 // =========================================================
@@ -15,344 +10,181 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  buildManualProductionPlan,
-  buildProductionPlan,
-  distributeSheets,
+  calcSheets,
+  collectSheetHints,
+  emptyPlanLine,
+  findSheetHint,
   formatPlanDate,
   normalizePlanDate,
+  normalizePlanLines,
+  planPostProblems,
+  planSheetNeeds,
+  planToAssembly,
+  planTotals,
+  printFromAssembly,
+  printFromPlan,
+  setPlanNumber,
 } from "../src/lib/production-plan.ts";
 import {
   DEFAULT_PRODUCTION_PLAN_SETTINGS,
   normalizeProductionPlanSettings,
 } from "../src/lib/production-plan-settings.ts";
 
-/** Комплектация: 250 листов → 1000 коробок. */
-const ASSEMBLY = {
-  number: 12,
-  date: "2026-11-24",
-  spentItems: [
-    {
-      productId: "p-sheet",
-      name: "Гофролист Т-24 2000×1200",
-      sku: "GL-24",
-      quantity: 250,
-      unitCost: 420,
-      lineCost: 105000,
-    },
-  ],
-  producedItems: [
-    {
-      productId: "p-box",
-      name: "Коробка 600×400×400",
-      sku: "KB-600",
-      quantity: 1000,
-      unitCost: 107,
-      lineCost: 107000,
-    },
-  ],
-  comment: "Срочно",
-  createdBy: "Владелец",
-};
+/** Складская строка: 4 коробки с листа, 100 коробок. */
+function stockLine(patch = {}) {
+  return {
+    ...emptyPlanLine("l1"),
+    productId: "box",
+    name: "Коробка 600×400×400",
+    sku: "KB-600",
+    sheetProductId: "sheet",
+    sheetName: "Гофролист Т-24",
+    perSheet: 4,
+    quantity: 100,
+    quantityManual: true,
+    sheets: 25,
+    ...patch,
+  };
+}
 
-/* ── делёж листов ─────────────────────────────────────────────── */
+/* ── расчёт листов и коробок ─────────────────────────────────── */
 
-test("одна позиция получает все листы", () => {
-  assert.deepEqual(distributeSheets(250, [1000]), [250]);
+test("вписали коробки — листы посчитались с округлением вверх", () => {
+  let line = setPlanNumber(emptyPlanLine("a"), "perSheet", 4);
+  line = setPlanNumber(line, "quantity", 101);
+  assert.equal(line.sheets, 26);
+  assert.equal(line.sheetsManual, false);
 });
 
-test("листы делятся пропорционально количеству", () => {
-  const shares = distributeSheets(100, [1000, 500, 500]);
-  assert.deepEqual(shares, [50, 25, 25]);
+test("вписали листы — коробки посчитались", () => {
+  let line = setPlanNumber(emptyPlanLine("a"), "sheets", 25);
+  assert.equal(line.quantity, 0, "выход с листа ещё не указан");
+  line = setPlanNumber(line, "perSheet", 4);
+  assert.equal(line.quantity, 100);
 });
 
-test("сумма долей равна исходному числу листов", () => {
-  const shares = distributeSheets(7, [3, 1, 1]);
-  const sum = shares.reduce((s, v) => s + v, 0);
-  assert.ok(Math.abs(sum - 7) < 1e-9, `сумма ${sum} должна быть 7`);
+test("вписанное руками не перетирается пересчётом", () => {
+  let line = setPlanNumber(stockLine(), "sheets", 27);
+  assert.deepEqual([line.quantity, line.sheets], [100, 27]);
+  line = setPlanNumber(line, "perSheet", 5);
+  assert.deepEqual([line.quantity, line.sheets], [100, 27]);
+  assert.equal(calcSheets(line), 20, "расчёт остаётся виден рядом");
 });
 
-test("остаток округления достаётся последней позиции", () => {
-  const shares = distributeSheets(1, [1, 1, 1]);
-  assert.deepEqual(shares, [0.33, 0.33, 0.34]);
+test("очистили поле — снова считает программа", () => {
+  const manual = setPlanNumber(stockLine(), "sheets", 27);
+  const auto = setPlanNumber(manual, "sheets", null);
+  assert.equal(auto.sheets, 25);
+  assert.equal(auto.sheetsManual, false);
 });
 
-test("листов нет — доли нулевые", () => {
-  assert.deepEqual(distributeSheets(0, [100, 50]), [0, 0]);
+test("коробка из нескольких листов считается без лишних листов", () => {
+  let line = setPlanNumber(emptyPlanLine("a"), "perSheet", 0.333);
+  line = setPlanNumber(line, "quantity", 1000);
+  assert.equal(line.sheets, 3000);
 });
 
-test("пустой список позиций — пустой результат", () => {
-  assert.deepEqual(distributeSheets(10, []), []);
+test("строки из запроса чистятся, расчёт восстанавливается", () => {
+  const [line, ...rest] = normalizePlanLines([
+    { name: " Коробка ", perSheet: "4", quantity: 8, quantityManual: true, sheets: 999, paid: "да" },
+    null,
+  ]);
+  assert.equal(rest.length, 0);
+  assert.equal(line.name, "Коробка");
+  assert.equal(line.sheets, 2, "нерукописное число пересчитано");
+  assert.equal(line.paid, false);
+  assert.deepEqual(normalizePlanLines("мусор"), []);
 });
 
-/* ── план ─────────────────────────────────────────────────────── */
-
-test("план: дата — по комплектации, позиции и количество на месте", () => {
-  const plan = buildProductionPlan(ASSEMBLY);
-  assert.equal(plan.planDate, "2026-11-24");
-  assert.equal(plan.assemblyNumber, 12);
-  assert.equal(plan.rows.length, 1);
-  assert.equal(plan.rows[0].index, 1);
-  assert.equal(plan.rows[0].name, "Коробка 600×400×400");
-  assert.equal(plan.rows[0].sku, "KB-600");
-  assert.equal(plan.rows[0].quantity, 1000);
-  assert.equal(plan.rows[0].sheetsSpent, 250, "листы посчитаны автоматически");
-  assert.equal(plan.totalQuantity, 1000);
-  assert.equal(plan.totalSheets, 250);
+test("итоги: пустые строки не считаются", () => {
+  const totals = planTotals([stockLine({ paid: true }), stockLine(), emptyPlanLine("x")]);
+  assert.deepEqual(totals, { positions: 2, quantity: 200, sheets: 50, paid: 1 });
 });
 
-test("план: дата можно задать свою (план на другой день)", () => {
-  const plan = buildProductionPlan(ASSEMBLY, { planDate: "2026-11-25" });
-  assert.equal(plan.planDate, "2026-11-25");
-  assert.equal(plan.assemblyDate, "2026-11-24", "дата комплектации не меняется");
+/* ── проведение ──────────────────────────────────────────────── */
+
+test("проведению мешают только недозаполненные складские строки", () => {
+  const manual = { ...emptyPlanLine("m"), name: "Лоток" };
+  assert.deepEqual(planPostProblems([stockLine(), manual]), []);
+  assert.match(planPostProblems([manual])[0], /проводить нечего/);
+  assert.match(
+    planPostProblems([stockLine(), stockLine({ sheetProductId: "" })])[0],
+    /^Строка 2: лист не выбран из склада$/,
+  );
 });
 
-test("план: мусорная дата не ломает план", () => {
-  const plan = buildProductionPlan(ASSEMBLY, { planDate: "завтра" });
-  assert.match(plan.planDate, /^\d{4}-\d{2}-\d{2}$/);
-});
-
-test("план: несколько позиций — листы поделены, сумма сходится", () => {
-  const plan = buildProductionPlan({
-    ...ASSEMBLY,
-    producedItems: [
-      {
-        productId: "p-1",
-        name: "Коробка 600×400×400",
-        sku: "KB-600",
-        quantity: 600,
-        unitCost: 100,
-        lineCost: 60000,
-      },
-      {
-        productId: "p-2",
-        name: "Крышка",
-        sku: "KP-1",
-        quantity: 400,
-        unitCost: 50,
-        lineCost: 20000,
-      },
+test("цена коробки считается по листу своей строки", () => {
+  const { spent, produced } = planToAssembly(
+    [
+      stockLine(), // 25 листов по 40 → 10 + 2
+      stockLine({ id: "l2", productId: "tray", sheetProductId: "sheet2", perSheet: 2, quantity: 10, sheets: 5 }), // 100 / 2 + 2
     ],
+    { sheet: 40, sheet2: 100 },
+  );
+  assert.deepEqual(spent, [
+    { productId: "sheet", quantity: 25 },
+    { productId: "sheet2", quantity: 5 },
+  ]);
+  assert.deepEqual(produced.map((p) => p.unitPrice), [12, 52]);
+});
+
+test("одинаковые коробки и листы складываются", () => {
+  const lines = [stockLine(), stockLine({ id: "l2", quantity: 20, sheets: 5 })];
+  assert.equal(planSheetNeeds(lines)[0].sheets, 30);
+  const { produced } = planToAssembly(lines, { sheet: 40 });
+  assert.equal(produced.length, 1);
+  assert.equal(produced[0].quantity, 120);
+  assert.equal(produced[0].unitPrice, 12);
+});
+
+/* ── подсказки ───────────────────────────────────────────────── */
+
+test("лист и выход подсказываются из прошлых планов", () => {
+  const plan = { number: 3, lines: [stockLine()] };
+  const hints = collectSheetHints([plan], [
+    { kind: "assembly", producedProductId: "box", spentProductId: "other", ratio: 6 },
+  ]);
+  assert.equal(findSheetHint(hints, "box").sheetProductId, "sheet");
+  assert.equal(findSheetHint(hints, "box", "other").perSheet, 6);
+  assert.equal(findSheetHint(hints, "нет такой"), null);
+});
+
+/* ── печать ──────────────────────────────────────────────────── */
+
+test("в печатном бланке есть оплата и нет числа листов", () => {
+  const print = printFromPlan({
+    number: 7,
+    date: "2026-12-23",
+    lines: [stockLine({ paid: true, sheets: 7777, sheetsManual: true }), stockLine(), emptyPlanLine("x")],
+    comment: " Срочно ",
+    createdBy: "Владелец",
   });
-  assert.equal(plan.rows.length, 2);
-  const sum = plan.rows.reduce((s, r) => s + r.sheetsSpent, 0);
-  assert.ok(Math.abs(sum - 250) < 1e-9, `сумма листов ${sum} должна быть 250`);
-  assert.equal(plan.rows[0].sheetsSpent, 150);
-  assert.equal(plan.rows[1].sheetsSpent, 100);
+  assert.equal(print.source, "План ПЛ-7");
+  assert.deepEqual(print.rows.map((r) => r.paid), [true, false, null]);
+  assert.equal(print.totalQuantity, 200);
+  assert.deepEqual(print.materials, ["Гофролист Т-24"]);
+  assert.equal(print.comment, "Срочно");
+  assert.ok(!JSON.stringify(print).includes("7777"), "листы не попали в бланк");
 });
 
-test("план: сырьё и комментарий переносятся", () => {
-  const plan = buildProductionPlan(ASSEMBLY);
-  assert.equal(plan.spent.length, 1);
-  assert.equal(plan.spent[0].name, "Гофролист Т-24 2000×1200");
-  assert.equal(plan.spent[0].quantity, 250);
-  assert.equal(plan.comment, "Срочно");
-  assert.equal(plan.createdBy, "Владелец");
-});
-
-test("план: позиции без количества в план не попадают", () => {
-  const plan = buildProductionPlan({
-    ...ASSEMBLY,
-    producedItems: [
-      ...ASSEMBLY.producedItems,
-      {
-        productId: "p-zero",
-        name: "Пустая",
-        sku: null,
-        quantity: 0,
-        unitCost: null,
-        lineCost: 0,
-      },
-    ],
+test("бланк по комплектации: оплата неизвестна, листов нет", () => {
+  const print = printFromAssembly({
+    number: 12,
+    date: "2026-11-24",
+    spentItems: [{ productId: "s", name: "Гофролист", sku: null, quantity: 7777 }],
+    producedItems: [{ productId: "b", name: "Коробка", sku: "K", quantity: 1000 }],
+    comment: null,
+    createdBy: null,
   });
-  assert.equal(plan.rows.length, 1);
+  assert.equal(print.source, "Комплектация КМП-12");
+  assert.deepEqual(print.rows, [{ name: "Коробка", sku: "K", quantity: 1000, paid: null }]);
+  assert.ok(!JSON.stringify(print).includes("7777"));
 });
 
-test("план: вписанные руками позиции печатаются, но листов не получают", () => {
-  const plan = buildProductionPlan({
-    ...ASSEMBLY,
-    producedItems: [
-      ...ASSEMBLY.producedItems,
-      {
-        productId: "",
-        name: "Крышка (вручную)",
-        sku: null,
-        quantity: 0,
-        unitCost: null,
-        lineCost: 0,
-        printOnly: true,
-      },
-    ],
-    spentItems: [
-      ...ASSEMBLY.spentItems,
-      {
-        productId: "",
-        name: "Скотч (вручную)",
-        sku: null,
-        quantity: 0,
-        unitCost: null,
-        lineCost: 0,
-        printOnly: true,
-      },
-    ],
-  });
-
-  assert.equal(plan.rows.length, 2, "ручная позиция попала в бланк");
-  assert.equal(plan.rows[1].name, "Крышка (вручную)");
-  assert.equal(plan.rows[1].sheetsSpent, 0, "пустая ручная строка листов не получает");
-  assert.equal(plan.rows[0].sheetsSpent, 250, "листы остались у складской позиции");
-  assert.equal(plan.totalSheets, 250, "ручное сырьё в расчёт листов не входит");
-  assert.equal(plan.spent.length, 2, "ручное сырьё с наименованием видно в бланке");
-  assert.equal(plan.spent[0].name, "Гофролист Т-24 2000×1200");
-  assert.equal(plan.spent[1].name, "Скотч (вручную)");
-});
-
-test("план: ручная позиция с количеством участвует в делёже листов", () => {
-  const plan = buildProductionPlan({
-    ...ASSEMBLY,
-    producedItems: [
-      ...ASSEMBLY.producedItems,
-      {
-        productId: "",
-        name: "Крышка (вручную)",
-        sku: null,
-        quantity: 1000,
-        unitCost: null,
-        lineCost: 0,
-        printOnly: true,
-      },
-    ],
-  });
-
-  assert.equal(plan.rows.length, 2);
-  assert.equal(plan.rows[0].sheetsSpent, 125);
-  assert.equal(plan.rows[1].sheetsSpent, 125);
-  assert.equal(plan.totalSheets, 250, "сумма долей сошлась");
-});
-
-test("план: пустая строка бланка остаётся в бланке", () => {
-  const plan = buildProductionPlan({
-    ...ASSEMBLY,
-    producedItems: [
-      ...ASSEMBLY.producedItems,
-      {
-        productId: "",
-        name: "",
-        sku: null,
-        quantity: 0,
-        unitCost: null,
-        lineCost: 0,
-        printOnly: true,
-      },
-    ],
-  });
-
-  assert.equal(plan.rows.length, 2, "пустая строка не выбрасывается");
-  assert.equal(plan.rows[1].name, "");
-  assert.equal(plan.rows[1].sheetsSpent, 0);
-  assert.equal(plan.rows[0].sheetsSpent, 250, "листы не ушли в пустую строку");
-});
-
-/* ── даты ─────────────────────────────────────────────────────── */
-
-test("дата нормализуется к YYYY-MM-DD", () => {
-  assert.equal(normalizePlanDate("2026-11-24"), "2026-11-24");
+test("дата: мусор заменяется, печатается по-русски", () => {
+  assert.match(normalizePlanDate("вчера"), /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(normalizePlanDate("2026-11-24T10:00:00Z"), "2026-11-24");
-  assert.match(normalizePlanDate(null), /^\d{4}-\d{2}-\d{2}$/);
-  assert.match(normalizePlanDate("ерунда"), /^\d{4}-\d{2}-\d{2}$/);
-});
-
-test("дата печатается по-русски", () => {
   assert.equal(formatPlanDate("2026-11-24"), "24.11.2026");
-  assert.equal(formatPlanDate(""), "—");
-});
-
-/* ── план без комплектации ───────────────────────────────────── */
-
-test("план без комплектации: позиции и сырьё вводятся руками", () => {
-  const plan = buildManualProductionPlan(
-    [
-      { name: "Коробка 600×400×400", sku: "KB-600", quantity: 1000 },
-      { name: "Крышка", sku: "KP-600", quantity: 500 },
-    ],
-    {
-      planDate: "2026-11-24",
-      spent: [{ name: "Гофролист Т-24 2000×1200", quantity: 250 }],
-      comment: "Без комплектации",
-    },
-  );
-
-  assert.equal(plan.source, "manual", "план сделан без комплектации");
-  assert.equal(plan.assemblyNumber, null, "комплектации нет");
-  assert.equal(plan.assemblyDate, null);
-  assert.equal(plan.planDate, "2026-11-24");
-  assert.equal(plan.rows.length, 2);
-  assert.equal(plan.totalQuantity, 1500, "всего изготовить");
-  assert.equal(plan.totalSheets, 250, "всего листов");
-  assert.equal(plan.spent.length, 1, "сырьё показано");
-  assert.equal(plan.comment, "Без комплектации");
-});
-
-test("план без комплектации: листы делятся пропорционально количеству", () => {
-  const plan = buildManualProductionPlan(
-    [
-      { name: "Коробка", quantity: 1000 },
-      { name: "Крышка", quantity: 500 },
-    ],
-    { spent: [{ name: "Лист", quantity: 300 }] },
-  );
-
-  assert.deepEqual(
-    plan.rows.map((row) => row.sheetsSpent),
-    [200, 100],
-  );
-  assert.equal(plan.totalSheets, 300, "сумма долей равна сырью");
-});
-
-test("план без комплектации: свои листы у позиции не пересчитываются", () => {
-  const plan = buildManualProductionPlan(
-    [
-      { name: "Коробка", quantity: 1000, sheets: 120 },
-      { name: "Крышка", quantity: 500 },
-    ],
-    { spent: [{ name: "Лист", quantity: 300 }] },
-  );
-
-  assert.equal(plan.rows[0].sheetsSpent, 120, "заданное число сохранено");
-  assert.equal(plan.rows[1].sheetsSpent, 180, "остаток сырья — второй позиции");
-  assert.equal(plan.totalSheets, 300);
-});
-
-test("план без комплектации: пустые позиции сохраняются в бланке", () => {
-  const plan = buildManualProductionPlan(
-    [
-      { name: "", quantity: 100 },
-      { name: "Коробка", quantity: 0 },
-      { name: "Крышка", quantity: 10 },
-    ],
-    { spent: [] },
-  );
-
-  assert.equal(plan.rows.length, 3, "все строки редактора попали в бланк");
-  assert.equal(plan.rows[0].name, "");
-  assert.equal(plan.rows[1].name, "Коробка");
-  assert.equal(plan.rows[2].name, "Крышка");
-  assert.equal(plan.totalQuantity, 110);
-});
-
-test("план без комплектации: листы достаются только строкам с количеством", () => {
-  const plan = buildManualProductionPlan(
-    [
-      { name: "", quantity: 0 },
-      { name: "Коробка", quantity: 1000 },
-      { name: "Крышка", quantity: 1000 },
-    ],
-    { spent: [{ name: "Лист", quantity: 300 }] },
-  );
-
-  assert.equal(plan.rows[0].sheetsSpent, 0, "пустая строка листов не получает");
-  assert.equal(plan.rows[1].sheetsSpent, 150);
-  assert.equal(plan.rows[2].sheetsSpent, 150);
-  assert.equal(plan.totalSheets, 300, "сумма долей сошлась с сырьём");
 });
 
 /* ── настройки бланка ────────────────────────────────────────── */

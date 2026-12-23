@@ -9,6 +9,9 @@
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { packOnce } from '@/lib/die-calc/nesting';
+import type { NestPlacement } from '@/lib/die-calc/model';
+import { usableBlanks, withUnplaced, type BlankOrientation } from '@/lib/sheet-manual-layout';
+import { SheetLayoutCanvas } from '@/components/admin/SheetLayoutCanvas';
 import '@/app/admin-die-calc.css';
 
 /* ═══════════════════ Типы ═══════════════════ */
@@ -290,7 +293,7 @@ export function SimpleDieCalc() {
   const [rotSheet, setRotSheet] = useState(false);
   const [margin, setMargin] = useState(12);
   const [gap, setGap] = useState(4);
-  const [allowRot, setAllowRot] = useState(true);
+  const [orientation, setOrientation] = useState<BlankOrientation>('auto');
   const [qty, setQty] = useState(1000);
 
   // ── Обучающие данные ──
@@ -327,18 +330,43 @@ export function SimpleDieCalc() {
   const sw = rotSheet ? sheetH : sheetW;
   const sh = rotSheet ? sheetW : sheetH;
 
+  // Положение «повёрнута» — это та же раскладка, но с переставленными сторонами.
   const nest = useMemo(() => {
     if (pred.blankW <= 0 || pred.blankH <= 0) return null;
+    const turned = orientation === 'rotated';
+    const w = turned ? pred.blankH : pred.blankW;
+    const h = turned ? pred.blankW : pred.blankH;
     try {
-      return packOnce(
-        { w: pred.blankW, h: pred.blankH, areaMm2: pred.blankW * pred.blankH },
+      const res = packOnce(
+        { w, h, areaMm2: w * h },
         sw, sh,
-        { edgeMargin: margin, gapX: gap, gapY: gap, allowRotate: allowRot, trimWaste: false },
+        { edgeMargin: margin, gapX: gap, gapY: gap, allowRotate: orientation === 'auto', trimWaste: false },
       );
+      const placed = res.placements.map(p => ({ ...p, rot: turned || p.rot }));
+      return {
+        perSheet: res.perSheet,
+        // Не помещается — всё равно рисуем: заготовка выйдет за край листа.
+        placements: res.perSheet > 0
+          ? placed
+          : withUnplaced<NestPlacement>([], [{ x: 0, y: 0, w, h, rot: turned }], { gap, edge: margin }),
+      };
     } catch { return null; }
-  }, [pred, sw, sh, margin, gap, allowRot]);
+  }, [pred, sw, sh, margin, gap, orientation]);
 
-  const perSheet = nest?.perSheet ?? 0;
+  // Правка руками действует, пока не изменилась сама раскладка.
+  const [manual, setManual] = useState<{ base: unknown; placements: NestPlacement[] } | null>(null);
+  const isManual = manual !== null && manual.base === nest;
+  const placements = isManual ? manual.placements : nest?.placements ?? [];
+  const usable = usableBlanks(placements, sw, sh).filter(Boolean).length;
+  const unusable = placements.length - usable;
+
+  const rotateAll = () => {
+    const turned = placements.filter(p => p.rot).length * 2 > placements.length;
+    setOrientation(turned ? 'straight' : 'rotated');
+    setManual(null);
+  };
+
+  const perSheet = isManual ? usable : nest?.perSheet ?? 0;
   const sheetsNeeded = perSheet > 0 ? Math.ceil(qty / perSheet) : 0;
   const util = perSheet > 0 ? r2(perSheet * pred.blankW * pred.blankH / (sw * sh)) : 0;
 
@@ -479,12 +507,16 @@ export function SimpleDieCalc() {
                 <input type="number" value={qty || ''} onChange={e => setQty(+e.target.value)} min={1} max={1000000} />
               </div>
             </div>
-            <div className="dgc-check" style={{ marginTop: 6 }}>
-              <input
-                type="checkbox" id="allowRot"
-                checked={allowRot} onChange={e => setAllowRot(e.target.checked)}
-              />
-              <label htmlFor="allowRot">Поворот заготовки на листе</label>
+            <div className="dgc-field" style={{ marginTop: 6 }}>
+              <label htmlFor="orientation">Положение коробки на листе</label>
+              <select
+                id="orientation" value={orientation}
+                onChange={e => { setOrientation(e.target.value as BlankOrientation); setManual(null); }}
+              >
+                <option value="auto">Подобрать само</option>
+                <option value="straight">Как есть</option>
+                <option value="rotated">Повёрнута на 90°</option>
+              </select>
             </div>
           </div>
 
@@ -510,48 +542,31 @@ export function SimpleDieCalc() {
         <div className="dgc-col">
           <div className="dgc-card">
             <h3>Раскладка на листе {sw}×{sh} мм</h3>
-            {perSheet > 0 ? (
-              <div className="dgc-canvas">
-                <svg viewBox={`0 0 ${sw} ${sh}`} style={{ width: '100%', height: 'auto', maxHeight: 480 }}>
-                  {/* Лист */}
-                  <rect x={0} y={0} width={sw} height={sh} fill="#f8f9fa" stroke="#adb5bd" strokeWidth={2} rx={4} />
-                  {/* Зона отступа */}
-                  <rect
-                    x={margin} y={margin}
-                    width={sw - 2 * margin} height={sh - 2 * margin}
-                    fill="none" stroke="#dee2e6" strokeWidth={1} strokeDasharray="8 4" rx={2}
-                  />
-                  {/* Заготовки */}
-                  {(nest?.placements ?? []).map((p, i) => (
-                    <g key={i}>
-                      <rect
-                        x={p.x} y={p.y} width={p.w} height={p.h}
-                        fill="rgba(82, 183, 136, 0.22)"
-                        stroke="#2d6a4f" strokeWidth={1.5} rx={2}
-                      />
-                      {p.rot && (
-                        <line
-                          x1={p.x + 2} y1={p.y + 2}
-                          x2={p.x + p.w - 2} y2={p.y + p.h - 2}
-                          stroke="#2d6a4f" strokeWidth={0.5} strokeDasharray="4 3"
-                        />
-                      )}
-                    </g>
-                  ))}
-                  {/* Подпись */}
-                  <text
-                    x={sw / 2} y={margin > 24 ? 16 : sh - 10}
-                    textAnchor="middle" fontSize={Math.max(10, Math.min(16, sw / 50))}
-                    fill="#6b7480"
-                  >
-                    {perSheet} шт · заполнение {(util * 100).toFixed(0)}%
-                  </text>
-                </svg>
-              </div>
-            ) : (
+            <div className="dgc-toolbar">
+              <button type="button" className="dgc-btn small" onClick={rotateAll} disabled={!placements.length}>
+                ⟳ Повернуть коробку на 90°
+              </button>
+              {isManual && (
+                <button type="button" className="dgc-btn small ghost" onClick={() => setManual(null)}>
+                  Вернуть раскладку программы
+                </button>
+              )}
+              <span>{perSheet} шт · заполнение {(util * 100).toFixed(0)}%</span>
+            </div>
+            <div className="dgc-canvas">
+              <SheetLayoutCanvas
+                sheetW={sw} sheetH={sh} gap={gap} edge={margin}
+                blanks={placements}
+                onChange={next => setManual({ base: nest, placements: next })}
+                colorOf={() => '#2d6a4f'}
+              />
+            </div>
+            <p className="dgc-notes" style={{ marginTop: 8 }}>
+              Нажмите на заготовку — повернётся только она. Потяните — подвинется.
+            </p>
+            {unusable > 0 && (
               <div className="dgc-warns">
-                Заготовка {pred.blankW}×{pred.blankH} мм не влезает в лист {sw}×{sh} мм.
-                Увеличьте лист или уменьшите коробку.
+                Красным — {unusable} шт.: выходят за край листа {sw}×{sh} мм или лежат поверх других. В расчёт они не идут.
               </div>
             )}
           </div>

@@ -13,6 +13,7 @@ export function WarehouseRealtime() {
       "customer_deals",
       "warehouse_receipts",
       "warehouse_assemblies",
+      "warehouse_production_plans",
       "bank_payments",
       "bank_account_transfers",
       "products",

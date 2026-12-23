@@ -92,6 +92,7 @@ export const ORDERED_BACKUP_TABLES: readonly string[] = [
   "consignment_manual_sales",
   "customer_deals",
   "warehouse_assemblies",
+  "warehouse_production_plans",
   "transports",
 
   // Банк, касса, сотрудники и зарплаты
