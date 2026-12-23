@@ -1,18 +1,18 @@
 // =========================================================
-// FILE: src/lib/eps-layout/layers.ts
-// Слои линий из EPS для раскладки заготовок на листе.
+// FILE: src/lib/eps-die/read-file.ts
+// Штанц из файла EPS — с учётом слоёв Illustrator.
 //
 // Штанцы приходят из Illustrator: линии лежат в слоях R (рез), B (биговка)
-// и RAM (рамка штанцформы). Такие файлы читаем по слоям. Если слоёв нет,
-// файл разбирает общий читатель EPS, а «слоями» становятся рез и биговка,
-// которые он определил сам.
+// и RAM (рамка штанцформы). Такие файлы читаем по слоям: каждый слой —
+// отдельный вид линий с понятным назначением. Если слоя реза по имени не
+// видно, файл разбирает общий читатель EPS — по цвету и форме линий.
 // =========================================================
 
-import { LINE_ROLES, readEpsDie, roleOf } from "@/lib/eps-die/die";
-import { EpsReadError } from "@/lib/eps-die/ps-core";
+import { MAX_DIE_LINES, MAX_DIE_STYLES, readEpsDie, type DieDrawing, type LineRole } from "./die";
+import { EpsReadError } from "./ps-core";
 
 /** Линии в записи SVG, миллиметры, ось Y вниз. Одна строка — один контур. */
-export interface EpsLayer {
+interface EpsLayer {
   name: string;
   lines: string[];
 }
@@ -150,28 +150,58 @@ function readNamedLayers(text: string): EpsLayer[] {
   return layers;
 }
 
-export function readEpsLayers(bytes: Uint8Array): EpsLayer[] {
-  const named = readNamedLayers(decode(bytes));
-  if (named.length) return named;
+const CUT = [/^R$/i, /cut|knife|rez|рез|нож|контур/i];
+const CREASE = [/^B$/i, /crease|fold|biga|биг|сгиб/i];
+const PERF = /perf|перф/i;
+const COLORS: Record<LineRole, string> = {
+  cut: "#c62828",
+  crease: "#1565c0",
+  perf: "#2e7d32",
+  skip: "#9e9e9e",
+};
 
-  const { drawing } = readEpsDie(bytes);
-  const layers = LINE_ROLES.map((role) => ({
-    name: role.id === "skip" ? "Прочие линии" : role.label,
-    lines: drawing.lines.filter((line) => roleOf(drawing, line) === role.id).map((line) => line.d),
-  })).filter((layer) => layer.lines.length);
-  if (!layers.length) throw new EpsReadError("В файле нет линий");
-  return layers;
+const findLayer = (layers: readonly EpsLayer[], names: readonly RegExp[]) => {
+  for (const name of names) {
+    const found = layers.find((l) => name.test(l.name));
+    if (found) return found;
+  }
+  return undefined;
+};
+
+function drawingOf(layers: readonly EpsLayer[], cut: EpsLayer): DieDrawing {
+  const total = layers.reduce((sum, l) => sum + l.lines.length, 0);
+  if (total > MAX_DIE_LINES || layers.length > MAX_DIE_STYLES) {
+    throw new EpsReadError("В файле слишком много линий или слоёв — оставьте только линии штанца");
+  }
+  const crease = findLayer(layers, CREASE);
+  const roleOfLayer = (layer: EpsLayer): LineRole => {
+    if (layer === cut) return "cut";
+    if (layer === crease) return "crease";
+    return PERF.test(layer.name) ? "perf" : "skip";
+  };
+  return {
+    version: 1,
+    styles: layers.map((layer) => {
+      const role = roleOfLayer(layer);
+      return { color: COLORS[role], spot: layer.name.slice(0, 80), width: 0.2, dash: [], fill: false, role };
+    }),
+    lines: layers.flatMap((layer, s) => layer.lines.map((d) => ({ s, d }))),
+  };
 }
 
-/** Какие слои взять за рез и биговку. Пустая биговка — не нашлась. */
-export function guessLayers(layers: readonly EpsLayer[]): { cut: string; crease: string } {
-  const find = (exact: RegExp, similar: RegExp) =>
-    (layers.find((l) => exact.test(l.name)) ?? layers.find((l) => similar.test(l.name)))?.name;
-  const crease = find(/^B$/i, /crease|fold|biga|биг|сгиб/i) ?? "";
-  const cut =
-    find(/^R$/i, /cut|knife|rez|рез|нож|контур/i) ??
-    layers.find((l) => l.name !== crease && !/^RAM/i.test(l.name))?.name ??
-    layers[0]?.name ??
-    "";
-  return { cut, crease };
+/** Читает EPS: линии в миллиметрах и их назначение. */
+export function readEpsFile(bytes: Uint8Array): { drawing: DieDrawing; notes: string[] } {
+  const layers = readNamedLayers(decode(bytes));
+  const cut = findLayer(layers, CUT);
+  if (cut) return { drawing: drawingOf(layers, cut), notes: [] };
+  try {
+    return readEpsDie(bytes);
+  } catch (e) {
+    const first = layers.find((l) => !/^RAM/i.test(l.name)) ?? layers[0];
+    if (!first) throw e;
+    return {
+      drawing: drawingOf(layers, first),
+      notes: [`Слоя «R» в файле нет: за рез взят слой «${first.name}». Проверьте назначение линий.`],
+    };
+  }
 }

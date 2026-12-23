@@ -8,31 +8,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileUp, Save, Search, X } from "lucide-react";
-import { adminErrorText, adminFetch } from "@/lib/admin-fetch";
-import { EpsReadError, readEpsDie } from "@/lib/eps-die/die";
 import type { DieBlank } from "@/lib/eps-die/die-geometry";
-import type { EpsDieFull, EpsDieInfo } from "@/lib/eps-die/store";
-import { buildDraft, sizeText, withRolesFrom, type Draft } from "./draft";
+import type { EpsDieInfo } from "@/lib/eps-die/store";
+import {
+  byName,
+  listDies,
+  messageOf,
+  openDie,
+  readDraft,
+  removeDie,
+  sameFileDie,
+  saveDie,
+  type DieProduct,
+} from "./api";
+import { sizeText, withRolesFrom, type Draft } from "./draft";
 import { EpsDieDetails } from "./EpsDieDetails";
 import "./eps-dies.css";
 
-const API = "/api/admin/eps-dies";
-const MAX_FILE_BYTES = 60 * 1024 * 1024;
-
 type Status = { kind: "ok" | "err"; text: string } | null;
 
-async function request<T>(url: string, fallback: string, init?: RequestInit): Promise<T> {
-  const response = await adminFetch(url, init);
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(adminErrorText(body, fallback));
-  return body as T;
-}
-
-const messageOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 /** Дать браузеру перерисоваться между тяжёлыми файлами. */
 const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function Thumb({ blank }: { blank?: DieBlank }) {
+export function Thumb({ blank }: { blank?: DieBlank }) {
   if (!blank?.outline) return <span className="epd-thumb" aria-hidden />;
   return (
     <svg
@@ -45,7 +43,7 @@ function Thumb({ blank }: { blank?: DieBlank }) {
   );
 }
 
-export function EpsDiesClient() {
+export function EpsDiesClient({ products }: { products: DieProduct[] }) {
   const [dies, setDies] = useState<EpsDieInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState("");
@@ -62,10 +60,7 @@ export function EpsDiesClient() {
 
   const reload = useCallback(async () => {
     try {
-      const body = await request<{ dies: EpsDieInfo[]; notice?: string }>(
-        API,
-        "Не удалось загрузить штанцы",
-      );
+      const body = await listDies();
       setDies(body.dies);
       setNotice(body.notice ?? "");
     } catch (e) {
@@ -80,8 +75,7 @@ export function EpsDiesClient() {
 
   const fresh = drafts.filter((d) => !d.saved);
   const current = drafts.find((d) => d.key === selected) ?? null;
-  const sameFile = (draft: Draft) =>
-    dies.find((die) => die.fileName.toLowerCase() === draft.fileName.toLowerCase()) ?? null;
+  const sameFile = (draft: Draft) => sameFileDie(dies, draft.fileName);
   const change = (draft: Draft) =>
     setDrafts((list) => list.map((d) => (d.key === draft.key ? draft : d)));
 
@@ -90,23 +84,16 @@ export function EpsDiesClient() {
     setStatus(null);
     const errors: Array<{ name: string; error: string }> = [];
     let first: string | null = null;
-    const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, "ru", { numeric: true }));
+    const sorted = [...files].sort(byName);
     for (const [i, file] of sorted.entries()) {
       setProgress(`Читаю файл ${i + 1} из ${sorted.length}: ${file.name}`);
       await pause();
       try {
-        if (file.size > MAX_FILE_BYTES) throw new EpsReadError("Файл больше 60 МБ");
-        const { drawing, notes } = readEpsDie(new Uint8Array(await file.arrayBuffer()));
-        const draft = buildDraft({
-          key: `new-${nextKey.current++}`,
-          saved: false,
-          dirty: true,
-          name: file.name.replace(/\.[^.]+$/, "") || file.name,
-          fileName: file.name,
-          source: drawing,
-          scale: 1,
-          notes,
-        });
+        const draft = await readDraft(
+          file,
+          `new-${nextKey.current++}`,
+          sameFileDie(dies, file.name)?.summary.productIds ?? [],
+        );
         first ??= draft.key;
         // Тот же файл выбрали ещё раз — показываем свежий вариант.
         setDrafts((list) => [
@@ -114,11 +101,7 @@ export function EpsDiesClient() {
           draft,
         ]);
       } catch (e) {
-        if (!(e instanceof EpsReadError)) console.error("[eps-dies]", file.name, e);
-        errors.push({
-          name: file.name,
-          error: e instanceof EpsReadError ? e.message : "Не удалось прочитать файл",
-        });
+        errors.push({ name: file.name, error: messageOf(e, "Не удалось прочитать файл") });
       }
     }
     setFailed(errors);
@@ -130,17 +113,7 @@ export function EpsDiesClient() {
     setSelected(id);
     if (drafts.some((d) => d.key === id)) return;
     try {
-      const { die } = await request<{ die: EpsDieFull }>(`${API}/${id}`, "Не удалось открыть штанц");
-      const draft = buildDraft({
-        key: die.id,
-        saved: true,
-        dirty: false,
-        name: die.name,
-        fileName: die.fileName,
-        source: die.drawing,
-        scale: die.scale,
-        notes: [],
-      });
+      const draft = await openDie(id);
       setDrafts((list) => (list.some((d) => d.key === id) ? list : [...list, draft]));
     } catch (e) {
       setSelected((key) => (key === id ? null : key));
@@ -151,25 +124,8 @@ export function EpsDiesClient() {
   /** Записывает штанц и превращает его в сохранённый. */
   const store = async (draft: Draft, separate: boolean) => {
     const id = draft.saved ? draft.key : separate ? null : (sameFile(draft)?.id ?? null);
-    const { die } = await request<{ die: EpsDieInfo }>(
-      id ? `${API}/${id}` : API,
-      "Не удалось сохранить штанц",
-      {
-        method: id ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: draft.name,
-          fileName: draft.fileName,
-          scale: draft.scale,
-          drawing: draft.source,
-        }),
-      },
-    );
-    setDies((list) =>
-      [...list.filter((d) => d.id !== die.id), die].sort((a, b) =>
-        a.name.localeCompare(b.name, "ru", { numeric: true }),
-      ),
-    );
+    const die = await saveDie(draft, id);
+    setDies((list) => [...list.filter((d) => d.id !== die.id), die].sort(byName));
     setDrafts((list) =>
       list
         .filter((d) => d.key === draft.key || d.key !== die.id)
@@ -221,7 +177,7 @@ export function EpsDiesClient() {
       if (!window.confirm(`Удалить штанц «${draft.name}»?`)) return;
       setProgress("Удаляю…");
       try {
-        await request(`${API}/${draft.key}`, "Не удалось удалить штанц", { method: "DELETE" });
+        await removeDie(draft.key);
         setDies((list) => list.filter((d) => d.id !== draft.key));
         setStatus({ kind: "ok", text: `Удалено: ${draft.name}` });
       } catch (e) {
@@ -236,19 +192,21 @@ export function EpsDiesClient() {
   };
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const productNames = new Map(products.map((p) => [p.id, p.name]));
   const found = dies.filter((die) => {
-    const text = `${die.name} ${die.fileName} ${die.w}×${die.h} ${die.w}x${die.h}`.toLowerCase();
+    const linked = die.summary.productIds.map((id) => productNames.get(id) ?? "").join(" ");
+    const text = `${linked} ${die.name} ${die.fileName} ${die.w}×${die.h} ${die.w}x${die.h}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
   const replaced = fresh.filter((d) => sameFile(d)).length;
 
   return (
     <div className="epd-wrap">
-      <section className="epd-panel">
-        <h1 className="epd-title">Штанцы из EPS</h1>
+      <section className="admin-card epd-panel">
+        <h1 className="admin-h1">Штанцы из EPS</h1>
         <p className="epd-note">
-          Пробная вкладка. Развёртка читается из файла в миллиметрах, как она начерчена. На
-          калькуляторы и обычные штанцформы пока не влияет.
+          База заготовок: загрузка сразу многих файлов, назначение линий, масштаб и привязка к
+          товарам. Разложить заготовки на листе — вкладка «Раскладка из EPS».
         </p>
         <div
           className={`epd-drop${over ? " epd-drop--over" : ""}`}
@@ -265,7 +223,7 @@ export function EpsDiesClient() {
         >
           <button
             type="button"
-            className="epd-btn epd-btn--primary"
+            className="admin-btn admin-btn--primary"
             disabled={busy}
             onClick={() => input.current?.click()}
           >
@@ -305,13 +263,13 @@ export function EpsDiesClient() {
       </section>
 
       <div className="epd-columns">
-        <aside className="epd-panel epd-side">
+        <aside className="admin-card epd-panel epd-side">
           {fresh.length > 0 && (
             <>
-              <h2 className="epd-subtitle">Новые файлы: {fresh.length}</h2>
+              <h2 className="admin-card__title">Новые файлы: {fresh.length}</h2>
               <button
                 type="button"
-                className="epd-btn epd-btn--primary"
+                className="admin-btn admin-btn--primary"
                 disabled={busy || Boolean(notice) || fresh.some((d) => !d.name.trim())}
                 onClick={() => void saveAll()}
               >
@@ -346,14 +304,14 @@ export function EpsDiesClient() {
             </>
           )}
 
-          <h2 className="epd-subtitle">Сохранённые: {dies.length}</h2>
+          <h2 className="admin-card__title">Сохранённые: {dies.length}</h2>
           {dies.length > 0 && (
             <label className="epd-search">
               <Search size={15} aria-hidden />
               <input
-                className="epd-input"
+                className="admin-input"
                 value={query}
-                placeholder="Название или размер"
+                placeholder="Название, товар или размер"
                 aria-label="Поиск штанца"
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -370,6 +328,8 @@ export function EpsDiesClient() {
                       {die.name}
                       <small>
                         {sizeText(die.w, die.h)}
+                        {die.summary.productIds.length > 0 &&
+                          ` · товаров: ${die.summary.productIds.length}`}
                         {edited && " · есть правки"}
                       </small>
                     </span>
@@ -389,6 +349,7 @@ export function EpsDiesClient() {
           <EpsDieDetails
             key={current.key}
             draft={current}
+            products={products}
             busy={busy}
             canSave={!notice}
             sameFile={current.saved ? null : (sameFile(current)?.name ?? null)}
@@ -403,7 +364,7 @@ export function EpsDiesClient() {
             }
           />
         ) : (
-          <section className="epd-panel epd-empty">
+          <section className="admin-card epd-panel epd-empty">
             {selected ? "Открываю…" : "Выберите файл EPS или сохранённый штанц — здесь появится чертёж с размерами."}
           </section>
         )}

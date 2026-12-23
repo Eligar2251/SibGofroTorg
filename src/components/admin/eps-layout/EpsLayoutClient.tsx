@@ -1,477 +1,684 @@
 // =========================================================
 // FILE: src/components/admin/eps-layout/EpsLayoutClient.tsx
-// Вкладка «Раскладка из EPS»: заготовка берётся из файла EPS, копии
-// расставляются на листе вручную — перетаскиванием, поворотом и
-// прилипанием линий реза с заданным зазором.
+// Вкладка «Раскладка из EPS»: заготовки из файлов и из базы, лист из общей
+// базы листов, авторазмещение и ручная правка.
+//
+// Пока раскладку не трогали руками, программа перекладывает лист сама при
+// каждом изменении. После ручной правки — только по кнопке.
 // =========================================================
 
 "use client";
 
-import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { Copy, Download, FileUp, LayoutGrid, RotateCcw, RotateCw, Trash2 } from "lucide-react";
-import { EpsReadError } from "@/lib/eps-die/ps-core";
-import { guessLayers, readEpsLayers, type EpsLayer } from "@/lib/eps-layout/layers";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Download, FileUp, RotateCcw, RotateCw, Save, Sparkles, Trash2 } from "lucide-react";
+import type { CartonCalcDatabase } from "@/lib/carton-calc/database";
+import { formatMoney } from "@/lib/carton-calc/pricing";
+import type { SheetFormat } from "@/lib/carton-calc/types";
+import type { EpsDieInfo } from "@/lib/eps-die/store";
 import {
   ROTATIONS,
-  arrange,
-  bestGrid,
-  buildBlank,
+  dragPiece,
   findCollisions,
-  freeSpot,
   isOnSheet,
+  keepOnSheet,
   layoutToSvg,
-  snapPiece,
+  settlePiece,
+  shapeOf,
   type Blank,
   type Piece,
   type Sheet,
 } from "@/lib/eps-layout/layout";
+import { MAX_PIECES, addToSheet, nest, type NestItem, type NestOutcome } from "@/lib/eps-layout/nest";
+import {
+  byName,
+  listDies,
+  messageOf,
+  openDie,
+  readDraft,
+  request,
+  sameFileDie,
+  saveDie,
+  sendJson,
+  type DieProduct,
+} from "../eps-dies/api";
+import { mm, type Draft } from "../eps-dies/draft";
+import { DieSearch } from "./DieSearch";
+import { SampleCard } from "./SampleCard";
+import { SheetBoard } from "./SheetBoard";
+import { SheetPanel, type SheetOffer } from "./SheetPanel";
+import { toSample, withDraft, type Sample } from "./sample";
+import "../eps-dies/eps-dies.css";
 import "./eps-layout.css";
 
-const NUMBER = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1, useGrouping: false });
-const mm = (v: number) => NUMBER.format(v);
-const MAX_FILE_BYTES = 60 * 1024 * 1024;
-const MAX_PIECES = 300;
+const SHEETS_API = "/api/admin/carton-calc";
+const SHEET_KEY = "sgt-eps-layout-sheet";
+/** Сколько искать раскладку, мс: сама по себе, по кнопке, на один лист базы. */
+const QUICK = 1500;
+const THOROUGH = 6000;
+const PER_SHEET = 500;
 
-/** Поле числа: пока его правят, может быть пустым. */
-function NumberField({
-  label,
-  value,
-  min,
-  onChange,
+type Status = { kind: "ok" | "err" | "warn"; text: string } | null;
+
+const blanksOf = (samples: readonly Sample[]) =>
+  new Map<string, Blank>(samples.flatMap((s) => (s.blank ? [[s.id, s.blank] as const] : [])));
+const itemsOf = (samples: readonly Sample[], fill?: string): NestItem[] =>
+  samples.map((s) => ({ blankId: s.id, count: s.count, fill: s.id === fill }));
+const sum = (values: Iterable<number>) => [...values].reduce((a, b) => a + b, 0);
+
+export function EpsLayoutClient({
+  products,
+  initialFormats,
+  productId,
 }: {
-  label: string;
-  value: number;
-  min: number;
-  onChange: (value: number) => void;
+  products: DieProduct[];
+  initialFormats: SheetFormat[];
+  /** Открыть сразу заготовки этого товара. */
+  productId: string;
 }) {
-  const [text, setText] = useState(String(value));
-  return (
-    <label className="epl-field">
-      <span>{label}</span>
-      <input
-        className="epl-input"
-        inputMode="decimal"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const next = Number(e.target.value.trim().replace(",", ".") || NaN);
-          if (next >= min && next <= 10_000) onChange(next);
-        }}
-        onBlur={() => setText(String(value).replace(".", ","))}
-      />
-    </label>
-  );
-}
-
-function Metric({ label, value, hint }: { label: string; value: ReactNode; hint: string }) {
-  return (
-    <div className="epl-metric">
-      <small>{label}</small>
-      <strong>{value}</strong>
-      <span>{hint}</span>
-    </div>
-  );
-}
-
-interface View {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Видимая область: лист и всё, что лежит за его краями. */
-function viewOf(pieces: readonly Piece[], blank: Blank | null, sheet: Sheet): View {
-  let [left, top, right, bottom] = [0, 0, sheet.w, sheet.h];
-  for (const p of blank ? pieces : []) {
-    const { w, h } = blank!.shapes[p.rotation];
-    left = Math.min(left, p.x);
-    top = Math.min(top, p.y);
-    right = Math.max(right, p.x + w);
-    bottom = Math.max(bottom, p.y + h);
-  }
-  return { x: left, y: top, w: right - left, h: bottom - top };
-}
-
-export function EpsLayoutClient() {
-  const [fileName, setFileName] = useState("");
-  const [layers, setLayers] = useState<EpsLayer[]>([]);
-  const [cutLayer, setCutLayer] = useState("");
-  const [creaseLayer, setCreaseLayer] = useState("");
-  const [blank, setBlank] = useState<Blank | null>(null);
-  const [sheet, setSheet] = useState<Sheet>({ w: 1000, h: 700, gap: 5 });
+  const [samples, setSamples] = useState<Sample[]>([]);
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [formats, setFormats] = useState(initialFormats);
+  const [formatId, setFormatId] = useState(initialFormats[0]?.id ?? "");
+  const [sheet, setSheet] = useState<Sheet>({
+    w: initialFormats[0]?.w ?? 1000,
+    h: initialFormats[0]?.l ?? 700,
+    gap: 5,
+    edge: 5,
+  });
+  const [offers, setOffers] = useState<SheetOffer[] | null>(null);
+  const [dies, setDies] = useState<EpsDieInfo[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [status, setStatus] = useState<Status>(null);
+  const [busy, setBusy] = useState("");
+  const [searching, setSearching] = useState(false);
   const [showCreases, setShowCreases] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
-  /** Пока заготовку тянут, масштаб не меняется. */
-  const [frozenView, setFrozenView] = useState<View | null>(null);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-  const board = useRef<SVGSVGElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
-  const drag = useRef<{ id: string; dx: number; dy: number; x: number; y: number; moved: boolean } | null>(null);
+  /** Раскладку правили руками: сами её больше не перекладываем. */
+  const manual = useRef(false);
+  /** Лист на сейчас: файл читается долго, а человек тем временем работает. */
+  const latest = useRef({ samples, pieces, sheet });
+  useEffect(() => {
+    latest.current = { samples, pieces, sheet };
+  });
+  /** Номер последнего подбора: прежний, не законченный, бросаем. */
+  const search = useRef(0);
 
-  const crease = layers.find((l) => l.name === creaseLayer)?.lines ?? [];
-  const cutPath = useMemo(() => blank?.cut.join("") ?? "", [blank]);
-  const creasePath = crease.join("");
-  const collisions = useMemo(
-    () => (blank ? findCollisions(pieces, blank, sheet.gap) : new Set<string>()),
-    [pieces, blank, sheet.gap],
-  );
-  const view = frozenView ?? viewOf(pieces, blank, sheet);
-  const isGood = (piece: Piece) =>
-    Boolean(blank && isOnSheet(piece, blank, sheet) && !collisions.has(piece.id));
-  const good = pieces.filter(isGood).length;
-  const grid = blank ? bestGrid(blank, sheet) : null;
-  const selected = pieces.find((p) => p.id === selectedId) ?? null;
-  const newId = () => `piece-${nextId.current++}`;
+  const product = products.find((p) => p.id === productId) ?? null;
+  const blanks = useMemo(() => blanksOf(samples), [samples]);
+  const known = pieces.filter((p) => blanks.has(p.blankId));
+  const bad = useMemo(() => {
+    const list = pieces.filter((p) => blanks.has(p.blankId));
+    const out = findCollisions(list, blanks, sheet.gap);
+    for (const piece of list) if (!isOnSheet(piece, blanks, sheet)) out.add(piece.id);
+    return out;
+  }, [pieces, blanks, sheet]);
+  const selected = known.find((p) => p.id === selectedId) ?? null;
+  const placedOf = (id: string) => known.filter((p) => p.blankId === id).length;
+  const usedArea = sum(known.map((p) => blanks.get(p.blankId)!.area));
+  const format = formats.find((f) => f.id === formatId) ?? null;
+  const missing = samples.filter((s) => s.blank && placedOf(s.id) < s.count);
+  const unsaved = samples.filter((s) => s.draft.dirty);
 
-  /** Берёт контур из слоя и начинает раскладку заново. */
-  const startLayout = (from: EpsLayer[], name: string) => {
-    const layer = from.find((l) => l.name === name);
-    if (!layer) throw new Error("В файле нет линий реза");
-    const next = buildBlank(layer);
-    const first: Piece = { id: newId(), ...(freeSpot([], next, sheet) ?? { x: 0, y: 0, rotation: 0 }) };
-    setBlank(next);
-    setCutLayer(name);
-    setPieces([first]);
-    setSelectedId(first.id);
-    setStatus("");
+  const withIds = (outcome: NestOutcome): Piece[] =>
+    outcome.spots.map((spot) => ({ ...spot, id: `piece-${nextId.current++}` }));
+
+  // ── Авторазмещение ───────────────────────────────────────
+
+  const stopSearch = () => {
+    search.current += 1;
+    setSearching(false);
   };
 
-  const openFile = async (file: File) => {
-    setError("");
-    try {
-      if (file.size > MAX_FILE_BYTES) throw new EpsReadError("Файл больше 60 МБ");
-      const next = readEpsLayers(new Uint8Array(await file.arrayBuffer()));
-      const guess = guessLayers(next);
-      // Если в угаданном слое нет контура, другой можно выбрать вручную.
-      setLayers(next);
-      setCutLayer(guess.cut);
-      setCreaseLayer(guess.crease);
-      setFileName(file.name);
-      setBlank(null);
-      setPieces([]);
-      setSelectedId(null);
-      setStatus("");
-      startLayout(next, guess.cut);
-    } catch (e) {
-      setError(`${file.name}: ${e instanceof Error ? e.message : "не удалось прочитать файл"}`);
+  const arrange = async (list: Sample[], on: Sheet, budgetMs: number, fill?: string) => {
+    const mine = (search.current += 1);
+    manual.current = false;
+    setSearching(true);
+    const outcome = await nest(itemsOf(list, fill), blanksOf(list), on, {
+      budgetMs,
+      isCancelled: () => search.current !== mine,
+    });
+    if (!outcome || search.current !== mine) return;
+    setSearching(false);
+    setSelectedId(null);
+    setPieces(withIds(outcome));
+    if (fill) {
+      const count = outcome.spots.filter((s) => s.blankId === fill).length;
+      setSamples((now) => now.map((s) => (s.id === fill ? { ...s, count: Math.max(count, 1) } : s)));
     }
   };
 
-  const changeCutLayer = (name: string) => {
-    setError("");
+  /** Новый состав листа. Ручную раскладку сохраняем, готовую — подбираем заново. */
+  const change = (list: Sample[], on: Sheet = latest.current.sheet) => {
+    setSamples(list);
+    setSheet(on);
+    setOffers(null);
+    if (!manual.current) {
+      void arrange(list, on, QUICK);
+      return;
+    }
+    const shapes = blanksOf(list);
+    const next: Piece[] = [];
+    for (const s of list) {
+      if (!s.blank) continue;
+      const own = latest.current.pieces.filter((p) => p.blankId === s.id).slice(0, s.count);
+      next.push(...own.map((p) => keepOnSheet(p, shapes, on)));
+    }
+    for (const s of list) {
+      const own = next.filter((p) => p.blankId === s.id).length;
+      if (!s.blank || own >= s.count) continue;
+      const spots = addToSheet(next, s.id, s.count - own, shapes, on);
+      next.push(...withIds({ spots, missing: new Map() }));
+    }
+    setPieces(next);
+  };
+
+  const findSheet = async () => {
+    const mine = (search.current += 1);
+    setSearching(true);
+    const list: SheetOffer[] = [];
+    for (const f of formats) {
+      if (!(f.w > 0 && f.l > 0)) continue;
+      const on = { ...sheet, w: f.w, h: f.l };
+      const outcome = await nest(itemsOf(samples), blanks, on, {
+        budgetMs: PER_SHEET,
+        isCancelled: () => search.current !== mine,
+      });
+      if (!outcome) return;
+      list.push({
+        format: f,
+        placed: outcome.spots.length,
+        missing: sum(outcome.missing.values()),
+        share: sum(outcome.spots.map((s) => blanks.get(s.blankId)!.area)) / (f.w * f.l),
+      });
+    }
+    if (search.current !== mine) return;
+    setSearching(false);
+    // Сначала те, куда входит всё; среди них — где меньше отход.
+    list.sort((a, b) => a.missing - b.missing || b.share - a.share);
+    setOffers(list.slice(0, 6));
+  };
+
+  // ── Файлы и база заготовок ───────────────────────────────
+
+  const add = (drafts: Draft[]) => {
+    const list = [...latest.current.samples];
+    for (const draft of drafts) {
+      const i = list.findIndex((s) => s.draft.key === draft.key);
+      if (i >= 0) list[i] = { ...list[i], count: Math.min(MAX_PIECES, list[i].count + 1) };
+      else list.push(toSample(`sample-${nextId.current++}`, draft, list));
+    }
+    change(list);
+  };
+
+  const readFiles = async (files: File[]) => {
+    setStatus(null);
+    const drafts: Draft[] = [];
+    const errors: string[] = [];
+    for (const [i, file] of [...files].sort(byName).entries()) {
+      setBusy(`Читаю файл ${i + 1} из ${files.length}: ${file.name}`);
+      await new Promise((done) => setTimeout(done, 0));
+      const old = sameFileDie(dies, file.name)?.summary.productIds;
+      try {
+        drafts.push(await readDraft(file, `new-${nextId.current++}`, old ?? (product ? [product.id] : [])));
+      } catch (e) {
+        errors.push(`${file.name}: ${messageOf(e, "не удалось прочитать файл")}`);
+      }
+    }
+    setBusy("");
+    if (errors.length) setStatus({ kind: "err", text: errors.join(". ") });
+    if (drafts.length) add(drafts);
+  };
+
+  const openSaved = async (list: readonly EpsDieInfo[]) => {
+    setStatus(null);
+    setBusy("Открываю заготовку…");
     try {
-      startLayout(layers, name);
+      add(
+        await Promise.all(
+          list.map((die) => samples.find((s) => s.draft.key === die.id)?.draft ?? openDie(die.id)),
+        ),
+      );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось сменить слой");
+      setStatus({ kind: "err", text: messageOf(e, "Не удалось открыть заготовку") });
+    }
+    setBusy("");
+  };
+
+  const save = async (list: readonly Sample[], separate: boolean) => {
+    setStatus(null);
+    const errors: string[] = [];
+    for (const { draft } of list) {
+      setBusy(`Сохраняю: ${draft.name}`);
+      const old = draft.saved ? draft.key : separate ? null : (sameFileDie(dies, draft.fileName)?.id ?? null);
+      try {
+        const die = await saveDie(draft, old);
+        setDies((all) => [...all.filter((d) => d.id !== die.id), die].sort(byName));
+        // Новая запись получает id базы. Старую копию той же заготовки убираем.
+        setSamples((all) =>
+          all
+            .filter((s) => s.draft.key === draft.key || s.draft.key !== die.id)
+            .map((s) =>
+              s.draft.key === draft.key
+                ? { ...s, draft: { ...s.draft, key: die.id, saved: true, dirty: s.draft !== draft } }
+                : s,
+            ),
+        );
+      } catch (e) {
+        errors.push(`${draft.name}: ${messageOf(e, "не сохранено")}`);
+      }
+    }
+    setBusy("");
+    setStatus(
+      errors.length
+        ? { kind: "err", text: errors.join(". ") }
+        : { kind: "ok", text: `Сохранено: ${list.map((s) => s.draft.name).join(", ")}` },
+    );
+  };
+
+  // ── База листов ──────────────────────────────────────────
+
+  /** Правит свежую базу, а не ту, что открыли час назад: её ведут и другие. */
+  const updateSheets = async (edit: (list: SheetFormat[]) => SheetFormat[]): Promise<SheetFormat[] | null> => {
+    setBusy("Сохраняю базу листов…");
+    setStatus(null);
+    try {
+      const { database } = await request<{ database: CartonCalcDatabase }>(
+        SHEETS_API,
+        "Не удалось прочитать базу листов",
+      );
+      const saved = await request<{ database: CartonCalcDatabase; notice?: string }>(
+        SHEETS_API,
+        "Не удалось сохранить базу листов",
+        sendJson("PUT", { database: { ...database, formats: edit(database.formats) } }),
+      );
+      setFormats(saved.database.formats);
+      setStatus(saved.notice ? { kind: "warn", text: saved.notice } : { kind: "ok", text: "База листов сохранена" });
+      return saved.database.formats;
+    } catch (e) {
+      setStatus({ kind: "err", text: messageOf(e, "Не удалось сохранить базу листов") });
+      return null;
+    } finally {
+      setBusy("");
     }
   };
 
-  const addCopy = () => {
-    if (!blank) return;
-    const spot = freeSpot(pieces, blank, sheet);
-    const piece: Piece = {
-      id: newId(),
-      ...(spot ?? { x: 20 + (pieces.length % 20) * 12, y: 20 + (pieces.length % 20) * 12, rotation: 0 }),
-    };
-    setPieces([...pieces, piece]);
-    setSelectedId(piece.id);
-    setStatus(
-      spot ? "" : "Свободного прямоугольного места нет. Копия лежит поверх остальных — подвиньте её вручную.",
-    );
+  const pickSheet = (next: SheetFormat | null) => {
+    setFormatId(next?.id ?? "");
+    if (!next) return;
+    const keep = offers;
+    change(samples, { ...sheet, w: next.w, h: next.l });
+    setOffers(keep);
   };
 
-  const autoArrange = () => {
-    if (!blank || !grid) return;
-    setPieces(arrange(pieces, blank, sheet));
-    const extra = pieces.length - grid.cols * grid.rows;
-    setStatus(
-      extra > 0
-        ? `По прямоугольной сетке не поместилось: ${extra}. Попробуйте вложить их вручную с поворотом.`
-        : "Заготовки расставлены прямоугольной сеткой.",
+  const saveFormat = async (raw: SheetFormat) => {
+    const next = { ...raw, name: raw.name.trim() || `${mm(raw.w)}×${mm(raw.l)}` };
+    const list = await updateSheets((all) =>
+      all.some((f) => f.id === next.id) ? all.map((f) => (f.id === next.id ? next : f)) : [...all, next],
     );
+    const saved = list?.find((f) => f.id === next.id);
+    if (saved) pickSheet(saved);
+    return Boolean(list);
+  };
+
+  const removeFormat = async (target: SheetFormat) => {
+    if (!window.confirm(`Удалить лист «${target.name}» из общей базы? Он пропадёт и в калькуляторе картона.`)) return;
+    if (await updateSheets((all) => all.filter((f) => f.id !== target.id))) setFormatId("");
+  };
+
+  // ── Ручная правка ────────────────────────────────────────
+
+  const touch = () => {
+    manual.current = true;
+    stopSearch();
+  };
+  const update = (id: string, edit: (piece: Piece, all: Piece[]) => Piece) => {
+    touch();
+    setPieces((all) => all.map((p) => (p.id === id ? edit(p, all) : p)));
   };
 
   const rotate = (step: 1 | -1) => {
-    if (!blank || !selected) return;
-    const before = blank.shapes[selected.rotation];
-    const rotation = ROTATIONS[(ROTATIONS.indexOf(selected.rotation) + step + 4) % 4];
-    const after = blank.shapes[rotation];
-    // Поворот вокруг середины заготовки.
-    const turned = {
-      ...selected,
-      rotation,
-      x: selected.x + (before.w - after.w) / 2,
-      y: selected.y + (before.h - after.h) / 2,
-    };
-    setPieces(pieces.map((p) => (p.id === selected.id ? turned : p)));
-    setStatus("");
+    if (!selected) return;
+    update(selected.id, (piece) => {
+      const before = shapeOf(piece, blanks);
+      const rotation = ROTATIONS[(ROTATIONS.indexOf(piece.rotation) + step + 4) % 4];
+      const after = shapeOf({ ...piece, rotation }, blanks);
+      // Поворот вокруг середины заготовки.
+      const [x, y] = [piece.x + (before.w - after.w) / 2, piece.y + (before.h - after.h) / 2];
+      return keepOnSheet({ ...piece, rotation, x, y }, blanks, sheet);
+    });
   };
 
-  const remove = () => {
-    setPieces(pieces.filter((p) => p.id !== selectedId));
+  const removePiece = () => {
+    if (!selected) return;
+    touch();
+    setPieces((all) => all.filter((p) => p.id !== selected.id));
+    setSamples((all) =>
+      all.map((s) => (s.id === selected.blankId ? { ...s, count: Math.max(0, s.count - 1) } : s)),
+    );
     setSelectedId(null);
-    setStatus("");
+  };
+
+  const putByHand = (id: string) => {
+    const { w, h } = blanks.get(id)!;
+    const piece: Piece = {
+      id: `piece-${nextId.current++}`,
+      blankId: id,
+      rotation: 0,
+      x: (sheet.w - w) / 2,
+      y: (sheet.h - h) / 2,
+    };
+    touch();
+    setPieces((all) => [...all, keepOnSheet(piece, blanks, sheet)]);
+    setSelectedId(piece.id);
   };
 
   const exportSvg = () => {
-    if (!blank) return;
-    const svg = layoutToSvg(pieces, blank, showCreases ? crease : [], sheet);
+    const svg = layoutToSvg(known, blanks, sheet, showCreases);
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Раскладка ${fileName.replace(/\.[^.]+$/, "")}.svg`;
+    link.download = `Раскладка ${mm(sheet.w)}x${mm(sheet.h)}.svg`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const pointAt = (e: PointerEvent): DOMPoint | null => {
-    const matrix = board.current?.getScreenCTM();
-    return matrix ? new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse()) : null;
-  };
-  const startDrag = (e: PointerEvent<SVGGElement>, piece: Piece) => {
-    if (e.button) return;
-    e.stopPropagation();
-    setSelectedId(piece.id);
-    const p = pointAt(e);
-    if (!p) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = {
-      id: piece.id,
-      dx: p.x - piece.x,
-      dy: p.y - piece.y,
-      x: e.clientX,
-      y: e.clientY,
-      moved: false,
-    };
-  };
-  const moveDrag = (e: PointerEvent) => {
-    const start = drag.current;
-    if (!start) return;
-    // Простое нажатие только выбирает заготовку и не сдвигает её.
-    if (!start.moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
-    if (!start.moved) {
-      start.moved = true;
-      setFrozenView(view);
-      setStatus("");
+  // ── Начало работы ────────────────────────────────────────
+
+  const begin = useCallback(async () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SHEET_KEY) ?? "null") as { gap: number; edge: number } | null;
+      if (saved && saved.gap >= 0 && saved.edge >= 0) {
+        setSheet((s) => ({ ...s, gap: Number(saved.gap), edge: Number(saved.edge) }));
+      }
+    } catch {
+      // Память браузера закрыта — остаются обычные отступы.
     }
-    const p = pointAt(e);
-    if (!p) return;
-    const [x, y] = [p.x - start.dx, p.y - start.dy];
-    setPieces((list) => list.map((item) => (item.id === start.id ? { ...item, x, y } : item)));
-  };
-  const endDrag = () => {
-    const start = drag.current;
-    drag.current = null;
-    setFrozenView(null);
-    if (!start?.moved || !blank) return;
-    setPieces((list) =>
-      list.map((item) => (item.id === start.id ? snapPiece(item, list, blank, sheet.gap) : item)),
-    );
+    try {
+      const body = await listDies();
+      setDies(body.dies);
+      setNotice(body.notice ?? "");
+    } catch (e) {
+      setStatus({ kind: "err", text: messageOf(e, "Не удалось загрузить заготовки") });
+    }
+    setLoaded(true);
+  }, []);
+  useEffect(() => {
+    void begin();
+  }, [begin]);
+
+  // Пришли из карточки товара: кладём на лист все его заготовки.
+  const opened = useRef(false);
+  const own = product && loaded ? dies.filter((d) => d.summary.productIds.includes(product.id)) : [];
+  useEffect(() => {
+    if (!own.length || opened.current) return;
+    opened.current = true;
+    void openSaved(own);
+  });
+
+  const changeSheet = (next: Sheet) => {
+    if (next.w !== sheet.w || next.h !== sheet.h) setFormatId("");
+    try {
+      localStorage.setItem(SHEET_KEY, JSON.stringify({ gap: next.gap, edge: next.edge }));
+    } catch {
+      // Не запомнили — не страшно.
+    }
+    change(samples, next);
   };
 
+  const working = Boolean(busy);
   return (
-    <div className="epl-layout">
-      <aside className="epl-panel epl-controls">
+    <div className="epl">
+      <div className="admin-page-head">
         <div>
-          <h1 className="epl-title">Раскладка из EPS</h1>
-          <p className="epl-hint">
-            Размер заготовки считается по линиям реза, рамка штанцформы в него не входит.
+          <h1 className="admin-h1">Раскладка из EPS</h1>
+          <p className="admin-sub">
+            Заготовки из файлов EPS на листе картона: программа размещает их сама, поправить можно мышью.
           </p>
         </div>
-
-        <section>
-          <h2>Файл</h2>
-          <button type="button" className="epl-btn epl-btn--primary" onClick={() => input.current?.click()}>
-            <FileUp size={16} /> {blank ? "Открыть другой EPS" : "Открыть EPS"}
+        <div className="admin-page-head__actions">
+          <button
+            type="button"
+            className="admin-btn admin-btn--primary"
+            disabled={working}
+            onClick={() => input.current?.click()}
+          >
+            <FileUp size={16} /> Открыть EPS
           </button>
           <input
             ref={input}
             type="file"
             accept=".eps,.epsf,.ps,.ai"
+            multiple
             hidden
             onChange={(e) => {
-              const file = e.target.files?.[0];
+              const files = [...(e.target.files ?? [])];
               e.target.value = "";
-              if (file) void openFile(file);
+              if (files.length) void readFiles(files);
             }}
           />
-          {fileName && <p className="epl-file">{fileName}</p>}
-          {error && (
-            <p className="epl-error" role="alert">
-              {error}
-            </p>
-          )}
-          {layers.length > 0 && (
-            <div className="epl-pair">
-              <label className="epl-field">
-                <span>Слой реза</span>
-                <select className="epl-input" value={cutLayer} onChange={(e) => changeCutLayer(e.target.value)}>
-                  {layers.map((l) => (
-                    <option key={l.name}>{l.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="epl-field">
-                <span>Слой биговки</span>
-                <select className="epl-input" value={creaseLayer} onChange={(e) => setCreaseLayer(e.target.value)}>
-                  <option value="">Не показывать</option>
-                  {layers.map((l) => (
-                    <option key={l.name}>{l.name}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-        </section>
+        </div>
+      </div>
 
-        <section>
-          <h2>Лист и зазор</h2>
-          <div className="epl-pair">
-            <NumberField label="Ширина листа, мм" value={sheet.w} min={1} onChange={(w) => setSheet({ ...sheet, w })} />
-            <NumberField label="Длина листа, мм" value={sheet.h} min={1} onChange={(h) => setSheet({ ...sheet, h })} />
-          </div>
-          <NumberField
-            label="Зазор между линиями реза, мм"
-            value={sheet.gap}
-            min={0}
-            onChange={(gap) => setSheet({ ...sheet, gap })}
-          />
-        </section>
-
-        <section>
-          <h2>Заготовки</h2>
-          <div className="epl-buttons">
-            <button
-              type="button"
-              className="epl-btn epl-btn--primary epl-btn--wide"
-              disabled={!blank || pieces.length >= MAX_PIECES}
-              onClick={addCopy}
-            >
-              <Copy size={16} /> Добавить копию
-            </button>
-            <button type="button" className="epl-btn" disabled={!pieces.length} onClick={autoArrange}>
-              <LayoutGrid size={16} /> Автораскладка
-            </button>
-            <button type="button" className="epl-btn" disabled={!selected} onClick={() => rotate(-1)}>
-              <RotateCcw size={16} /> Влево 90°
-            </button>
-            <button type="button" className="epl-btn" disabled={!selected} onClick={() => rotate(1)}>
-              <RotateCw size={16} /> Вправо 90°
-            </button>
-            <button type="button" className="epl-btn" disabled={!selected} onClick={remove}>
-              <Trash2 size={16} /> Удалить
-            </button>
-          </div>
-          <p className="epl-hint">
-            Перетаскивайте заготовку мышью. Рядом с соседней она сама встанет ровно на заданный зазор.
+      <div aria-live="polite">
+        {busy && <p className="epl-status">{busy}</p>}
+        {status && <p className={`epl-status epl-status--${status.kind}`}>{status.text}</p>}
+        {notice && <p className="epl-status epl-status--warn">{notice}</p>}
+        {product && loaded && !own.length && !notice && (
+          <p className="epl-status epl-status--warn">
+            К товару «{product.name}» заготовка ещё не привязана. Откройте EPS — товар подставится сам,
+            останется сохранить.
           </p>
-          <div aria-live="polite">{status && <p className="epl-status">{status}</p>}</div>
-        </section>
-
-        {blank && grid && (
-          <div className="epl-metrics">
-            <Metric label="Заготовка" value={`${mm(blank.w)} × ${mm(blank.h)}`} hint="мм, по линиям реза" />
-            <Metric label="Годных на листе" value={`${good} из ${pieces.length}`} hint="целиком на листе, с зазором" />
-            <Metric label="Сеткой войдёт" value={grid.cols * grid.rows} hint="без вложения клапанов" />
-          </div>
         )}
+      </div>
 
-        <section className="epl-checks">
-          <label>
-            <input type="checkbox" checked={showCreases} onChange={(e) => setShowCreases(e.target.checked)} />
-            Показывать биговку
-          </label>
-          <label>
-            <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
-            Сетка 10 и 50 мм
-          </label>
-        </section>
-      </aside>
-
-      <section className="epl-panel epl-board">
-        <header>
-          <div>
-            <h2>
-              Лист {mm(sheet.w)} × {mm(sheet.h)} мм
-            </h2>
-            <p className="epl-hint">
-              {selected && blank
-                ? `Выбрана № ${pieces.indexOf(selected) + 1}: отступ слева ${mm(selected.x)}, сверху ${mm(selected.y)} мм, поворот ${selected.rotation}°`
-                : "Нажмите на заготовку, чтобы выбрать её"}
-            </p>
-          </div>
-          <button type="button" className="epl-btn" disabled={!pieces.length} onClick={exportSvg}>
-            <Download size={16} /> Скачать SVG
-          </button>
-        </header>
-
-        <div className="epl-canvas">
-          <svg
-            ref={board}
-            viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-            style={{ width: `min(100%, calc(76vh * ${view.w / view.h}))` }}
-            onPointerDown={() => setSelectedId(null)}
-            onPointerMove={moveDrag}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-          >
-            <defs>
-              <pattern id="epl-minor" width="10" height="10" patternUnits="userSpaceOnUse">
-                <path d="M10 0H0V10" className="epl-grid" />
-              </pattern>
-              <pattern id="epl-major" width="50" height="50" patternUnits="userSpaceOnUse">
-                <rect width="50" height="50" fill="url(#epl-minor)" />
-                <path d="M50 0H0V50" className="epl-grid epl-grid--major" />
-              </pattern>
-            </defs>
-            <rect className="epl-sheet" width={sheet.w} height={sheet.h} />
-            {showGrid && <rect width={sheet.w} height={sheet.h} fill="url(#epl-major)" />}
-            {blank &&
-              pieces.map((piece, i) => {
-                const shape = blank.shapes[piece.rotation];
-                const state = [
-                  "epl-piece",
-                  piece.id === selectedId ? "epl-piece--selected" : "",
-                  isGood(piece) ? "" : "epl-piece--bad",
-                ].join(" ");
+      <div className="epl-layout">
+        <div className="epl-side">
+          <section className="admin-card">
+            <div className="admin-card__head">
+              <h2 className="admin-card__title">Заготовки</h2>
+              {unsaved.length > 1 && (
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--outline admin-btn--sm"
+                  disabled={working || Boolean(notice) || unsaved.some((s) => !s.draft.name.trim())}
+                  onClick={() => void save(unsaved, false)}
+                >
+                  <Save size={13} /> Сохранить все
+                </button>
+              )}
+            </div>
+            <div className="admin-card__pad epl-stack">
+              {samples.map((sample, i) => {
+                const { id } = sample;
+                const { saved, fileName } = sample.draft;
+                const edit = (draft: Draft) => {
+                  const next = withDraft(sample, draft);
+                  const list = samples.map((s) => (s === sample ? next : s));
+                  // Название и товары раскладку не меняют.
+                  if (next.blank === sample.blank) setSamples(list);
+                  else change(list);
+                };
+                const price =
+                  format && format.price > 0 && sample.blank && usedArea > 0
+                    ? formatMoney((format.price * sample.blank.area) / usedArea)
+                    : "";
                 return (
-                  <g
-                    key={piece.id}
-                    className={state}
-                    transform={`translate(${piece.x} ${piece.y})`}
-                    onPointerDown={(e) => startDrag(e, piece)}
-                  >
-                    <path className="epl-area" d={shape.area || `M0 0H${shape.w}V${shape.h}H0Z`} />
-                    <g transform={shape.transform}>
-                      {showCreases && creasePath && <path className="epl-crease" d={creasePath} />}
-                      <path className="epl-cut" d={cutPath} />
-                    </g>
-                    <text
-                      x={shape.w / 2}
-                      y={shape.h / 2}
-                      fontSize={Math.max(sheet.w, sheet.h) / 45}
-                      textAnchor="middle"
-                      dominantBaseline="central"
-                    >
-                      {i + 1}
-                    </text>
-                  </g>
+                  <SampleCard
+                    key={id}
+                    sample={sample}
+                    number={i + 1}
+                    placed={placedOf(id)}
+                    price={placedOf(id) ? price : ""}
+                    products={products}
+                    busy={working}
+                    canSave={!notice}
+                    sameFile={saved ? null : (sameFileDie(dies, fileName)?.name ?? null)}
+                    onDraft={edit}
+                    onCount={(count) => change(samples.map((s) => (s === sample ? { ...s, count } : s)))}
+                    onFill={() => {
+                      setOffers(null);
+                      void arrange(samples, sheet, THOROUGH, id);
+                    }}
+                    onPutByHand={() => putByHand(id)}
+                    onSave={(separate) => void save([sample], separate)}
+                    onClose={() => change(samples.filter((s) => s !== sample))}
+                  />
                 );
               })}
-          </svg>
-          {!blank && <p className="epl-empty">Откройте EPS, чтобы начать раскладку</p>}
+              <DieSearch
+                dies={dies}
+                products={products}
+                loaded={loaded}
+                busy={working}
+                onOpen={(die) => void openSaved([die])}
+              />
+            </div>
+          </section>
+
+          <SheetPanel
+            formats={formats}
+            formatId={formatId}
+            sheet={sheet}
+            offers={offers}
+            busy={working || searching}
+            canOffer={samples.some((s) => s.blank && s.count > 0)}
+            onPick={pickSheet}
+            onSheet={changeSheet}
+            onFindSheet={() => void findSheet()}
+            onSaveFormat={saveFormat}
+            onRemoveFormat={(f) => void removeFormat(f)}
+          />
         </div>
-        <div className="epl-legend">
-          <span className="epl-legend--cut">Рез</span>
-          <span className="epl-legend--crease">Биговка</span>
-          <span className="epl-legend--bad">Наложение, малый зазор или выход за лист</span>
-        </div>
-      </section>
+
+        <section className="admin-card epl-main">
+          <div className="admin-card__head">
+            <h2 className="admin-card__title">
+              Лист {mm(sheet.w)} × {mm(sheet.h)} мм
+            </h2>
+            <button
+              type="button"
+              className="admin-btn admin-btn--outline admin-btn--sm"
+              disabled={!known.length}
+              onClick={exportSvg}
+            >
+              <Download size={13} /> Скачать SVG
+            </button>
+          </div>
+          <div className="admin-card__pad epl-stack">
+            <div className="epl-actions">
+              <button
+                type="button"
+                className="admin-btn admin-btn--primary"
+                disabled={searching || !blanks.size}
+                onClick={() => void arrange(samples, sheet, THOROUGH)}
+              >
+                <Sparkles size={15} /> {searching ? "Подбираю раскладку…" : "Разместить автоматически"}
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn--outline"
+                disabled={!selected}
+                onClick={() => rotate(-1)}
+              >
+                <RotateCcw size={15} /> Влево 90°
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn--outline"
+                disabled={!selected}
+                onClick={() => rotate(1)}
+              >
+                <RotateCw size={15} /> Вправо 90°
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn--danger"
+                disabled={!selected}
+                onClick={removePiece}
+              >
+                <Trash2 size={15} /> Убрать
+              </button>
+            </div>
+
+            {!searching && missing.length > 0 && (
+              <p className="epl-status epl-status--warn">
+                Не поместилось:{" "}
+                {missing.map((s) => `${s.draft.name} — ${s.count - placedOf(s.id)} шт.`).join(", ")}.
+                Попробуйте разместить автоматически, уменьшить зазоры или подобрать лист из базы.
+              </p>
+            )}
+
+            <SheetBoard
+              sheet={sheet}
+              samples={samples}
+              pieces={known}
+              bad={bad}
+              selectedId={selectedId}
+              showCreases={showCreases}
+              showGrid={showGrid}
+              onSelect={setSelectedId}
+              onMove={(id, x, y) => update(id, (p) => dragPiece({ ...p, x, y }, blanks, sheet))}
+              onDrop={(id) => update(id, (p, all) => settlePiece(p, all, blanks, sheet))}
+              onNudge={(dx, dy) =>
+                selected &&
+                update(selected.id, (p) => keepOnSheet({ ...p, x: p.x + dx, y: p.y + dy }, blanks, sheet))
+              }
+              onRotate={() => rotate(1)}
+              onRemove={removePiece}
+            />
+
+            <div className="epl-legend">
+              <span className="epl-legend--cut">Рез</span>
+              <span className="epl-legend--crease">Биговка</span>
+              <span className="epl-legend--edge">Отступ от края</span>
+              <span className="epl-legend--bad">Наложение или не помещается</span>
+              <label>
+                <input type="checkbox" checked={showCreases} onChange={(e) => setShowCreases(e.target.checked)} />
+                Биговка
+              </label>
+              <label>
+                <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
+                Сетка 10 и 50 мм
+              </label>
+            </div>
+
+            <dl className="epl-stats">
+              <div>
+                <dt>На листе</dt>
+                <dd>
+                  {known.length} из {sum(samples.map((s) => s.count))}
+                </dd>
+              </div>
+              <div>
+                <dt>Занято листа</dt>
+                <dd>{Math.round((usedArea / (sheet.w * sheet.h)) * 100)}%</dd>
+              </div>
+              {format && format.price > 0 && (
+                <div>
+                  <dt>Цена листа</dt>
+                  <dd>{formatMoney(format.price)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Выбранная заготовка</dt>
+                <dd>
+                  {selected
+                    ? `слева ${mm(Math.round(selected.x * 10) / 10)}, сверху ${mm(Math.round(selected.y * 10) / 10)} мм, ${selected.rotation}°`
+                    : "нажмите на неё"}
+                </dd>
+              </div>
+            </dl>
+            <p className="epl-note">
+              Тяните заготовку мышью: за отступ от края она не выйдет, у края и у соседей встанет точно на
+              зазор. С клавиатуры: стрелки двигают на 1 мм, с Shift — на 10, R поворачивает, Delete убирает.
+            </p>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

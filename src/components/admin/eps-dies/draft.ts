@@ -23,6 +23,8 @@ export interface Draft {
   /** Линии в размерах файла. */
   source: DieDrawing;
   scale: number;
+  /** Товары, для которых эта заготовка. */
+  productIds: string[];
   /** Линии в настоящих размерах, мм. */
   drawing: DieDrawing;
   geometry: DieGeometry;

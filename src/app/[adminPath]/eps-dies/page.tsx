@@ -9,6 +9,7 @@ import { notFound } from "next/navigation";
 import { verifySession } from "@/lib/auth";
 import { canAccessAdminPage } from "@/lib/admin-rbac";
 import { ADMIN_PATH } from "@/lib/admin-path";
+import { getDieProducts } from "@/lib/eps-die/products";
 import { EpsDiesClient } from "@/components/admin/eps-dies/EpsDiesClient";
 
 export const dynamic = "force-dynamic";
@@ -29,5 +30,5 @@ export default async function AdminEpsDiesPage({
   if (!session) notFound();
   if (!canAccessAdminPage(session.role, `/${adminPath}/eps-dies`, adminPath)) notFound();
 
-  return <EpsDiesClient />;
+  return <EpsDiesClient products={await getDieProducts()} />;
 }
