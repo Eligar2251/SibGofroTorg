@@ -181,6 +181,21 @@
   width: 150px;
 }
 
+/* ── Себестоимость ── */
+
+.epl-cost {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.epl-cost strong {
+  display: block;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── Поиск по базе ── */
 
 .epl-search {
@@ -260,6 +275,44 @@
 
 .epl-offers small.is-short {
   color: var(--adm-ui-warning);
+}
+
+/* ── Что ещё поместится ── */
+
+.epl-advice {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.epl-advice li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--adm-border);
+  color: var(--adm-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.epl-advice li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.epl-advice li > .epl-advice__count {
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.epl-advice small {
+  display: block;
+  color: var(--adm-ink-muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 /* ── Итоги ── */

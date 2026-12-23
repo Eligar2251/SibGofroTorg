@@ -38,11 +38,13 @@ export function SheetPanel({
   formats,
   formatId,
   sheet,
+  price,
   offers,
   busy,
   canOffer,
   onPick,
   onSheet,
+  onPrice,
   onFindSheet,
   onSaveFormat,
   onRemoveFormat,
@@ -51,11 +53,14 @@ export function SheetPanel({
   /** Пусто — свой размер. */
   formatId: string;
   sheet: Sheet;
+  /** Цена листа, ₽. У листа из базы — из базы. */
+  price: number;
   offers: readonly SheetOffer[] | null;
   busy: boolean;
   canOffer: boolean;
   onPick: (format: SheetFormat | null) => void;
   onSheet: (sheet: Sheet) => void;
+  onPrice: (price: number) => void;
   onFindSheet: () => void;
   onSaveFormat: (format: SheetFormat) => Promise<boolean>;
   onRemoveFormat: (format: SheetFormat) => void;
@@ -90,7 +95,7 @@ export function SheetPanel({
             type="button"
             className="admin-btn admin-btn--outline admin-btn--sm"
             onClick={() =>
-              setForm({ id: createFormatId(), name: "", boardName: "", w: sheet.w, l: sheet.h, price: 0 })
+              setForm({ id: createFormatId(), name: "", boardName: "", w: sheet.w, l: sheet.h, price })
             }
           >
             <Plus size={13} /> Новый лист в базу
@@ -182,6 +187,9 @@ export function SheetPanel({
             max={500}
             onChange={(gap) => onSheet({ ...sheet, gap })}
           />
+          {!current && (
+            <NumberField label="Цена листа, ₽" value={price} min={0} max={1_000_000} onChange={onPrice} />
+          )}
         </div>
 
         <button

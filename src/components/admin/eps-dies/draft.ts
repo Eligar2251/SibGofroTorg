@@ -25,6 +25,8 @@ export interface Draft {
   scale: number;
   /** Товары, для которых эта заготовка. */
   productIds: string[];
+  /** Работа за одну коробку, ₽. */
+  work: number;
   /** Линии в настоящих размерах, мм. */
   drawing: DieDrawing;
   geometry: DieGeometry;

@@ -56,13 +56,13 @@ export interface Blank {
   crease: string[];
   w: number;
   h: number;
-  /** Площадь по контуру, мм². */
+  /** Площадь картона под заготовкой по внешнему контуру, мм². Окна входят. */
   area: number;
   shapes: Record<Rotation, Shape>;
 }
 
 /** Образцы, из которых набирается лист. */
-export type Blanks = ReadonlyMap<string, Blank>;
+export type Blanks = Pick<ReadonlyMap<string, Blank>, "get" | "has">;
 
 /** Линии ближе этого к пересечению считаем касанием, мм. */
 export const TOLERANCE = 0.05;
@@ -135,9 +135,16 @@ export function buildBlank(drawing: DieDrawing): Blank {
     crease: linesOf("crease", "perf"),
     w,
     h,
-    area: straight.outlines.reduce((sum, o) => sum + o.area, 0) || w * h,
+    area: topOutlines(straight.outlines).reduce((sum, o) => sum + o.area, 0) || w * h,
     shapes: { 0: straight, 90: shape(90), 180: shape(180), 270: shape(270) },
   };
+}
+
+/** Контуры, которые не лежат внутри других: без окон и ручек. */
+export function topOutlines(outlines: readonly Outline[]): Outline[] {
+  return outlines.filter(
+    (o) => !outlines.some((other) => other.area > o.area && other.contains(...o.polygon[0])),
+  );
 }
 
 function innerPoints(outline: Outline): Array<[number, number]> {

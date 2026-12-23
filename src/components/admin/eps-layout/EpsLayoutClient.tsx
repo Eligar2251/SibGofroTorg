@@ -43,6 +43,7 @@ import {
 } from "../eps-dies/api";
 import { mm, type Draft } from "../eps-dies/draft";
 import { DieSearch } from "./DieSearch";
+import { FitAdvice, type Advice } from "./FitAdvice";
 import { SampleCard } from "./SampleCard";
 import { SheetBoard } from "./SheetBoard";
 import { SheetPanel, type SheetOffer } from "./SheetPanel";
@@ -53,8 +54,8 @@ import "./eps-layout.css";
 const SHEETS_API = "/api/admin/carton-calc";
 const SHEET_KEY = "sgt-eps-layout-sheet";
 /** Сколько искать раскладку, мс: сама по себе, по кнопке, на один лист базы. */
-const QUICK = 1500;
-const THOROUGH = 6000;
+const QUICK = 2500;
+const THOROUGH = 8000;
 const PER_SHEET = 500;
 
 type Status = { kind: "ok" | "err" | "warn"; text: string } | null;
@@ -80,6 +81,8 @@ export function EpsLayoutClient({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [formats, setFormats] = useState(initialFormats);
   const [formatId, setFormatId] = useState(initialFormats[0]?.id ?? "");
+  /** Лист своего размера: цена квадратного миллиметра, ₽. */
+  const [ownRate, setOwnRate] = useState(0);
   const [sheet, setSheet] = useState<Sheet>({
     w: initialFormats[0]?.w ?? 1000,
     h: initialFormats[0]?.l ?? 700,
@@ -120,6 +123,10 @@ export function EpsLayoutClient({
   const placedOf = (id: string) => known.filter((p) => p.blankId === id).length;
   const usedArea = sum(known.map((p) => blanks.get(p.blankId)!.area));
   const format = formats.find((f) => f.id === formatId) ?? null;
+  const price = format ? format.price : Math.round(ownRate * sheet.w * sheet.h * 100) / 100;
+  /** Картон считаем по площади: сколько стоит квадратный миллиметр листа. */
+  const perArea = price > 0 ? price / (sheet.w * sheet.h) : null;
+  const workSum = sum(known.map((p) => samples.find((s) => s.id === p.blankId)!.draft.work));
   const missing = samples.filter((s) => s.blank && placedOf(s.id) < s.count);
   const unsaved = samples.filter((s) => s.draft.dirty);
 
@@ -139,16 +146,19 @@ export function EpsLayoutClient({
     setSearching(true);
     const outcome = await nest(itemsOf(list, fill), blanksOf(list), on, {
       budgetMs,
+      start: latest.current.pieces,
       isCancelled: () => search.current !== mine,
+      // Раскладка уплотняется на глазах, ждать конца подбора не нужно.
+      onBetter: (better) => {
+        if (search.current !== mine) return;
+        setSelectedId(null);
+        setPieces(withIds(better));
+        if (!fill) return;
+        const count = Math.max(1, better.spots.filter((s) => s.blankId === fill).length);
+        setSamples((now) => now.map((s) => (s.id === fill ? { ...s, count } : s)));
+      },
     });
-    if (!outcome || search.current !== mine) return;
-    setSearching(false);
-    setSelectedId(null);
-    setPieces(withIds(outcome));
-    if (fill) {
-      const count = outcome.spots.filter((s) => s.blankId === fill).length;
-      setSamples((now) => now.map((s) => (s.id === fill ? { ...s, count: Math.max(count, 1) } : s)));
-    }
+    if (outcome && search.current === mine) setSearching(false);
   };
 
   /** Новый состав листа. Ручную раскладку сохраняем, готовую — подбираем заново. */
@@ -221,9 +231,15 @@ export function EpsLayoutClient({
     for (const [i, file] of [...files].sort(byName).entries()) {
       setBusy(`Читаю файл ${i + 1} из ${files.length}: ${file.name}`);
       await new Promise((done) => setTimeout(done, 0));
-      const old = sameFileDie(dies, file.name)?.summary.productIds;
+      const old = sameFileDie(dies, file.name)?.summary;
       try {
-        drafts.push(await readDraft(file, `new-${nextId.current++}`, old ?? (product ? [product.id] : [])));
+        drafts.push(
+          await readDraft(
+            file,
+            `new-${nextId.current++}`,
+            old ?? { productIds: product ? [product.id] : [], work: 0 },
+          ),
+        );
       } catch (e) {
         errors.push(`${file.name}: ${messageOf(e, "не удалось прочитать файл")}`);
       }
@@ -246,6 +262,39 @@ export function EpsLayoutClient({
       setStatus({ kind: "err", text: messageOf(e, "Не удалось открыть заготовку") });
     }
     setBusy("");
+  };
+
+  /** Кладёт предложенную форму на свободное место, остальное не двигает. */
+  const addAdvice = async ({ id, count, die }: Advice) => {
+    setStatus(null);
+    let list = latest.current.samples;
+    let sampleId = id;
+    if (die) {
+      setBusy("Открываю заготовку…");
+      try {
+        const draft = await openDie(die.id);
+        list = latest.current.samples;
+        const sample = { ...toSample(`sample-${nextId.current++}`, draft, list), count: 0 };
+        list = [...list, sample];
+        sampleId = sample.id;
+      } catch (e) {
+        setStatus({ kind: "err", text: messageOf(e, "Не удалось открыть заготовку") });
+        return;
+      } finally {
+        setBusy("");
+      }
+    }
+    stopSearch();
+    const shapes = blanksOf(list);
+    if (!shapes.has(sampleId)) {
+      setSamples(list);
+      return;
+    }
+    const lying = latest.current.pieces.filter((p) => shapes.has(p.blankId));
+    const spots = addToSheet(lying, sampleId, count, shapes, latest.current.sheet);
+    setSamples(list.map((s) => (s.id === sampleId ? { ...s, count: s.count + spots.length } : s)));
+    setPieces([...lying, ...withIds({ spots, missing: new Map() })]);
+    setOffers(null);
   };
 
   const save = async (list: readonly Sample[], separate: boolean) => {
@@ -307,6 +356,8 @@ export function EpsLayoutClient({
   };
 
   const pickSheet = (next: SheetFormat | null) => {
+    // Свой размер из того же картона: цена за площадь остаётся.
+    if (!next && format) setOwnRate(format.price / (format.w * format.l));
     setFormatId(next?.id ?? "");
     if (!next) return;
     const keep = offers;
@@ -326,7 +377,7 @@ export function EpsLayoutClient({
 
   const removeFormat = async (target: SheetFormat) => {
     if (!window.confirm(`Удалить лист «${target.name}» из общей базы? Он пропадёт и в калькуляторе картона.`)) return;
-    if (await updateSheets((all) => all.filter((f) => f.id !== target.id))) setFormatId("");
+    if (await updateSheets((all) => all.filter((f) => f.id !== target.id))) pickSheet(null);
   };
 
   // ── Ручная правка ────────────────────────────────────────
@@ -408,6 +459,8 @@ export function EpsLayoutClient({
   }, []);
   useEffect(() => {
     void begin();
+    // Ушли со страницы — подбор больше не нужен.
+    return () => void (search.current += 1);
   }, [begin]);
 
   // Пришли из карточки товара: кладём на лист все его заготовки.
@@ -420,7 +473,9 @@ export function EpsLayoutClient({
   });
 
   const changeSheet = (next: Sheet) => {
-    if (next.w !== sheet.w || next.h !== sheet.h) setFormatId("");
+    if (next.w !== sheet.w || next.h !== sheet.h) {
+      pickSheet(null);
+    }
     try {
       localStorage.setItem(SHEET_KEY, JSON.stringify({ gap: next.gap, edge: next.edge }));
     } catch {
@@ -502,17 +557,13 @@ export function EpsLayoutClient({
                   if (next.blank === sample.blank) setSamples(list);
                   else change(list);
                 };
-                const price =
-                  format && format.price > 0 && sample.blank && usedArea > 0
-                    ? formatMoney((format.price * sample.blank.area) / usedArea)
-                    : "";
                 return (
                   <SampleCard
                     key={id}
                     sample={sample}
                     number={i + 1}
                     placed={placedOf(id)}
-                    price={placedOf(id) ? price : ""}
+                    material={perArea !== null && sample.blank ? perArea * sample.blank.area : null}
                     products={products}
                     busy={working}
                     canSave={!notice}
@@ -543,141 +594,172 @@ export function EpsLayoutClient({
             formats={formats}
             formatId={formatId}
             sheet={sheet}
+            price={price}
             offers={offers}
             busy={working || searching}
             canOffer={samples.some((s) => s.blank && s.count > 0)}
             onPick={pickSheet}
             onSheet={changeSheet}
+            onPrice={(value) => setOwnRate(value / (sheet.w * sheet.h))}
             onFindSheet={() => void findSheet()}
             onSaveFormat={saveFormat}
             onRemoveFormat={(f) => void removeFormat(f)}
           />
         </div>
 
-        <section className="admin-card epl-main">
-          <div className="admin-card__head">
-            <h2 className="admin-card__title">
-              Лист {mm(sheet.w)} × {mm(sheet.h)} мм
-            </h2>
-            <button
-              type="button"
-              className="admin-btn admin-btn--outline admin-btn--sm"
-              disabled={!known.length}
-              onClick={exportSvg}
-            >
-              <Download size={13} /> Скачать SVG
-            </button>
-          </div>
-          <div className="admin-card__pad epl-stack">
-            <div className="epl-actions">
+        <div className="epl-side">
+          <section className="admin-card epl-main">
+            <div className="admin-card__head">
+              <h2 className="admin-card__title">
+                Лист {mm(sheet.w)} × {mm(sheet.h)} мм
+              </h2>
               <button
                 type="button"
-                className="admin-btn admin-btn--primary"
-                disabled={searching || !blanks.size}
-                onClick={() => void arrange(samples, sheet, THOROUGH)}
+                className="admin-btn admin-btn--outline admin-btn--sm"
+                disabled={!known.length}
+                onClick={exportSvg}
               >
-                <Sparkles size={15} /> {searching ? "Подбираю раскладку…" : "Разместить автоматически"}
-              </button>
-              <button
-                type="button"
-                className="admin-btn admin-btn--outline"
-                disabled={!selected}
-                onClick={() => rotate(-1)}
-              >
-                <RotateCcw size={15} /> Влево 90°
-              </button>
-              <button
-                type="button"
-                className="admin-btn admin-btn--outline"
-                disabled={!selected}
-                onClick={() => rotate(1)}
-              >
-                <RotateCw size={15} /> Вправо 90°
-              </button>
-              <button
-                type="button"
-                className="admin-btn admin-btn--danger"
-                disabled={!selected}
-                onClick={removePiece}
-              >
-                <Trash2 size={15} /> Убрать
+                <Download size={13} /> Скачать SVG
               </button>
             </div>
-
-            {!searching && missing.length > 0 && (
-              <p className="epl-status epl-status--warn">
-                Не поместилось:{" "}
-                {missing.map((s) => `${s.draft.name} — ${s.count - placedOf(s.id)} шт.`).join(", ")}.
-                Попробуйте разместить автоматически, уменьшить зазоры или подобрать лист из базы.
-              </p>
-            )}
-
-            <SheetBoard
-              sheet={sheet}
-              samples={samples}
-              pieces={known}
-              bad={bad}
-              selectedId={selectedId}
-              showCreases={showCreases}
-              showGrid={showGrid}
-              onSelect={setSelectedId}
-              onMove={(id, x, y) => update(id, (p) => dragPiece({ ...p, x, y }, blanks, sheet))}
-              onDrop={(id) => update(id, (p, all) => settlePiece(p, all, blanks, sheet))}
-              onNudge={(dx, dy) =>
-                selected &&
-                update(selected.id, (p) => keepOnSheet({ ...p, x: p.x + dx, y: p.y + dy }, blanks, sheet))
-              }
-              onRotate={() => rotate(1)}
-              onRemove={removePiece}
-            />
-
-            <div className="epl-legend">
-              <span className="epl-legend--cut">Рез</span>
-              <span className="epl-legend--crease">Биговка</span>
-              <span className="epl-legend--edge">Отступ от края</span>
-              <span className="epl-legend--bad">Наложение или не помещается</span>
-              <label>
-                <input type="checkbox" checked={showCreases} onChange={(e) => setShowCreases(e.target.checked)} />
-                Биговка
-              </label>
-              <label>
-                <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
-                Сетка 10 и 50 мм
-              </label>
-            </div>
-
-            <dl className="epl-stats">
-              <div>
-                <dt>На листе</dt>
-                <dd>
-                  {known.length} из {sum(samples.map((s) => s.count))}
-                </dd>
+            <div className="admin-card__pad epl-stack">
+              <div className="epl-actions">
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--primary"
+                  disabled={searching || !blanks.size}
+                  onClick={() => void arrange(samples, sheet, THOROUGH)}
+                >
+                  <Sparkles size={15} /> {searching ? "Подбираю раскладку…" : "Разместить автоматически"}
+                </button>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--outline"
+                  disabled={!selected}
+                  onClick={() => rotate(-1)}
+                >
+                  <RotateCcw size={15} /> Влево 90°
+                </button>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--outline"
+                  disabled={!selected}
+                  onClick={() => rotate(1)}
+                >
+                  <RotateCw size={15} /> Вправо 90°
+                </button>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--danger"
+                  disabled={!selected}
+                  onClick={removePiece}
+                >
+                  <Trash2 size={15} /> Убрать
+                </button>
               </div>
-              <div>
-                <dt>Занято листа</dt>
-                <dd>{Math.round((usedArea / (sheet.w * sheet.h)) * 100)}%</dd>
-              </div>
-              {format && format.price > 0 && (
-                <div>
-                  <dt>Цена листа</dt>
-                  <dd>{formatMoney(format.price)}</dd>
-                </div>
+
+              {!searching && missing.length > 0 && (
+                <p className="epl-status epl-status--warn">
+                  Не поместилось:{" "}
+                  {missing.map((s) => `${s.draft.name} — ${s.count - placedOf(s.id)} шт.`).join(", ")}.
+                  Попробуйте разместить автоматически, уменьшить зазоры или подобрать лист из базы.
+                </p>
               )}
-              <div>
-                <dt>Выбранная заготовка</dt>
-                <dd>
-                  {selected
-                    ? `слева ${mm(Math.round(selected.x * 10) / 10)}, сверху ${mm(Math.round(selected.y * 10) / 10)} мм, ${selected.rotation}°`
-                    : "нажмите на неё"}
-                </dd>
+
+              <SheetBoard
+                sheet={sheet}
+                samples={samples}
+                pieces={known}
+                bad={bad}
+                selectedId={selectedId}
+                showCreases={showCreases}
+                showGrid={showGrid}
+                onSelect={(id) => {
+                  // Человек взялся за заготовку — программа лист больше не меняет.
+                  if (id) stopSearch();
+                  setSelectedId(id);
+                }}
+                onMove={(id, x, y) => update(id, (p) => dragPiece({ ...p, x, y }, blanks, sheet))}
+                onDrop={(id) => update(id, (p, all) => settlePiece(p, all, blanks, sheet))}
+                onNudge={(dx, dy) =>
+                  selected &&
+                  update(selected.id, (p) => keepOnSheet({ ...p, x: p.x + dx, y: p.y + dy }, blanks, sheet))
+                }
+                onRotate={() => rotate(1)}
+                onRemove={removePiece}
+              />
+
+              <div className="epl-legend">
+                <span className="epl-legend--cut">Рез</span>
+                <span className="epl-legend--crease">Биговка</span>
+                <span className="epl-legend--edge">Отступ от края</span>
+                <span className="epl-legend--bad">Наложение или не помещается</span>
+                <label>
+                  <input type="checkbox" checked={showCreases} onChange={(e) => setShowCreases(e.target.checked)} />
+                  Биговка
+                </label>
+                <label>
+                  <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
+                  Сетка 10 и 50 мм
+                </label>
               </div>
-            </dl>
-            <p className="epl-note">
-              Тяните заготовку мышью: за отступ от края она не выйдет, у края и у соседей встанет точно на
-              зазор. С клавиатуры: стрелки двигают на 1 мм, с Shift — на 10, R поворачивает, Delete убирает.
-            </p>
-          </div>
-        </section>
+
+              <dl className="epl-stats">
+                <div>
+                  <dt>На листе</dt>
+                  <dd>
+                    {known.length} из {sum(samples.map((s) => s.count))}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Занято листа</dt>
+                  <dd>{Math.round((usedArea / (sheet.w * sheet.h)) * 100)}%</dd>
+                </div>
+                {perArea !== null && (
+                  <>
+                    <div>
+                      <dt>Цена листа</dt>
+                      <dd>{formatMoney(price)}</dd>
+                    </div>
+                    <div>
+                      <dt>Из них обрезки</dt>
+                      <dd>{formatMoney(price - perArea * usedArea)}</dd>
+                    </div>
+                    <div>
+                      <dt>Все коробки с работой</dt>
+                      <dd>{formatMoney(perArea * usedArea + workSum)}</dd>
+                    </div>
+                  </>
+                )}
+                <div>
+                  <dt>Выбранная заготовка</dt>
+                  <dd>
+                    {selected
+                      ? `слева ${mm(Math.round(selected.x * 10) / 10)}, сверху ${mm(Math.round(selected.y * 10) / 10)} мм, ${selected.rotation}°`
+                      : "нажмите на неё"}
+                  </dd>
+                </div>
+              </dl>
+              <p className="epl-note">
+                Тяните заготовку мышью: за отступ от края она не выйдет, у края и у соседей встанет точно на
+                зазор. С клавиатуры: стрелки двигают на 1 мм, с Shift — на 10, R поворачивает, Delete убирает.
+              </p>
+            </div>
+          </section>
+          {known.length > 0 && (
+            <FitAdvice
+              samples={samples}
+              pieces={pieces}
+              sheet={sheet}
+              dies={dies}
+              products={products}
+              perArea={perArea}
+              waiting={searching}
+              busy={working}
+              onAdd={(advice) => void addAdvice(advice)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

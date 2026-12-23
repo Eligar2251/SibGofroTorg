@@ -92,7 +92,7 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
         const draft = await readDraft(
           file,
           `new-${nextKey.current++}`,
-          sameFileDie(dies, file.name)?.summary.productIds ?? [],
+          sameFileDie(dies, file.name)?.summary ?? { productIds: [], work: 0 },
         );
         first ??= draft.key;
         // Тот же файл выбрали ещё раз — показываем свежий вариант.

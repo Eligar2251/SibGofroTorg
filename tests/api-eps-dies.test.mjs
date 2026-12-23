@@ -84,6 +84,17 @@ test("привязка к товарам: в списке, без повторо
   assert.deepEqual((await call(one.GET, die.id)).body.die.summary.productIds, []);
 });
 
+test("цена работы сохраняется, при правке без неё остаётся прежней", async () => {
+  seed();
+  const { die } = (await call(POST, "", { name: "К", drawing: DRAWING, work: 4.505 })).body;
+  assert.equal(die.summary.work, 4.51);
+  const renamed = await call(one.PUT, die.id, { name: "К2", drawing: DRAWING });
+  assert.equal(renamed.body.die.summary.work, 4.51);
+  for (const work of [-5, "много", null]) {
+    assert.equal((await call(one.PUT, die.id, { name: "К", drawing: DRAWING, work })).body.die.summary.work, 0);
+  }
+});
+
 test("неверные данные не сохраняются", async () => {
   seed();
   for (const bad of [
