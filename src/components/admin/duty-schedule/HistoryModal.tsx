@@ -27,6 +27,7 @@ import { ScheduleTable } from "./ScheduleTable";
 import {
   DutyScheduleRevisionMeta,
   DutyScheduleRevisionSnapshot,
+  SalaryAccrual,
 } from "./types";
 import { MONTHS_RU, fillMissingDays } from "./scheduleGenerator";
 import { useEscapeClose } from "@/hooks/use-escape-close";
@@ -197,7 +198,7 @@ export const HistoryModal: React.FC<Props> = ({
     [snapshot, monthKey]
   );
 
-  const accruals = useMemo(() => {
+  const accruals = useMemo((): SalaryAccrual[] => {
     if (!snapshot || !monthKey) return [];
     const stored = snapshot.state.salaryAccruals?.[monthKey];
     if (Array.isArray(stored)) return stored;
@@ -469,6 +470,9 @@ export const HistoryModal: React.FC<Props> = ({
                                   {accrual.amount == null
                                     ? "по табелю"
                                     : fmtMoney(accrual.amount)}
+                                  {accrual.bonus
+                                    ? ` + ${fmtMoney(accrual.bonus)}`
+                                    : ""}
                                 </td>
                                 <td className="ds-muted">
                                   {accrual.amount == null

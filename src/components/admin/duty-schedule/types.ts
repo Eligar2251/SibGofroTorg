@@ -51,9 +51,29 @@ export interface SalaryAccrual {
   /** id сотрудника из табеля либо 'custom' (введён вручную). */
   employeeId: string;
   employeeName: string;
-  /** Ручная итоговая сумма зп, ₽. null — считать по табелю
+  /** Ручная сумма зп без надбавки, ₽. null — считать по табелю
    *  (часы × ставка базового месяца, с учётом сдвига). */
   amount: number | null;
+  /** Надбавка сверху, ₽: например, за другую должность. */
+  bonus?: number;
+}
+
+/** Как платить человеку: сколько за раз и по каким дням недели. */
+export interface PayoutRule {
+  /** Сумма одной выплаты, ₽. 0 — платить только в дни остатков. */
+  step: number;
+  /** Дни недели: 0 — Вс, 1 — Пн … 6 — Сб. */
+  weekdays: number[];
+}
+
+/** Настройки авторасчёта выплат — общие для всех месяцев. */
+export interface PayoutPlanSettings {
+  /** Максимум на всех людей в один день, ₽. */
+  dailyLimit: number;
+  /** Дни недели, когда выплачивают остатки. */
+  remainderWeekdays: number[];
+  /** Ключ человека (см. payoutRuleKey) -> его правило. */
+  rules: Record<string, PayoutRule>;
 }
 
 /** [зарплатный период YYYY-MM] -> начисления. */
@@ -113,6 +133,8 @@ export interface DutyScheduleStoredState {
   payoutTitles?: Record<string, string>;
   /** [зарплатный месяц YYYY-MM] -> начисления (кто и сколько). */
   salaryAccruals?: SalaryAccrualsByPeriod;
+  /** Кому, сколько и по каким дням платить (авторасчёт выплат). */
+  payoutPlan?: PayoutPlanSettings;
 }
 
 /** Снимок, который API читает и сохраняет в базе данных. */

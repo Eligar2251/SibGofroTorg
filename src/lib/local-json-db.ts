@@ -111,6 +111,9 @@ export const ORDERED_BACKUP_TABLES: readonly string[] = [
   "carton_calc_dies",
   "carton_calc_sheets",
 
+  // Штанцформы из файлов EPS
+  "eps_dies",
+
   // Управленческий учёт аренды
   "rent_orgs",
   "rent_buildings",

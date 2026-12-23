@@ -31,7 +31,8 @@ function isDutyScheduleState(value: unknown): value is DutyScheduleStoredState {
     (value.payPlans == null || isRecord(value.payPlans)) &&
     (value.salaryPayouts == null || isRecord(value.salaryPayouts)) &&
     (value.payoutTitles == null || isRecord(value.payoutTitles)) &&
-    (value.salaryAccruals == null || isRecord(value.salaryAccruals))
+    (value.salaryAccruals == null || isRecord(value.salaryAccruals)) &&
+    (value.payoutPlan == null || isRecord(value.payoutPlan))
   );
 }
 

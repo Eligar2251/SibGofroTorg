@@ -61,6 +61,7 @@ const entityLabels: Record<string, string> = {
   receipt: "Поступление",
   assembly: "Комплектация",
   "production-plan": "План на изготовление",
+  "eps-die": "Штанц из EPS",
   product: "Товар",
   transport: "Перевозка",
   delivery: "Доставка",
