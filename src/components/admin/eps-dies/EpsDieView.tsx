@@ -115,13 +115,13 @@ export function EpsDieView({
   return (
     <div className="epd-view">
       <div className="epd-view__tools">
-        <button type="button" className="epd-btn epd-btn--icon" onClick={() => zoom(1 / 1.5)} aria-label="Приблизить">
+        <button type="button" className="admin-btn admin-btn--outline admin-btn--icon" onClick={() => zoom(1 / 1.5)} aria-label="Приблизить">
           <ZoomIn size={16} />
         </button>
-        <button type="button" className="epd-btn epd-btn--icon" onClick={() => zoom(1.5)} aria-label="Отдалить">
+        <button type="button" className="admin-btn admin-btn--outline admin-btn--icon" onClick={() => zoom(1.5)} aria-label="Отдалить">
           <ZoomOut size={16} />
         </button>
-        <button type="button" className="epd-btn epd-btn--icon" onClick={() => setZoomed(null)} aria-label="Показать целиком">
+        <button type="button" className="admin-btn admin-btn--outline admin-btn--icon" onClick={() => setZoomed(null)} aria-label="Показать целиком">
           <Maximize size={16} />
         </button>
       </div>

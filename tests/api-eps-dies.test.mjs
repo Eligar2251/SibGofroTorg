@@ -69,6 +69,21 @@ test("сохранение, правка масштаба, открытие и �
   assert.equal((await call(one.DELETE, die.id)).status, 400);
 });
 
+test("привязка к товарам: в списке, без повторов, не теряется при правке", async () => {
+  seed();
+  const { die } = (
+    await call(POST, "", { name: "К", drawing: DRAWING, productIds: ["p1", "p2", "p1", " ", null] })
+  ).body;
+  assert.deepEqual(die.summary.productIds, ["p1", "p2"]);
+  assert.deepEqual((await list()).dies[0].summary.productIds, ["p1", "p2"]);
+
+  // Правка без поля товаров привязку не трогает, пустой список — снимает.
+  const renamed = await call(one.PUT, die.id, { name: "К2", drawing: DRAWING });
+  assert.deepEqual(renamed.body.die.summary.productIds, ["p1", "p2"]);
+  await call(one.PUT, die.id, { name: "К2", drawing: DRAWING, productIds: [] });
+  assert.deepEqual((await call(one.GET, die.id)).body.die.summary.productIds, []);
+});
+
 test("неверные данные не сохраняются", async () => {
   seed();
   for (const bad of [

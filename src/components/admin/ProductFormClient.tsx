@@ -22,6 +22,7 @@ import {
   Copy,
   Check,
   Palette,
+  Scissors,
   X,
 } from "lucide-react";
 import { ImageUploader } from "./ImageUploader";
@@ -660,6 +661,15 @@ export function ProductFormClient({
           >
             <Copy size={15} />
             Создать копию карточки
+          </Link>
+          <Link
+            href={`/${CLIENT_ADMIN_PATH}/eps-layout?product=${encodeURIComponent(product.id)}`}
+            prefetch={false}
+            className="admin-btn admin-btn--outline"
+            title="Открыть заготовку этого товара и разложить её на листе"
+          >
+            <Scissors size={15} />
+            Заготовка из EPS
           </Link>
           <button
             type="button"

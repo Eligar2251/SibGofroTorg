@@ -16,6 +16,8 @@ const INFO_COLUMNS =
   "id, name, file_name, scale, w_mm, h_mm, summary, created_by, created_at, updated_at";
 /** Контур длиннее в список не кладём: он нужен только для миниатюры. */
 const MAX_OUTLINE = 20_000;
+/** Одна заготовка бывает у многих товаров: разная печать, марка картона. */
+const MAX_PRODUCTS = 200;
 
 export const EPS_DIES_MIGRATION_MESSAGE =
   "Штанцы пока нельзя сохранять: в базе нет таблицы. Выполните supabase/migration_eps_dies.sql в SQL Editor.";
@@ -33,6 +35,8 @@ export interface EpsDieSummary {
   cut: number;
   crease: number;
   perf: number;
+  /** Товары, для которых эта заготовка. Нет в записи — ещё не привязана. */
+  productIds: string[];
 }
 
 export interface EpsDieInfo {
@@ -82,6 +86,13 @@ function check(error: { code?: string; message?: string } | null): void {
   throw new Error(text || "Ошибка базы данных");
 }
 
+/** Чистый список id товаров из браузера или из базы. */
+function productIdsOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = raw.map((id) => String(id ?? "").trim()).filter((id) => id && id.length <= 100);
+  return [...new Set(ids)].slice(0, MAX_PRODUCTS);
+}
+
 function toInfo(row: Row): EpsDieInfo {
   return {
     id: row.id,
@@ -95,6 +106,7 @@ function toInfo(row: Row): EpsDieInfo {
       cut: Number(row.summary?.cut) || 0,
       crease: Number(row.summary?.crease) || 0,
       perf: Number(row.summary?.perf) || 0,
+      productIds: productIdsOf(row.summary?.productIds),
     },
     createdBy: row.created_by || null,
     createdAt: row.created_at,
@@ -126,9 +138,11 @@ export interface EpsDieInput {
   fileName?: unknown;
   scale?: unknown;
   drawing?: unknown;
+  /** Не прислали — привязка к товарам остаётся прежней. */
+  productIds?: unknown;
 }
 
-function toColumns(input: EpsDieInput) {
+function toColumns(input: EpsDieInput, productIds: string[]) {
   const name = String(input.name ?? "").trim().slice(0, 200);
   if (!name) throw new Error("Укажите название штанца");
   const scale = Number(input.scale ?? 1);
@@ -148,6 +162,7 @@ function toColumns(input: EpsDieInput) {
     cut,
     crease,
     perf,
+    productIds,
   };
   return {
     name,
@@ -167,7 +182,7 @@ export async function createEpsDie(
   const now = new Date().toISOString();
   const row = {
     id: `epsdie_${randomUUID()}`,
-    ...toColumns(input),
+    ...toColumns(input, productIdsOf(input.productIds)),
     created_by: createdBy,
     created_at: now,
     updated_at: now,
@@ -178,9 +193,15 @@ export async function createEpsDie(
 }
 
 export async function updateEpsDie(id: string, input: EpsDieInput): Promise<EpsDieInfo> {
+  let productIds = productIdsOf(input.productIds);
+  if (input.productIds === undefined) {
+    const old = await getAdminDb().from(TABLE).select("summary").eq("id", id).maybeSingle();
+    check(old.error);
+    productIds = productIdsOf((old.data as Pick<Row, "summary"> | null)?.summary?.productIds);
+  }
   const { data, error } = await getAdminDb()
     .from(TABLE)
-    .update({ ...toColumns(input), updated_at: new Date().toISOString() })
+    .update({ ...toColumns(input, productIds), updated_at: new Date().toISOString() })
     .eq("id", id)
     .select(INFO_COLUMNS);
   check(error);

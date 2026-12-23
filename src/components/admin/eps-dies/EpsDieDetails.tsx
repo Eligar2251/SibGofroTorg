@@ -19,10 +19,13 @@ import {
   withStyleRole,
   type Draft,
 } from "./draft";
+import type { DieProduct } from "./api";
+import { DieProducts } from "./DieProducts";
 import { EpsDieView } from "./EpsDieView";
 
 export function EpsDieDetails({
   draft,
+  products,
   busy,
   canSave,
   sameFile,
@@ -33,6 +36,7 @@ export function EpsDieDetails({
   onApplyToOthers,
 }: {
   draft: Draft;
+  products: readonly DieProduct[];
   busy: boolean;
   canSave: boolean;
   /** Уже сохранён штанц из файла с таким же именем. */
@@ -54,12 +58,12 @@ export function EpsDieDetails({
   const canRescale = main && main.w > 0 && Number.isFinite(width) && width > 0;
 
   return (
-    <section className="epd-panel epd-details">
+    <section className="admin-card epd-panel epd-details">
       <div className="epd-details__head">
-        <label className="epd-field epd-field--grow">
-          <span>Название</span>
+        <label className="admin-field epd-field--grow">
+          <span className="admin-label">Название</span>
           <input
-            className="epd-input"
+            className="admin-input"
             value={draft.name}
             maxLength={200}
             onChange={(e) => onChange({ ...draft, name: e.target.value, dirty: true })}
@@ -68,7 +72,7 @@ export function EpsDieDetails({
         {draft.saved ? (
           <button
             type="button"
-            className="epd-btn epd-btn--primary"
+            className="admin-btn admin-btn--primary"
             disabled={busy || !draft.dirty || !draft.name.trim()}
             onClick={() => onSave(false)}
           >
@@ -78,7 +82,7 @@ export function EpsDieDetails({
           <>
             <button
               type="button"
-              className="epd-btn epd-btn--primary"
+              className="admin-btn admin-btn--primary"
               disabled={busy || !canSave || !draft.name.trim()}
               onClick={() => onSave(false)}
             >
@@ -87,7 +91,7 @@ export function EpsDieDetails({
             {sameFile && (
               <button
                 type="button"
-                className="epd-btn"
+                className="admin-btn admin-btn--outline"
                 disabled={busy || !canSave || !draft.name.trim()}
                 onClick={() => onSave(true)}
               >
@@ -96,7 +100,7 @@ export function EpsDieDetails({
             )}
           </>
         )}
-        <button type="button" className="epd-btn" disabled={busy} onClick={onRemove}>
+        <button type="button" className="admin-btn admin-btn--outline" disabled={busy} onClick={onRemove}>
           <Trash2 size={16} /> {draft.saved ? "Удалить" : "Убрать"}
         </button>
       </div>
@@ -105,6 +109,12 @@ export function EpsDieDetails({
           Файл «{draft.fileName}» уже загружали: сохранён штанц «{sameFile}».
         </p>
       )}
+
+      <DieProducts
+        products={products}
+        selected={draft.productIds}
+        onChange={(productIds) => onChange({ ...draft, productIds, dirty: true })}
+      />
 
       {main && (
         <dl className="epd-facts">
@@ -176,7 +186,7 @@ export function EpsDieDetails({
         <p className="epd-note">Нажмите на линию чертежа, чтобы поменять назначение только ей.</p>
       )}
 
-      <h3 className="epd-subtitle">Линии файла</h3>
+      <h3 className="admin-card__title">Линии файла</h3>
       <div className="epd-styles">
         {drawing.styles.map((style, i) => (
           <div key={i} className="epd-style">
@@ -194,14 +204,14 @@ export function EpsDieDetails({
             {counts[i].own > 0 && (
               <button
                 type="button"
-                className="epd-btn epd-btn--small"
+                className="admin-btn admin-btn--outline admin-btn--sm"
                 onClick={() => onChange(withStyleRole(draft, i, style.role))}
               >
                 Все одинаково
               </button>
             )}
             <select
-              className="epd-input epd-style__role"
+              className="admin-select epd-style__role"
               value={style.role}
               aria-label={`Назначение линий ${style.spot || style.color}`}
               onChange={(e) => onChange(withStyleRole(draft, i, e.target.value as LineRole))}
@@ -216,7 +226,7 @@ export function EpsDieDetails({
         ))}
       </div>
       {!draft.saved && otherNew > 0 && (
-        <button type="button" className="epd-btn" disabled={busy} onClick={onApplyToOthers}>
+        <button type="button" className="admin-btn admin-btn--outline" disabled={busy} onClick={onApplyToOthers}>
           Назначить так же в остальных новых файлах ({otherNew})
         </button>
       )}
@@ -231,21 +241,21 @@ export function EpsDieDetails({
             setRealWidth("");
           }}
         >
-          <label className="epd-field">
-            <span>Размер не сходится? Настоящая ширина развёртки, мм</span>
+          <label className="admin-field">
+            <span className="admin-label">Размер не сходится? Настоящая ширина развёртки, мм</span>
             <input
-              className="epd-input"
+              className="admin-input"
               inputMode="decimal"
               value={realWidth}
               placeholder={mm(main.w)}
               onChange={(e) => setRealWidth(e.target.value)}
             />
           </label>
-          <button type="submit" className="epd-btn" disabled={!canRescale}>
+          <button type="submit" className="admin-btn admin-btn--outline" disabled={!canRescale}>
             Пересчитать
           </button>
           {draft.scale !== 1 && (
-            <button type="button" className="epd-btn" onClick={() => onChange(withScale(draft, 1))}>
+            <button type="button" className="admin-btn admin-btn--outline" onClick={() => onChange(withScale(draft, 1))}>
               Вернуть размер из файла
             </button>
           )}

@@ -209,7 +209,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavCatalogItem[] = [
     label: "Штанцформы коробок",
     icon: "scissors",
   },
-  { id: "eps-dies", suffix: "/eps-dies", label: "Штанцы из EPS (тест)", icon: "file-text" },
+  { id: "eps-dies", suffix: "/eps-dies", label: "Штанцы из EPS", icon: "file-text" },
   { id: "eps-layout", suffix: "/eps-layout", label: "Раскладка из EPS", icon: "scissors" },
   { id: "database", suffix: "/database", label: "База Данных", icon: "database" },
   { id: "settings", suffix: "/settings", label: "Настройки", icon: "settings" },
