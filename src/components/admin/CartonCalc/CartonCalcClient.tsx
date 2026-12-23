@@ -57,7 +57,7 @@ import {
   mixBoxPrice,
   mixCoverage,
   mixDieMaterial,
-  nestDies,
+  nestExactCounts,
   optimizeMix,
   parseDatabaseForSave,
   parseDatabaseWithReport,
@@ -78,10 +78,14 @@ import {
 import { calcSaveMessage } from "@/lib/carton-calc/save-message";
 import { adminErrorText, adminFetch } from "@/lib/admin-fetch";
 import {
+  layoutForCount,
+  resizeBlanks,
+  touchesSheet,
   usableBlanks,
   withUnplaced,
   type BlankOrientation,
 } from "@/lib/sheet-manual-layout";
+import { SheetCountInput } from "@/components/admin/SheetCountInput";
 import { SheetLayoutCanvas } from "@/components/admin/SheetLayoutCanvas";
 import "./CartonCalc.css";
 
@@ -108,6 +112,8 @@ type CalcState = {
     demand: number;
     allowRotate: boolean;
     forceRotate: boolean;
+    /** Сколько коробок на листе поставил человек; пусто — считает программа. */
+    onSheet?: number | null;
   }>;
 };
 
@@ -214,6 +220,20 @@ function rowOrientation(row: {
 }): BlankOrientation {
   if (row.forceRotate) return "rotated";
   return row.allowRotate ? "auto" : "straight";
+}
+
+/** Одна заготовка формы в заданном положении. */
+function dieBlank(row: { die: CartonDie; forceRotate: boolean }): Placement {
+  const { die, forceRotate: rot } = row;
+  return {
+    x: 0,
+    y: 0,
+    w: rot ? die.b : die.a,
+    h: rot ? die.a : die.b,
+    rot,
+    dieId: die.id,
+    dieName: die.name,
+  };
 }
 
 /** Положение заготовки → настройки строки (так они хранятся). */
@@ -471,38 +491,32 @@ export function CartonCalcClient() {
     [sheetCost, sheetArea],
   );
 
-  /** Одиночная раскладка (одна штанцформа сеткой). */
-  const singlePlacements = useMemo<Placement[]>(() => {
-    if (rows.length !== 1) return [];
-    const { die, ...row } = rows[0];
-    const orientation = rowOrientation(row);
-    const rotated = orientation === "rotated";
-    const { rects } = gridLayout({
-      sheetW,
-      sheetL,
-      a: rotated ? die.b : die.a,
-      b: rotated ? die.a : die.b,
-      gap: calc.gap,
-      edge: calc.edge,
-      // Положение задано — перебирать повороты нечего, нужна ровная сетка.
-      mode:
-        orientation === "auto" && calc.allowRotation ? calc.mode : "none",
-    });
-    return rects.map((rect) => ({
-      ...rect,
-      rot: rotated || rect.rot,
-      dieId: die.id,
-      dieName: die.name,
-    }));
-  }, [
-    rows,
-    sheetW,
-    sheetL,
-    calc.gap,
-    calc.edge,
-    calc.mode,
-    calc.allowRotation,
-  ]);
+  /** Раскладка одной штанцформы сеткой при данных зазоре и отступе. */
+  const packSingle = useCallback(
+    (space: { gap: number; edge: number }): Placement[] => {
+      if (rows.length !== 1) return [];
+      const { die, ...row } = rows[0];
+      const orientation = rowOrientation(row);
+      const rotated = orientation === "rotated";
+      const { rects } = gridLayout({
+        sheetW,
+        sheetL,
+        a: rotated ? die.b : die.a,
+        b: rotated ? die.a : die.b,
+        ...space,
+        // Положение задано — перебирать повороты нечего, нужна ровная сетка.
+        mode:
+          orientation === "auto" && calc.allowRotation ? calc.mode : "none",
+      });
+      return rects.map((rect) => ({
+        ...rect,
+        rot: rotated || rect.rot,
+        dieId: die.id,
+        dieName: die.name,
+      }));
+    },
+    [rows, sheetW, sheetL, calc.mode, calc.allowRotation],
+  );
 
   /** Микс: несколько штанцформ на одном листе. */
   const autoMix = useMemo(() => {
@@ -532,65 +546,132 @@ export function CartonCalcClient() {
       sheetL,
       gap: calc.gap,
       edge: calc.edge,
-      forms,
+      // Форма больше листа не должна обнулять расчёт остальных.
+      forms: forms.filter((form) => caps[form.id] > 0),
       caps,
       allowRotation: calc.allowRotation,
     });
   }, [rows, sheetW, sheetL, calc.gap, calc.edge, calc.allowRotation]);
 
-  /**
-   * Что предлагает программа. Формы, которые на лист не легли, тоже
-   * показываем — рядом с листом, с выходом за край.
-   */
-  const autoPlacements = useMemo<Placement[]>(() => {
-    const placed = autoMix ? autoMix.placements : singlePlacements;
-    const missing = rows
-      .filter(({ die }) => !placed.some((p) => p.dieId === die.id))
-      .map(({ die, forceRotate }) => ({
-        x: 0,
-        y: 0,
-        w: forceRotate ? die.b : die.a,
-        h: forceRotate ? die.a : die.b,
-        rot: forceRotate,
-        dieId: die.id,
-        dieName: die.name,
-      }));
-    return withUnplaced(placed, missing, { gap: calc.gap, edge: calc.edge });
-  }, [autoMix, singlePlacements, rows, calc.gap, calc.edge]);
+  /** Поставил ли человек число коробок хотя бы у одной формы. */
+  const hasOwnCounts = rows.some((row) => row.onSheet);
 
   /**
-   * Правка руками: живёт, пока не поменялась сама раскладка. Сменили
-   * лист, зазор или штанцформу — правка больше не подходит.
+   * Раскладка до правки руками: предложение программы или ровно столько
+   * коробок, сколько задал человек. Формы, которые на лист не легли,
+   * тоже показываем — рядом с листом.
    */
+  const base = useMemo<{ blanks: Placement[]; relaxed: boolean }>(() => {
+    const sheet = { w: sheetW, h: sheetL, gap: calc.gap, edge: calc.edge };
+    const auto = autoMix ? autoMix.placements : packSingle(sheet);
+
+    let placed = { blanks: auto, relaxed: false };
+    if (rows.length === 1 && rows[0].onSheet) {
+      placed = layoutForCount({
+        count: rows[0].onSheet,
+        sheet,
+        blank: dieBlank(rows[0]),
+        canTurn: calc.allowRotation && rowOrientation(rows[0]) === "auto",
+        pack: packSingle,
+      });
+    } else if (hasOwnCounts) {
+      placed = nestExactCounts({
+        sheetW,
+        sheetL,
+        gap: calc.gap,
+        edge: calc.edge,
+        allowRotation: calc.allowRotation,
+        dies: rows.map((row) => ({
+          id: row.die.id,
+          name: row.die.name,
+          a: row.die.a,
+          b: row.die.b,
+          qty:
+            row.onSheet ?? auto.filter((p) => p.dieId === row.die.id).length,
+          allowRotate: row.allowRotate,
+          forceRotate: row.forceRotate,
+        })),
+      });
+    }
+
+    const missing = rows
+      .filter(({ die }) => !placed.blanks.some((p) => p.dieId === die.id))
+      .map(dieBlank);
+    return missing.length
+      ? { ...placed, blanks: withUnplaced(placed.blanks, missing, sheet) }
+      : placed;
+  }, [
+    autoMix,
+    packSingle,
+    rows,
+    hasOwnCounts,
+    sheetW,
+    sheetL,
+    calc.gap,
+    calc.edge,
+    calc.allowRotation,
+  ]);
+
+  /**
+   * Правка руками живёт, пока те же лист, зазоры, формы и их положение.
+   * Число коробок и тираж её не сбрасывают.
+   */
+  const layoutKey = JSON.stringify([
+    sheetW,
+    sheetL,
+    calc.gap,
+    calc.edge,
+    calc.mode,
+    calc.allowRotation,
+    rows.map((row) => [
+      row.die.id,
+      row.die.a,
+      row.die.b,
+      rowOrientation(row),
+    ]),
+  ]);
   const [manualLayout, setManualLayout] = useState<{
-    base: Placement[];
+    key: string;
     placements: Placement[];
   } | null>(null);
-  const isManualLayout = manualLayout?.base === autoPlacements;
+  const isManualLayout = manualLayout?.key === layoutKey;
   const placements =
-    manualLayout && isManualLayout ? manualLayout.placements : autoPlacements;
+    manualLayout && isManualLayout ? manualLayout.placements : base.blanks;
 
-  /** Итог по схеме: считаем только то, что целиком легло на лист. */
+  /**
+   * Итог по схеме. Число, которое задал человек, не меняется, как бы
+   * заготовки ни лежали; без него считаем то, что лежит на листе.
+   */
   const layout = useMemo<NestResult | null>(() => {
     if (!rows.length) return null;
     const usable = usableBlanks(placements, sheetW, sheetL);
+    const own = new Set(
+      rows.filter((row) => row.onSheet).map((row) => row.die.id),
+    );
     return summarizePlacements(
-      placements.filter((_, index) => usable[index]),
+      placements.filter(
+        (p, index) =>
+          own.has(p.dieId) ||
+          (isManualLayout ? touchesSheet(p, sheetW, sheetL) : usable[index]),
+      ),
       sheetW,
       sheetL,
     );
-  }, [placements, rows.length, sheetW, sheetL]);
+  }, [placements, rows, isManualLayout, sheetW, sheetL]);
 
-  /** Микс с учётом правки руками: состав листа берём со схемы. */
+  /** Микс: состав листа берём со схемы. */
   const mix = useMemo(() => {
-    if (!autoMix || !layout) return null;
+    if (rows.length < 2 || !layout) return null;
+    const demand: Record<string, number> = {};
+    for (const row of rows) {
+      demand[row.die.id] = Math.max(1, Math.floor(row.demand));
+    }
     return {
-      ...autoMix,
-      ...layout,
       perSheet: layout.counts,
-      ...mixCoverage(autoMix.demand, layout.counts),
+      demand,
+      ...mixCoverage(demand, layout.counts),
     };
-  }, [autoMix, layout]);
+  }, [rows, layout]);
 
   /** Коробок с листа по итоговой раскладке. */
   const perSheet = layout?.total ?? 0;
@@ -818,6 +899,49 @@ export function CartonCalcClient() {
     },
     [],
   );
+
+  /**
+   * Сколько коробок этой формы на листе. Остальные формы остаются при
+   * своём: меняем одну — другие сами не пересчитываются.
+   */
+  const changeOnSheet = (dieId: string, count: number | null) => {
+    if (count === null) {
+      setManualLayout(null);
+      updateRow(dieId, { onSheet: null });
+      return;
+    }
+    const row = rows.find((r) => r.die.id === dieId);
+    if (row && isManualLayout) {
+      setManualLayout({
+        key: layoutKey,
+        placements: resizeBlanks({
+          blanks: placements,
+          isOwn: (p) => p.dieId === dieId,
+          count,
+          blank: dieBlank(row),
+          canTurn: calc.allowRotation && rowOrientation(row) === "auto",
+          sheet: { w: sheetW, h: sheetL, gap: calc.gap, edge: calc.edge },
+        }),
+      });
+    }
+    setCalc((prev) => ({
+      ...prev,
+      rows: prev.rows.map((r) =>
+        r.dieId === dieId
+          ? { ...r, onSheet: count }
+          : { ...r, onSheet: r.onSheet || layout?.counts[r.dieId] || null },
+      ),
+    }));
+  };
+
+  /** Снова раскладка программы: без правки руками и заданных чисел. */
+  const resetLayout = () => {
+    setManualLayout(null);
+    setCalc((prev) => ({
+      ...prev,
+      rows: prev.rows.map((r) => ({ ...r, onSheet: null })),
+    }));
+  };
 
   /** Повернуть все заготовки формы: от того, как они лежат сейчас. */
   const rotateDie = (dieId: string) => {
@@ -1094,23 +1218,38 @@ export function CartonCalcClient() {
                           </button>
                         </div>
                         <div className="cc-row__body">
-                          <label className="admin-field">
-                            <span className="admin-label">Нужно коробок</span>
-                            <input
-                              className="admin-input"
-                              type="number"
-                              min={1}
-                              value={row.demand}
-                              onChange={(e) =>
-                                updateRow(row.die.id, {
-                                  demand: Math.max(
-                                    1,
-                                    parseNumber(e.target.value),
-                                  ),
-                                })
+                          <div className="admin-field">
+                            <span className="admin-label">На листе, шт.</span>
+                            <SheetCountInput
+                              label={`${row.die.name}: коробок на листе`}
+                              value={layout?.counts[row.die.id] ?? 0}
+                              onChange={(count) =>
+                                changeOnSheet(row.die.id, count)
                               }
+                              inputClass="admin-input"
+                              buttonClass="admin-btn"
                             />
-                          </label>
+                          </div>
+                          {/* Одна форма — её тираж задан ниже, в «Тираже». */}
+                          {rows.length > 1 ? (
+                            <label className="admin-field">
+                              <span className="admin-label">Нужно коробок</span>
+                              <input
+                                className="admin-input"
+                                type="number"
+                                min={1}
+                                value={row.demand}
+                                onChange={(e) =>
+                                  updateRow(row.die.id, {
+                                    demand: Math.max(
+                                      1,
+                                      parseNumber(e.target.value),
+                                    ),
+                                  })
+                                }
+                              />
+                            </label>
+                          ) : null}
                           <label className="admin-field">
                             <span className="admin-label">Положение</span>
                             <select
@@ -1179,18 +1318,21 @@ export function CartonCalcClient() {
               </div>
               <div className="admin-card__pad cc-fields">
                 <div className="cc-pair">
-                  <label className="admin-field">
-                    <span className="admin-label">Коробок в заказе</span>
-                    <input
-                      className="admin-input"
-                      type="number"
-                      min={1}
-                      value={calc.qty}
-                      onChange={(e) =>
-                        updateCalc({ qty: parseNumber(e.target.value) })
-                      }
-                    />
-                  </label>
+                  {/* Несколько форм — тираж у каждой свой, он в её строке. */}
+                  {rows.length > 1 ? null : (
+                    <label className="admin-field">
+                      <span className="admin-label">Коробок в заказе</span>
+                      <input
+                        className="admin-input"
+                        type="number"
+                        min={1}
+                        value={calc.qty}
+                        onChange={(e) =>
+                          updateCalc({ qty: parseNumber(e.target.value) })
+                        }
+                      />
+                    </label>
+                  )}
                   <label className="admin-field">
                     <span className="admin-label">Работа за коробку, ₽</span>
                     <input
@@ -1226,11 +1368,12 @@ export function CartonCalcClient() {
                   gap={calc.gap}
                   edge={calc.edge}
                   onChange={(next) =>
-                    setManualLayout({ base: autoPlacements, placements: next })
+                    setManualLayout({ key: layoutKey, placements: next })
                   }
                   onReset={
-                    isManualLayout ? () => setManualLayout(null) : undefined
+                    isManualLayout || hasOwnCounts ? resetLayout : undefined
                   }
+                  relaxed={base.relaxed && !isManualLayout}
                   sheetW={sheetW}
                   sheetL={sheetL}
                   dies={rows.map((row) => ({
@@ -1249,7 +1392,7 @@ export function CartonCalcClient() {
                 {!layout || !layout.total ? (
                   <p className="admin-muted">
                     {rows.length
-                      ? "На лист целиком не легла ни одна заготовка — поверните или подвиньте её на схеме либо возьмите лист больше."
+                      ? "Программа не уместила ни одной заготовки. Поставьте число коробок сами, поверните заготовку на схеме или возьмите лист больше."
                       : "Выберите штанцформу — покажем раскладку и деньги."}
                   </p>
                 ) : (
@@ -1347,8 +1490,8 @@ export function CartonCalcClient() {
 
                         <p className="admin-hint cc-note">
                           {mix.coversDemand
-                            ? "Состава хватает на весь заказ. Программа подобрала повороты и раскладку так, чтобы коробок вышло больше, а отхода осталось меньше."
-                            : "Этого состава не хватает на заказ — увеличьте размер листа или уменьшите зазор."}
+                            ? "Состава хватает на весь заказ."
+                            : "Какой-то формы нет на листе — поставьте ей число коробок."}
                         </p>
                       </div>
                     ) : singleMoney ? (
@@ -1863,6 +2006,7 @@ function SheetPreview({
   gap,
   edge,
   dies,
+  relaxed,
   onChange,
   onReset,
 }: {
@@ -1873,15 +2017,19 @@ function SheetPreview({
   gap: number;
   edge: number;
   dies: Array<{ id: string; name: string }>;
+  /** Ради заданного числа убрали отступ от края или зазор. */
+  relaxed: boolean;
   onChange: (next: Placement[]) => void;
-  /** Есть, только когда раскладку правили руками. */
+  /** Есть, только когда раскладку или число коробок правили руками. */
   onReset?: () => void;
 }) {
   if (!(sheetW > 0) || !(sheetL > 0)) {
     return <p className="admin-muted">Укажите размер листа.</p>;
   }
 
-  const unusable = placements.length - (layout?.total ?? 0);
+  const messy = usableBlanks(placements, sheetW, sheetL).filter(
+    (ok) => !ok,
+  ).length;
 
   return (
     <div className="cc-preview">
@@ -1902,12 +2050,19 @@ function SheetPreview({
       {placements.length ? (
         <p className="admin-hint cc-note">
           Нажмите на заготовку — она повернётся на 90°. Потяните — подвинется.
+          Число коробок на листе ставьте любое.
+          {relaxed && !messy
+            ? " Чтобы столько поместилось, заготовки сдвинуты плотнее, чем заданы отступ и зазор."
+            : null}
         </p>
       ) : null}
-      {unusable > 0 ? (
+      {messy > 0 ? (
         <p className="cc-preview__warn">
-          Красным — {formatInt(unusable)} шт.: выходят за край листа или лежат
-          поверх других. В расчёт они не идут.
+          Красным — {formatInt(messy)} шт.: выходят за край листа или лежат
+          поверх других.
+          {layout?.total
+            ? ` В расчёте ${formatInt(layout.total)} шт. на листе — проверьте, что столько получится.`
+            : null}
         </p>
       ) : null}
       {onReset ? (

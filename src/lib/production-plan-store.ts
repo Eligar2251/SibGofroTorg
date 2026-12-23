@@ -32,6 +32,10 @@ const POSTING_TIMEOUT_MS = 2 * 60_000;
 export const PLANS_MIGRATION_MESSAGE =
   "Планы пока нельзя сохранять: в базе нет таблицы. Выполните supabase/migration_production_plans.sql в SQL Editor.";
 
+/** База отказала в правах (RLS): таблица есть, но доступа к ней нет. */
+export const PLANS_ACCESS_MESSAGE =
+  "База не разрешает сохранять планы: у таблицы нет прав доступа. Выполните supabase/migration_production_plans.sql в SQL Editor той базы, с которой работает сайт. Если не поможет — в разделе «База данных» укажите секретный ключ (service_role).";
+
 /** Таблицы ещё нет — миграция не применена. */
 export class PlansTableMissingError extends Error {
   constructor() {
@@ -65,6 +69,12 @@ function check(error: DbError): void {
     /does not exist|Could not find the table/i.test(String(error.message))
   ) {
     throw new PlansTableMissingError();
+  }
+  if (
+    error.code === "42501" ||
+    /row-level security|permission denied/i.test(String(error.message))
+  ) {
+    throw new Error(PLANS_ACCESS_MESSAGE);
   }
   throw new Error(error.message || "Ошибка базы данных");
 }

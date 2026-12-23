@@ -24,6 +24,11 @@
 // =========================================================
 
 import type { NestResult, Placement, Rect } from "./types";
+import {
+  relaxSteps,
+  withUnplaced,
+  type CountLayout,
+} from "../sheet-manual-layout";
 
 /** Штанцформа для раскладки: габарит заготовки и сколько её класть. */
 export interface NestDie {
@@ -399,6 +404,66 @@ export function mixCoverage(
     coversDemand: Object.entries(demand).every(
       ([id, need]) => sheets * (perSheet[id] ?? 0) >= need,
     ),
+  };
+}
+
+/**
+ * Раскладка микса, где число коробок каждой формы задал человек.
+ *
+ * Не легло с отступом и зазором — пробуем без них. Что не поместилось и
+ * так, показываем рядом с листом: число коробок остаётся заданным.
+ */
+export function nestExactCounts(params: {
+  sheetW: number;
+  sheetL: number;
+  gap: number;
+  edge: number;
+  dies: NestDie[];
+  allowRotation?: boolean;
+}): CountLayout<Placement> {
+  const { sheetW, sheetL, gap, edge, dies, allowRotation } = params;
+  const wanted = dies.reduce((sum, die) => sum + Math.floor(die.qty), 0);
+  // Много заготовок — перебираем меньше порядков, иначе ввод подвисает.
+  const orders: readonly OrderStrategy[] =
+    wanted > 60 ? ["area-desc", "user"] : ORDER_STRATEGIES;
+  let best: Placement[] = [];
+  let relaxed = false;
+  const steps = relaxSteps({ gap, edge });
+  for (let i = 0; i < steps.length; i += 1) {
+    const { placements } = nestDies({
+      sheetW,
+      sheetL,
+      ...steps[i],
+      dies,
+      allowRotation,
+      orders,
+    });
+    if (i === 0 || placements.length > best.length) {
+      best = placements;
+      relaxed = i > 0;
+    }
+    if (best.length >= wanted) break;
+  }
+
+  const missing: Placement[] = [];
+  for (const die of dies) {
+    const placed = best.filter((p) => p.dieId === die.id).length;
+    const turned = Boolean(die.forceRotate);
+    for (let i = placed; i < Math.floor(die.qty); i += 1) {
+      missing.push({
+        x: 0,
+        y: 0,
+        w: turned ? die.b : die.a,
+        h: turned ? die.a : die.b,
+        rot: turned,
+        dieId: die.id,
+        dieName: die.name,
+      });
+    }
+  }
+  return {
+    blanks: withUnplaced(best, missing, { w: sheetW, h: sheetL, gap, edge }),
+    relaxed,
   };
 }
 

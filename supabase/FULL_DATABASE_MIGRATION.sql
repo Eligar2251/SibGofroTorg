@@ -2833,13 +2833,49 @@ CREATE TRIGGER trg_warehouse_production_plans_updated
   BEFORE UPDATE ON warehouse_production_plans
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
--- Внутренний модуль: политик для anon/authenticated нет.
+-- Доступ. RLS включён; серверу под секретным ключом открыт полный доступ.
+-- Политика привязана к роли, а не к auth.role(): на своей базе (не
+-- Supabase) этой функции может не быть или она вернёт пустоту.
 ALTER TABLE warehouse_production_plans ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE, DELETE ON warehouse_production_plans TO service_role;
 
 DROP POLICY IF EXISTS wpp_service_all ON warehouse_production_plans;
 CREATE POLICY wpp_service_all ON warehouse_production_plans
-  FOR ALL USING (auth.role() = 'service_role')
-  WITH CHECK (auth.role() = 'service_role');
+  FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
+
+-- Если база работает по публичному ключу (на ней выполняли
+-- enable_anon_access.sql), то политики sgt_anon_full получили только те
+-- таблицы, что были тогда. Новой таблице её не досталось — отсюда ошибка
+-- «new row violates row-level security policy». Даём ей тот же доступ,
+-- что у соседних. Где публичный доступ не включали — ничего не открываем.
+DO $wpp_access$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+     WHERE schemaname = 'public'
+       AND policyname = 'sgt_anon_full'
+       AND tablename <> 'warehouse_production_plans'
+  ) THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON warehouse_production_plans TO anon;
+    DROP POLICY IF EXISTS sgt_anon_full ON warehouse_production_plans;
+    CREATE POLICY sgt_anon_full ON warehouse_production_plans
+      FOR ALL TO anon USING (TRUE) WITH CHECK (TRUE);
+  END IF;
+END
+$wpp_access$;
+
+-- PostgREST должен увидеть новую таблицу и права сразу.
+NOTIFY pgrst, 'reload schema';
+
+-- Итог для SQL Editor: каким ключом теперь можно сохранять планы.
+SELECT CASE WHEN EXISTS (
+         SELECT 1 FROM pg_policies
+          WHERE schemaname = 'public'
+            AND tablename = 'warehouse_production_plans'
+            AND policyname = 'sgt_anon_full')
+       THEN 'Планы сохраняются и по публичному, и по секретному ключу'
+       ELSE 'Планы сохраняются только по секретному ключу (service_role)'
+       END AS production_plans_access;
 
 
 -- =====================================================================

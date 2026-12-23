@@ -151,7 +151,7 @@ test("лист и выход подсказываются из прошлых п
 
 /* ── печать ──────────────────────────────────────────────────── */
 
-test("в печатном бланке есть оплата и нет числа листов", () => {
+test("в печатном бланке нет оплаты, артикула и числа листов", () => {
   const print = printFromPlan({
     number: 7,
     date: "2026-12-23",
@@ -160,14 +160,15 @@ test("в печатном бланке есть оплата и нет числ�
     createdBy: "Владелец",
   });
   assert.equal(print.source, "План ПЛ-7");
-  assert.deepEqual(print.rows.map((r) => r.paid), [true, false, null]);
+  assert.equal(print.rows.length, 3, "пустая строка остаётся — в неё пишут ручкой");
+  for (const row of print.rows) assert.deepEqual(Object.keys(row), ["name", "quantity"]);
   assert.equal(print.totalQuantity, 200);
   assert.deepEqual(print.materials, ["Гофролист Т-24"]);
   assert.equal(print.comment, "Срочно");
   assert.ok(!JSON.stringify(print).includes("7777"), "листы не попали в бланк");
 });
 
-test("бланк по комплектации: оплата неизвестна, листов нет", () => {
+test("бланк по комплектации: только название и количество", () => {
   const print = printFromAssembly({
     number: 12,
     date: "2026-11-24",
@@ -177,8 +178,13 @@ test("бланк по комплектации: оплата неизвестн�
     createdBy: null,
   });
   assert.equal(print.source, "Комплектация КМП-12");
-  assert.deepEqual(print.rows, [{ name: "Коробка", sku: "K", quantity: 1000, paid: null }]);
+  assert.deepEqual(print.rows, [{ name: "Коробка", quantity: 1000 }]);
   assert.ok(!JSON.stringify(print).includes("7777"));
+});
+
+test("несохранённый план печатается без пометки «черновик»", () => {
+  const print = printFromPlan({ date: "2026-12-23", lines: [stockLine()], comment: null, createdBy: null });
+  assert.equal(print.source, "");
 });
 
 test("дата: мусор заменяется, печатается по-русски", () => {

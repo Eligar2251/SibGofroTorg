@@ -10,7 +10,11 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { packOnce } from '@/lib/die-calc/nesting';
 import type { NestPlacement } from '@/lib/die-calc/model';
-import { usableBlanks, withUnplaced, type BlankOrientation } from '@/lib/sheet-manual-layout';
+import {
+  layoutForCount, resizeBlanks, touchesSheet, usableBlanks, withUnplaced,
+  type BlankOrientation,
+} from '@/lib/sheet-manual-layout';
+import { SheetCountInput } from '@/components/admin/SheetCountInput';
 import { SheetLayoutCanvas } from '@/components/admin/SheetLayoutCanvas';
 import '@/app/admin-die-calc.css';
 
@@ -295,6 +299,8 @@ export function SimpleDieCalc() {
   const [gap, setGap] = useState(4);
   const [orientation, setOrientation] = useState<BlankOrientation>('auto');
   const [qty, setQty] = useState(1000);
+  /** Сколько коробок на листе поставил человек; null — считает программа. */
+  const [count, setCount] = useState<number | null>(null);
 
   // ── Обучающие данные ──
   const [training, setTraining] = useState<TrainingPoint[]>(DEFAULT_TRAINING);
@@ -330,35 +336,59 @@ export function SimpleDieCalc() {
   const sw = rotSheet ? sheetH : sheetW;
   const sh = rotSheet ? sheetW : sheetH;
 
-  // Положение «повёрнута» — это та же раскладка, но с переставленными сторонами.
+  /** Раскладка: предложение программы или ровно столько, сколько задали. */
   const nest = useMemo(() => {
     if (pred.blankW <= 0 || pred.blankH <= 0) return null;
+    // Положение «повёрнута» — та же раскладка с переставленными сторонами.
     const turned = orientation === 'rotated';
     const w = turned ? pred.blankH : pred.blankW;
     const h = turned ? pred.blankW : pred.blankH;
-    try {
+    const blank: NestPlacement = { x: 0, y: 0, w, h, rot: turned };
+    const sheet = { w: sw, h: sh, gap, edge: margin };
+    const canTurn = orientation === 'auto';
+    const pack = (s: { gap: number; edge: number }) => {
       const res = packOnce(
         { w, h, areaMm2: w * h },
         sw, sh,
-        { edgeMargin: margin, gapX: gap, gapY: gap, allowRotate: orientation === 'auto', trimWaste: false },
+        { edgeMargin: s.edge, gapX: s.gap, gapY: s.gap, allowRotate: canTurn, trimWaste: false },
       );
-      const placed = res.placements.map(p => ({ ...p, rot: turned || p.rot }));
-      return {
-        perSheet: res.perSheet,
-        // Не помещается — всё равно рисуем: заготовка выйдет за край листа.
-        placements: res.perSheet > 0
-          ? placed
-          : withUnplaced<NestPlacement>([], [{ x: 0, y: 0, w, h, rot: turned }], { gap, edge: margin }),
-      };
-    } catch { return null; }
-  }, [pred, sw, sh, margin, gap, orientation]);
+      return { ...res, placements: res.placements.map(p => ({ ...p, rot: turned || p.rot })) };
+    };
+    const auto = pack(sheet);
+    const forced = count === null
+      ? null
+      : layoutForCount({ count, sheet, blank, canTurn, pack: s => pack(s).placements });
+    return {
+      blank, sheet, canTurn,
+      autoCount: auto.perSheet,
+      /** Сколько легло бы встык, без отступа и зазора. */
+      tightCount: pack({ gap: 0, edge: 0 }).perSheet,
+      relaxed: forced?.relaxed ?? false,
+      // Не помещается — всё равно рисуем: заготовка выйдет за край листа.
+      placements: forced?.blanks
+        ?? (auto.perSheet > 0 ? auto.placements : withUnplaced([], [blank], sheet)),
+    };
+  }, [pred, sw, sh, margin, gap, orientation, count]);
 
-  // Правка руками действует, пока не изменилась сама раскладка.
-  const [manual, setManual] = useState<{ base: unknown; placements: NestPlacement[] } | null>(null);
-  const isManual = manual !== null && manual.base === nest;
+  // Правка руками действует, пока те же лист, заготовка и положение.
+  // Число коробок правку не сбрасывает: лишние снимаем, новые докладываем.
+  const layoutKey = [sw, sh, margin, gap, orientation, pred.blankW, pred.blankH].join('|');
+  const [manual, setManual] = useState<{ key: string; placements: NestPlacement[] } | null>(null);
+  const isManual = manual !== null && manual.key === layoutKey;
   const placements = isManual ? manual.placements : nest?.placements ?? [];
-  const usable = usableBlanks(placements, sw, sh).filter(Boolean).length;
-  const unusable = placements.length - usable;
+  const messy = placements.length - usableBlanks(placements, sw, sh).filter(Boolean).length;
+
+  const changeCount = (next: number | null) => {
+    setCount(next);
+    if (!isManual || !nest) return;
+    setManual(next === null ? null : {
+      key: layoutKey,
+      placements: resizeBlanks({
+        blanks: placements, isOwn: () => true, count: next,
+        blank: nest.blank, canTurn: nest.canTurn, sheet: nest.sheet,
+      }),
+    });
+  };
 
   const rotateAll = () => {
     const turned = placements.filter(p => p.rot).length * 2 > placements.length;
@@ -366,7 +396,9 @@ export function SimpleDieCalc() {
     setManual(null);
   };
 
-  const perSheet = isManual ? usable : nest?.perSheet ?? 0;
+  // Заданное руками число не меняется, как бы заготовки ни лежали.
+  const perSheet = count
+    ?? (isManual ? placements.filter(p => touchesSheet(p, sw, sh)).length : nest?.autoCount ?? 0);
   const sheetsNeeded = perSheet > 0 ? Math.ceil(qty / perSheet) : 0;
   const util = perSheet > 0 ? r2(perSheet * pred.blankW * pred.blankH / (sw * sh)) : 0;
 
@@ -543,30 +575,50 @@ export function SimpleDieCalc() {
           <div className="dgc-card">
             <h3>Раскладка на листе {sw}×{sh} мм</h3>
             <div className="dgc-toolbar">
+              <span>Коробок на листе</span>
+              <SheetCountInput
+                label="Коробок на листе" value={perSheet} onChange={changeCount}
+                inputClass="dgc-count" buttonClass="dgc-btn small ghost"
+              />
               <button type="button" className="dgc-btn small" onClick={rotateAll} disabled={!placements.length}>
                 ⟳ Повернуть коробку на 90°
               </button>
-              {isManual && (
-                <button type="button" className="dgc-btn small ghost" onClick={() => setManual(null)}>
+              {(isManual || count !== null) && (
+                <button
+                  type="button" className="dgc-btn small ghost"
+                  onClick={() => { setManual(null); setCount(null); }}
+                >
                   Вернуть раскладку программы
                 </button>
               )}
-              <span>{perSheet} шт · заполнение {(util * 100).toFixed(0)}%</span>
+              <span>заполнение {(util * 100).toFixed(0)}%</span>
             </div>
             <div className="dgc-canvas">
               <SheetLayoutCanvas
                 sheetW={sw} sheetH={sh} gap={gap} edge={margin}
                 blanks={placements}
-                onChange={next => setManual({ base: nest, placements: next })}
+                onChange={next => setManual({ key: layoutKey, placements: next })}
                 colorOf={() => '#2d6a4f'}
               />
             </div>
             <p className="dgc-notes" style={{ marginTop: 8 }}>
-              Нажмите на заготовку — повернётся только она. Потяните — подвинется.
+              Число коробок поставьте любое. Нажмите на заготовку — повернётся только она, потяните — подвинется.
+              {nest && perSheet !== nest.autoCount
+                ? ` С отступом ${margin} мм и зазором ${gap} мм программа предлагает ${nest.autoCount} шт.`
+                : ''}
+              {nest?.relaxed && !isManual && messy === 0
+                ? ' Чтобы столько поместилось, заготовки сдвинуты плотнее, чем заданы отступ и зазор.'
+                : ''}
             </p>
-            {unusable > 0 && (
+            {nest && count === null && !isManual && nest.tightCount > nest.autoCount && (
+              <button type="button" className="dgc-btn small ghost" onClick={() => changeCount(nest.tightCount)}>
+                Без отступа и зазора поместится {nest.tightCount} шт — поставить
+              </button>
+            )}
+            {messy > 0 && (
               <div className="dgc-warns">
-                Красным — {unusable} шт.: выходят за край листа {sw}×{sh} мм или лежат поверх других. В расчёт они не идут.
+                Красным — {messy} шт.: выходят за край листа {sw}×{sh} мм или лежат поверх других.
+                {perSheet > 0 ? ` В расчёте ${perSheet} шт. на листе — проверьте, что столько получится.` : ''}
               </div>
             )}
           </div>
