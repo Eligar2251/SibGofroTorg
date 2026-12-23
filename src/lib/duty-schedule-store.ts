@@ -122,6 +122,7 @@ function periodSummary(
 
   let accrualTotal = 0;
   for (const accrual of accruals) {
+    accrualTotal += accrual.bonus || 0;
     if (accrual.amount != null) {
       accrualTotal += accrual.amount;
       continue;

@@ -3,7 +3,7 @@
 // Генерация расписания дежурств охраны на месяц.
 // =========================================================
 
-import { Employee, DayAssignment, GenerationOptions } from "./types";
+import type { Employee, DayAssignment, GenerationOptions } from "./types";
 
 export const MONTHS_RU = [
   "Январь",

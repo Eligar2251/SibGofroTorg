@@ -44,6 +44,13 @@ import { ScheduleTable } from "./ScheduleTable";
 import { EmployeeManagerModal } from "./EmployeeManagerModal";
 import { DutySchedulePrint } from "./DutySchedulePrint";
 import { HistoryModal } from "./HistoryModal";
+import { PayoutPlanPanel, type PlanPanelPerson } from "./PayoutPlanPanel";
+import {
+  daysOverLimit,
+  defaultPayoutRule,
+  payoutRuleKey,
+  planPayouts,
+} from "./payout-plan";
 import {
   DutyScheduleSnapshot,
   Employee,
@@ -210,9 +217,11 @@ interface AccrualRow extends SalaryAccrual {
   hours: number;
   /** Расчёт по табелю: часы × ставка (или ручная «Сумма» этого месяца). */
   bySchedule: number | null;
-  /** Итоговая сумма зп: ручная, если задана, иначе расчёт. */
+  /** Зарплата без надбавки: ручная, если задана, иначе расчёт. */
+  base: number;
+  /** Итого к выплате: зарплата + надбавка. */
   effective: number;
-  /** Задана ли ручная итоговая сумма. */
+  /** Задана ли зарплата вручную. */
   manual: boolean;
   /** Сколько уже разложено по дням выплат. */
   payoutTotal: number;
@@ -270,12 +279,15 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
     setAmountOverride,
     getAccrualsFor,
     setAccrualAmount,
+    setAccrualBonus,
     setAccrualName,
     addAccrualPerson,
     removeAccrual,
     resetAccrualsToTimesheet,
     getPayoutTitleFor,
     setPayoutTitle,
+    payoutPlan,
+    setPayoutPlan,
     getPayoutsFor,
     setSalaryPayouts,
     addPayout,
@@ -306,6 +318,9 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
   // иначе выделение текста с отпусканием мыши за окном сбрасывало модалку.
   useEscapeClose(() => setShowTransfer(false), showTransfer && !transferring);
   const [transferError, setTransferError] = useState("");
+  // С какого дня считать выплаты и что не поместилось — для своего месяца.
+  const [planStart, setPlanStart] = useState({ period: "", date: "" });
+  const [planWarning, setPlanWarning] = useState({ period: "", text: "" });
 
   // Месяц табеля = период зарплаты (навигация).
   const payPeriodKey = monthKey(year, month);
@@ -361,7 +376,8 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
       bySchedule =
         basisAmountOverrides[known.id] ?? Math.round(hours * known.rate);
     }
-    const effective = a.amount != null ? a.amount : (bySchedule ?? 0);
+    const base = a.amount != null ? a.amount : (bySchedule ?? 0);
+    const effective = base + (a.bonus || 0);
     const empPayouts = payouts.filter(
       (p) => isSamePerson(p, a.employeeId, a.employeeName)
     );
@@ -370,6 +386,7 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
       known,
       hours,
       bySchedule,
+      base,
       effective,
       manual: a.amount != null,
       payoutTotal: empPayouts.reduce((s, p) => s + (p.amount || 0), 0),
@@ -379,6 +396,20 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
   const accrualTotal = accrualRows.reduce((s, r) => s + r.effective, 0);
 
   // ── Выплаты по дням ──
+  const planPeople: PlanPanelPerson[] = accrualRows.map((row) => {
+    const key = payoutRuleKey(row);
+    return {
+      key,
+      name: row.employeeName,
+      total: row.effective,
+      rule: payoutPlan.rules[key] ?? defaultPayoutRule(row.known),
+    };
+  });
+  const planMin = `${payPeriodKey}-01`;
+  const planMax = lastDayOfMonth(year, month);
+  const planFrom = planStart.period === payPeriodKey ? planStart.date : planMin;
+  const overLimit = daysOverLimit(payouts, payoutPlan.dailyLimit);
+
   const payTotal = payouts.reduce((s, r) => s + (r.amount || 0), 0);
   const validPayoutsCount = payouts.filter((p) => p.amount > 0).length;
   const payoutsWord =
@@ -433,13 +464,83 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
     if (
       !confirm(
         `Вернуть в зарплату за ${payPeriodLabel} всех активных охранников?\n\n` +
-          `Ручные итоговые суммы и добавленные вручную люди за этот месяц сбросятся, ` +
+          `Ручные суммы, надбавки и добавленные вручную люди за этот месяц сбросятся, ` +
           `суммы снова будут считаться по табелю за ${basisLabel.toLowerCase()}.`
       )
     ) {
       return;
     }
     resetAccrualsToTimesheet(payPeriodKey);
+  };
+
+  /**
+   * Авторасчёт: раскладывает зарплату с надбавками по дням выплат.
+   * Выплаты раньше даты «Считать с» не трогаем и вычитаем из зарплаты.
+   */
+  const handlePlanPayouts = () => {
+    if (accrualTotal <= 0) {
+      setPlanWarning({
+        period: payPeriodKey,
+        text: "Начислено 0 ₽ — платить нечего. Заполните табель за месяц начисления или впишите зарплату вручную.",
+      });
+      return;
+    }
+    const kept = payouts.filter((p) => p.date && p.date < planFrom);
+    const replaced = payouts.length - kept.length;
+    if (
+      replaced > 0 &&
+      !confirm(
+        `Рассчитать выплаты с ${fmtDate(planFrom)}?\n\n` +
+          `Строки с этой даты (${replaced} шт.) заменятся новыми` +
+          (kept.length > 0
+            ? `, более ранние (${kept.length} шт.) останутся и вычтутся из зарплаты.`
+            : ".")
+      )
+    ) {
+      return;
+    }
+    const { rows, unplaced } = planPayouts({
+      year,
+      month,
+      startDate: planFrom,
+      dailyLimit: payoutPlan.dailyLimit,
+      remainderWeekdays: payoutPlan.remainderWeekdays,
+      people: accrualRows.map((row, index) => ({
+        key: row.id,
+        rule: planPeople[index].rule,
+        amount:
+          row.effective -
+          kept
+            .filter((p) => isSamePerson(p, row.employeeId, row.employeeName))
+            .reduce((s, p) => s + (p.amount || 0), 0),
+      })),
+    });
+    const people = new Map(accrualRows.map((row) => [row.id, row]));
+    const stamp = Date.now();
+    setSalaryPayouts(payPeriodKey, [
+      ...kept,
+      ...rows.map((row, index) => ({
+        id: `pay_${stamp}_${index}`,
+        employeeId: people.get(row.key)!.employeeId,
+        employeeName: people.get(row.key)!.employeeName,
+        date: row.date,
+        amount: row.amount,
+        comment: row.remainder ? "Остаток" : "",
+      })),
+    ]);
+    const missing = Object.entries(unplaced)
+      .map(
+        ([id, sum]) =>
+          `${people.get(id)!.employeeName} — ${sum.toLocaleString("ru-RU")} ₽`
+      )
+      .join(", ");
+    setPlanWarning({
+      period: payPeriodKey,
+      text: missing
+        ? `Не поместилось в ${MONTHS_RU_IN[month - 1]}: ${missing}. Добавьте дни выплат или увеличьте максимум в день.`
+        : "",
+    });
+    setMessage(null);
   };
 
   const handleFillPayouts = () => {
@@ -862,17 +963,24 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
                 </th>
                 <th
                   style={{ width: "150px" }}
-                  title="Итоговая сумма зарплаты. Можно поменять руками — поле сразу становится ручным, ↺ вернёт расчёт по табелю"
+                  title="Зарплата без надбавки. Можно поменять руками — поле сразу становится ручным, ↺ вернёт расчёт по табелю"
                 >
-                  Итоговая сумма, ₽
+                  Зарплата, ₽
                 </th>
+                <th
+                  style={{ width: "130px" }}
+                  title="Сверх зарплаты: например, за другую должность. Входит в итог и в расчёт выплат"
+                >
+                  Надбавка, ₽
+                </th>
+                <th style={{ width: "120px" }}>Итого, ₽</th>
                 <th style={{ width: "220px" }}>Действия</th>
               </tr>
             </thead>
             <tbody>
               {accrualRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="ds-payouts-empty">
+                  <td colSpan={7} className="ds-payouts-empty">
                     В зарплате за {payPeriodLabel.toLowerCase()} никто не
                     указан. Добавьте человека выше или{" "}
                     <button
@@ -920,7 +1028,7 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
                         : "—"}
                     </td>
 
-                    {/* Итоговая сумма (можно менять руками) */}
+                    {/* Зарплата без надбавки (можно менять руками) */}
                     <td>
                       <div className="ds-payout-amount-wrap ds-accrual-amount-wrap">
                         <input
@@ -928,7 +1036,8 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
                           className="ds-payout-amount-input"
                           min={0}
                           step={100}
-                          value={row.effective === 0 ? "" : row.effective}
+                          value={row.base === 0 ? "" : row.base}
+                          aria-label={`${row.employeeName}: зарплата`}
                           placeholder="0"
                           onChange={(e) => {
                             const val = e.target.value;
@@ -954,8 +1063,35 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
                           </button>
                         )}
                       </div>
-                      {row.known &&
-                        row.payoutCount > 0 &&
+                    </td>
+
+                    {/* Надбавка */}
+                    <td>
+                      <div className="ds-payout-amount-wrap">
+                        <input
+                          type="number"
+                          className="ds-payout-amount-input"
+                          min={0}
+                          step={1000}
+                          value={row.bonus || ""}
+                          placeholder="0"
+                          aria-label={`${row.employeeName}: надбавка`}
+                          onChange={(e) =>
+                            setAccrualBonus(
+                              payPeriodKey,
+                              row.id,
+                              Number(e.target.value) || 0
+                            )
+                          }
+                        />
+                        <span className="ds-payout-currency">₽</span>
+                      </div>
+                    </td>
+
+                    {/* Итого */}
+                    <td className="ds-print-num">
+                      <strong>{row.effective.toLocaleString("ru-RU")}</strong>
+                      {row.payoutCount > 0 &&
                         row.payoutTotal !== row.effective && (
                           <span
                             className={`ds-accrual-diff ${
@@ -998,7 +1134,7 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
             {accrualRows.length > 0 && (
               <tfoot>
                 <tr>
-                  <td colSpan={3} className="ds-payouts-total-label">
+                  <td colSpan={5} className="ds-payouts-total-label">
                     Итого начислено за {payPeriodLabel.toLowerCase()}:
                   </td>
                   <td className="ds-payouts-total-sum">
@@ -1047,11 +1183,25 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
           </span>
         </div>
 
+        <PayoutPlanPanel
+          people={planPeople}
+          plan={payoutPlan}
+          onChange={setPayoutPlan}
+          startDate={planFrom}
+          minDate={planMin}
+          maxDate={planMax}
+          onStartDate={(date) => setPlanStart({ period: payPeriodKey, date })}
+          onFill={handlePlanPayouts}
+          warning={
+            planWarning.period === payPeriodKey ? planWarning.text || null : null
+          }
+        />
+
         <div className="ds-payroll-toolbar">
           <div className="ds-payroll-toolbar-left">
             <button
               type="button"
-              className="ds-btn ds-btn--primary"
+              className="ds-btn"
               onClick={() =>
                 addPayout(payPeriodKey, { date: lastDayOfMonth(year, month) })
               }
@@ -1065,7 +1215,7 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
               onClick={handleFillPayouts}
               title="По 1 строке на человека из начислений, сумма — итоговая, день — последний день месяца. Дальше меняйте как угодно."
             >
-              <RotateCcw size={13} /> Заполнить по начислению
+              <RotateCcw size={13} /> Одной суммой на человека
             </button>
           </div>
 
@@ -1124,9 +1274,9 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
                     <button
                       type="button"
                       className="ds-link-btn"
-                      onClick={handleFillPayouts}
+                      onClick={handlePlanPayouts}
                     >
-                      «Заполнить по начислению»
+                      «Рассчитать выплаты»
                     </button>{" "}
                     или добавьте дни выплат сами — любое количество, хоть каждый
                     день.
@@ -1322,6 +1472,18 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
           </table>
         </div>
 
+        {overLimit.length > 0 && (
+          <div className="ds-transfer-warning" role="alert">
+            Больше {payoutPlan.dailyLimit.toLocaleString("ru-RU")} ₽ в день:{" "}
+            {overLimit
+              .map(
+                (d) =>
+                  `${fmtDateWithWeekday(d.date)} — ${d.total.toLocaleString("ru-RU")} ₽`
+              )
+              .join("; ")}
+          </div>
+        )}
+
         <p className="ds-payroll-hint">
           Сотрудник получает зп за предыдущий месяц в текущий месяц: выбрал{" "}
           {payPeriodLabel.toLowerCase()} — табель и часы за{" "}
@@ -1330,9 +1492,10 @@ export const DutyScheduleAdmin: React.FC<Props> = ({
           {payOffset > 0
             ? `${MONTHS_RU_FOR[basisMonth - 1]} ${basisYear} (−${payOffset} мес.)`
             : "этого же месяца"}
-          . Итоговую сумму каждого человека можно поменять руками (↺ вернёт
-          расчёт по табелю), дни выплат задаются ниже — любое количество за
-          месяц, хоть каждый день. «Убрать из зп» действует только на зарплату,
+          . Зарплату каждого можно поменять руками (↺ вернёт расчёт по
+          табелю) и добавить надбавку. «Рассчитать выплаты» раскладывает итог
+          по дням; после расчёта любую строку можно поправить. Поменяли
+          зарплату или надбавку — рассчитайте ещё раз. «Убрать из зп» действует только на зарплату,
           в табеле человек остаётся.
         </p>
 

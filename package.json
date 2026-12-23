@@ -32,7 +32,7 @@
     "test:production-plan": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/production-plan.test.mjs",
     "test:print-labels": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/print-label-text.test.mjs tests/print-labels-font-input.test.mjs tests/print-labels-thermal-layout.test.mjs",
     "test:carton-calc-save-message": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/carton-calc-save-message.test.mjs",
-    "test:duty-schedule": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/duty-schedule-cell-editing.test.mjs",
+    "test:duty-schedule": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/duty-schedule-cell-editing.test.mjs tests/duty-schedule-payout-plan.test.mjs",
     "test:payments": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/payment-export.test.mjs",
     "test:deal-archive": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/deal-archive.test.mjs",
     "test:export-api": "node --experimental-strip-types --import ./tests/api-register.mjs --test tests/api-payment-export.test.mjs",

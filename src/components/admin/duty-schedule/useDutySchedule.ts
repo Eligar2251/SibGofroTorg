@@ -41,11 +41,13 @@ import {
   DayAssignment,
   CellStatus,
   Employee,
+  PayoutPlanSettings,
   SalaryAccrual,
   SalaryPayout,
   SalaryPayoutsByPeriod,
 } from "./types";
 import { dutyScheduleHash } from "@/lib/duty-schedule-hash";
+import { normalizePayoutPlan } from "./payout-plan";
 import {
   generateSchedule,
   fillMissingDays,
@@ -275,6 +277,10 @@ function normalizeStoredState(source?: Partial<StoredState> | null): StoredState
       source.salaryAccruals && typeof source.salaryAccruals === "object"
         ? source.salaryAccruals
         : {},
+    // Нет настроек — не дописываем: иначе снимок «изменился» бы сам.
+    ...(source.payoutPlan
+      ? { payoutPlan: normalizePayoutPlan(source.payoutPlan) }
+      : {}),
     payPlans:
       source.payPlans && typeof source.payPlans === "object"
         ? source.payPlans
@@ -1040,6 +1046,24 @@ export function useDutySchedule(
     []
   );
 
+  /** Надбавка человеку за период (сверх зарплаты по табелю). */
+  const setAccrualBonus = useCallback(
+    (periodKey: string, accrualId: string, bonus: number) => {
+      setState((prev) => ({
+        ...prev,
+        salaryAccruals: {
+          ...prev.salaryAccruals,
+          [periodKey]: accrualsToWrite(prev, periodKey).map((a) =>
+            a.id === accrualId
+              ? { ...a, bonus: Math.max(0, Math.round(bonus) || 0) }
+              : a
+          ),
+        },
+      }));
+    },
+    []
+  );
+
   /** Переименовать вручную добавленного человека (его выплаты
    *  за этот период переименовываются вместе с ним). */
   const setAccrualName = useCallback(
@@ -1181,6 +1205,15 @@ export function useDutySchedule(
     },
     []
   );
+
+  /** Правила авторасчёта выплат — одни на все месяцы. */
+  const payoutPlan = useMemo(
+    () => normalizePayoutPlan(state.payoutPlan),
+    [state.payoutPlan]
+  );
+  const setPayoutPlan = useCallback((plan: PayoutPlanSettings) => {
+    setState((prev) => ({ ...prev, payoutPlan: normalizePayoutPlan(plan) }));
+  }, []);
 
   /** Список выплат за период. Пустой, если ещё ничего не задано, —
    *  дни и суммы указывает пользователь. */
@@ -1421,7 +1454,7 @@ export function useDutySchedule(
             employeeId: a.employeeId,
             employeeName: a.employeeName,
             date: defDate,
-            amount: Math.max(0, Math.round(amount || 0)),
+            amount: Math.max(0, Math.round((amount || 0) + (a.bonus || 0))),
             comment: "",
           };
         });
@@ -1501,6 +1534,7 @@ export function useDutySchedule(
     // Начисления (кто и сколько)
     getAccrualsFor,
     setAccrualAmount,
+    setAccrualBonus,
     setAccrualName,
     addAccrualPerson,
     removeAccrual,
@@ -1508,6 +1542,8 @@ export function useDutySchedule(
     // Выплаты по дням и их заголовок
     getPayoutTitleFor,
     setPayoutTitle,
+    payoutPlan,
+    setPayoutPlan,
     getPayoutsFor,
     setSalaryPayouts,
     addPayout,

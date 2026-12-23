@@ -455,6 +455,86 @@
   flex-wrap: wrap;
 }
 
+/* ── Авторасчёт выплат: кому, сколько и по каким дням ── */
+.ds-plan {
+  background: var(--adm-ui-surface);
+  border: 1px solid var(--adm-ui-border-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.ds-plan-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 300px) 130px auto;
+  align-items: center;
+  justify-content: start;
+  gap: 6px 14px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--adm-ui-border);
+}
+.ds-plan-row--rest .ds-plan-days {
+  grid-column: 3;
+}
+.ds-plan-name {
+  font-weight: 600;
+}
+.ds-plan-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ds-plan-money.ds-plan-money {
+  width: 84px;
+}
+.ds-plan-days {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ds-plan-day {
+  min-width: 34px;
+  padding: 5px 6px;
+  border: 1px solid var(--adm-ui-border-strong);
+  border-radius: 6px;
+  background: var(--adm-ui-surface);
+  color: var(--adm-ui-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ds-plan-day--on {
+  background: var(--adm-ui-accent);
+  border-color: var(--adm-ui-accent);
+  color: #fff;
+  font-weight: 700;
+}
+.ds-plan-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding-top: 10px;
+}
+.ds-plan-foot .ds-btn {
+  margin-left: auto;
+}
+.ds-plan-warning {
+  margin: 10px 0 0;
+}
+@media (max-width: 700px) {
+  .ds-plan-row {
+    grid-template-columns: 1fr;
+  }
+  .ds-plan-row--rest .ds-plan-days {
+    grid-column: 1;
+  }
+  .ds-plan-foot .ds-btn {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
 /* ── Таблица выплат ── */
 .ds-payouts-table-wrap {
   overflow-x: auto;
