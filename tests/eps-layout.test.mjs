@@ -16,7 +16,7 @@ import {
   layoutToSvg,
   settlePiece,
 } from "../src/lib/eps-layout/layout.ts";
-import { addToSheet, nest } from "../src/lib/eps-layout/nest.ts";
+import { addToSheet, fitsIntoRest, nest } from "../src/lib/eps-layout/nest.ts";
 import { ADMIN_NAV_CATALOG, ADMIN_NAV_DEFAULT_GROUP } from "../src/lib/admin-nav.ts";
 import { canAccessAdminPage } from "../src/lib/admin-rbac.ts";
 
@@ -220,6 +220,94 @@ test("подбор можно бросить, добавление не двиг
   const added = addToSheet(lying, "box", 3, only, sheet);
   assert.equal(added.length, 3);
   good([...lying, ...added], only, sheet);
+});
+
+/** Габарит занятого угла листа. */
+const corners = (spots, blanks) =>
+  spots.reduce(
+    ([w, h], s) => {
+      const shape = blanks.get(s.blankId).shapes[s.rotation];
+      return [Math.max(w, s.x + shape.w), Math.max(h, s.y + shape.h)];
+    },
+    [0, 0],
+  );
+
+test("авторазмещение само крутит формы, даже когда всё и так входит", async () => {
+  const sheet = { w: 1000, h: 700, gap: 5, edge: 0 };
+  const { spots } = await nest([{ blankId: "tee", count: 4 }], several, sheet, { budgetMs: 1500 });
+  good(spots, several, sheet);
+  assert.equal(spots.length, 4);
+  assert.ok(new Set(spots.map((s) => s.rotation)).size > 1, "повороты разные");
+  const [w, h] = corners(spots, several);
+  // Ровными рядами четыре буквы Т занимают 245×225 = 55 125 мм².
+  assert.ok(w * h < 50_000, `${w}×${h}`);
+});
+
+test("авторазмещение: крестовины вкладываются узором", async () => {
+  const cross = blankOf(
+    polygon([
+      [80, 0], [200, 0], [200, 80], [280, 80], [280, 200], [200, 200],
+      [200, 280], [80, 280], [80, 200], [0, 200], [0, 80], [80, 80],
+    ]),
+  );
+  const blanks = mapOf({ cross });
+  const sheet = { w: 1000, h: 700, gap: 5, edge: 5 };
+  const { spots } = await nest([{ blankId: "cross", count: 0, fill: true }], blanks, sheet, { budgetMs: 3000 });
+  good(spots, blanks, sheet);
+  // По габаритам входит 6.
+  assert.ok(spots.length >= 8, String(spots.length));
+});
+
+test("скруглённая заготовка при подборе упрощается, но зазор настоящий", async () => {
+  const round = blankOf(
+    `${pt(30, 0)} m ${pt(120, 0)} L ${pt(150, 0, 150, 30, 150, 30)} C ${pt(150, 70)} L ` +
+      `${pt(150, 100, 120, 100, 120, 100)} C ${pt(30, 100)} L ${pt(0, 100, 0, 70, 0, 70)} C ` +
+      `${pt(0, 30)} L ${pt(0, 0, 30, 0, 30, 0)} C s`,
+  );
+  const blanks = mapOf({ round });
+  const sheet = { w: 500, h: 350, gap: 4, edge: 3 };
+  const { spots } = await nest([{ blankId: "round", count: 0, fill: true }], blanks, sheet, { budgetMs: 1500 });
+  good(spots, blanks, sheet);
+  assert.ok(spots.length >= 9, String(spots.length));
+});
+
+test("прежняя раскладка не ухудшается, лишние штуки из неё уходят", async () => {
+  const sheet = { w: 225, h: 145, gap: 5, edge: 10 };
+  const start = [[10, 10], [115, 10], [10, 75], [115, 75]].map(([x, y]) => piece("", x, y));
+  const seen = [];
+  const { spots } = await nest([{ blankId: "box", count: 4 }], only, sheet, {
+    budgetMs: 0,
+    start,
+    onBetter: ({ spots: s }) => seen.push(s.length),
+  });
+  assert.equal(spots.length, 4);
+  assert.equal(seen.at(-1), 4);
+  const fewer = await nest([{ blankId: "box", count: 2 }], only, sheet, { budgetMs: 200, start });
+  assert.equal(fewer.spots.length, 2);
+});
+
+test("рекомендации: что ещё войдёт, лежащее не считается свободным", () => {
+  const sheet = { w: 400, h: 200, gap: 5, edge: 5 };
+  const lying = [piece("a", 5, 5), piece("b", 5, 70), piece("c", 110, 5)];
+  const huge = blankOf(polygon([[0, 0], [390, 0], [390, 190], [0, 190]]));
+  const blanks = mapOf({ box, corner, huge });
+  const advice = Object.fromEntries(
+    [...fitsIntoRest(lying, blanks, ["box", "corner", "huge"], sheet)].map((a) => [a.blankId, a.count]),
+  );
+  assert.equal(advice.huge, 0);
+  assert.ok(advice.box >= 5, String(advice.box));
+  // Обещанное количество действительно ложится на лист.
+  for (const id of ["box", "corner"]) {
+    const added = addToSheet(lying, id, advice[id], blanks, sheet);
+    assert.equal(added.length, advice[id], id);
+    good([...lying, ...added], blanks, sheet);
+  }
+});
+
+test("площадь для цены: по внешнему контуру, окно не прибавляется", () => {
+  const window = polygon([[80, 70], [120, 70], [120, 90], [80, 90]]);
+  assert.ok(Math.abs(blankOf(`${rect}\r${window}`).area - 6000) < 1);
+  assert.ok(Math.abs(corner.area - 5100) < 1);
 });
 
 test("SVG в натуральную величину, биговка по желанию", () => {

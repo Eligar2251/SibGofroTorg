@@ -37,6 +37,8 @@ export interface EpsDieSummary {
   perf: number;
   /** Товары, для которых эта заготовка. Нет в записи — ещё не привязана. */
   productIds: string[];
+  /** Работа за одну коробку, ₽. */
+  work: number;
 }
 
 export interface EpsDieInfo {
@@ -93,6 +95,15 @@ function productIdsOf(raw: unknown): string[] {
   return [...new Set(ids)].slice(0, MAX_PRODUCTS);
 }
 
+/** Цена работы: неотрицательное число, до копеек. */
+function workOf(raw: unknown): number {
+  const value = Math.round((Number(raw) || 0) * 100) / 100;
+  return value > 0 && value <= 1_000_000 ? value : 0;
+}
+
+/** То, что человек указал сам, а не прочитано из чертежа. */
+type Extra = Pick<EpsDieSummary, "productIds" | "work">;
+
 function toInfo(row: Row): EpsDieInfo {
   return {
     id: row.id,
@@ -107,6 +118,7 @@ function toInfo(row: Row): EpsDieInfo {
       crease: Number(row.summary?.crease) || 0,
       perf: Number(row.summary?.perf) || 0,
       productIds: productIdsOf(row.summary?.productIds),
+      work: workOf(row.summary?.work),
     },
     createdBy: row.created_by || null,
     createdAt: row.created_at,
@@ -140,9 +152,11 @@ export interface EpsDieInput {
   drawing?: unknown;
   /** Не прислали — привязка к товарам остаётся прежней. */
   productIds?: unknown;
+  /** Не прислали — цена работы остаётся прежней. */
+  work?: unknown;
 }
 
-function toColumns(input: EpsDieInput, productIds: string[]) {
+function toColumns(input: EpsDieInput, extra: Extra) {
   const name = String(input.name ?? "").trim().slice(0, 200);
   if (!name) throw new Error("Укажите название штанца");
   const scale = Number(input.scale ?? 1);
@@ -162,7 +176,7 @@ function toColumns(input: EpsDieInput, productIds: string[]) {
     cut,
     crease,
     perf,
-    productIds,
+    ...extra,
   };
   return {
     name,
@@ -182,7 +196,10 @@ export async function createEpsDie(
   const now = new Date().toISOString();
   const row = {
     id: `epsdie_${randomUUID()}`,
-    ...toColumns(input, productIdsOf(input.productIds)),
+    ...toColumns(input, {
+      productIds: productIdsOf(input.productIds),
+      work: workOf(input.work),
+    }),
     created_by: createdBy,
     created_at: now,
     updated_at: now,
@@ -193,15 +210,17 @@ export async function createEpsDie(
 }
 
 export async function updateEpsDie(id: string, input: EpsDieInput): Promise<EpsDieInfo> {
-  let productIds = productIdsOf(input.productIds);
-  if (input.productIds === undefined) {
+  const extra: Extra = { productIds: productIdsOf(input.productIds), work: workOf(input.work) };
+  if (input.productIds === undefined || input.work === undefined) {
     const old = await getAdminDb().from(TABLE).select("summary").eq("id", id).maybeSingle();
     check(old.error);
-    productIds = productIdsOf((old.data as Pick<Row, "summary"> | null)?.summary?.productIds);
+    const summary = (old.data as Pick<Row, "summary"> | null)?.summary;
+    if (input.productIds === undefined) extra.productIds = productIdsOf(summary?.productIds);
+    if (input.work === undefined) extra.work = workOf(summary?.work);
   }
   const { data, error } = await getAdminDb()
     .from(TABLE)
-    .update({ ...toColumns(input, productIds), updated_at: new Date().toISOString() })
+    .update({ ...toColumns(input, extra), updated_at: new Date().toISOString() })
     .eq("id", id)
     .select(INFO_COLUMNS);
   check(error);

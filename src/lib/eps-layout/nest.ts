@@ -2,27 +2,30 @@
 // FILE: src/lib/eps-layout/nest.ts
 // Авторазмещение: как положить несколько разных заготовок на один лист.
 //
-// Два способа, из них берётся лучший:
+// Способы, из которых берётся лучший:
 //   • по габаритам — ровными рядами, тем же подбором, что и в калькуляторе
 //     гофрокартона;
-//   • по контуру — клапаны заходят в вырезы соседей. Лист делится на мелкие
-//     клетки, по ним быстро ищется свободное место, а точный зазор
-//     проверяется по самим линиям реза.
+//   • узором — одинаковые заготовки рядами, через одну перевёрнутые (rows.ts);
+//   • по контуру — каждая на первое свободное место, с любым поворотом;
+//   • перестановками — программа меняет порядок и повороты в лучшей раскладке
+//     и оставляет то, что стало плотнее, пока не выйдет время.
+// Лучше та раскладка, куда вошло больше, а при равенстве — которая занимает
+// меньший угол листа: остаток целым куском ещё пригодится.
 // Модуль чистый, его проверяют тесты.
 // =========================================================
 
 import { nestDies } from "@/lib/carton-calc/nesting";
+import { FINE, Field } from "./field";
 import {
   ROTATIONS,
-  isOnSheet,
-  overlaps,
   shapeOf,
   type Blanks,
   type Piece,
   type Rotation,
-  type Shape,
   type Sheet,
 } from "./layout";
+import { rowPatterns } from "./rows";
+import { forPacking } from "./simplify";
 
 /** Больше на лист не кладём: дальше это опечатка, а браузеру тяжело. */
 export const MAX_PIECES = 300;
@@ -42,233 +45,14 @@ export interface NestOutcome {
   missing: Map<string, number>;
 }
 
-/** Клеток на лист: мельче — точнее, но дольше. */
-const CELLS = 260_000;
-/** Точность зазора между соседями, мм. */
-const EXACT = 0.001;
-
-/** Полоса клеток: строка, первая и последняя. */
-type Span = [row: number, from: number, to: number];
-
-// ─── Поле из клеток ────────────────────────────────────────
-
-/**
- * Лист, разбитый на клетки. При swap строки идут поперёк: заготовки
- * заполняют лист не сверху вниз, а слева направо.
- */
-class Field {
-  readonly pieces: Piece[] = [];
-  private readonly cell: number;
-  private readonly cols: number;
-  private readonly rows: number;
-  private readonly width: number;
-  private readonly height: number;
-  private readonly busy: Uint8Array;
-  /** Сколько свободных клеток подряд, начиная с этой. */
-  private readonly run: Uint16Array;
-  private readonly masks = new Map<string, Span[]>();
-  /** Откуда продолжать поиск: занятое место уже не освободится. */
-  private readonly from = new Map<string, [number, number]>();
-
-  private readonly blanks: Blanks;
-  private readonly sheet: Sheet;
-  private readonly swap: boolean;
-
-  constructor(blanks: Blanks, sheet: Sheet, swap: boolean, fixed: readonly Piece[] = []) {
-    this.blanks = blanks;
-    this.sheet = sheet;
-    this.swap = swap;
-    const [w, h] = [sheet.w - 2 * sheet.edge, sheet.h - 2 * sheet.edge];
-    [this.width, this.height] = swap ? [h, w] : [w, h];
-    this.cell = Math.max(1, Math.sqrt((Math.max(0, w) * Math.max(0, h)) / CELLS));
-    this.cols = Math.max(0, Math.ceil(this.width / this.cell)) + 2;
-    this.rows = Math.max(0, Math.ceil(this.height / this.cell)) + 2;
-    this.busy = new Uint8Array(this.cols * this.rows);
-    this.run = new Uint16Array(this.cols * this.rows);
-    for (let row = 0; row < this.rows; row += 1) this.recount(row);
-    for (const piece of fixed) this.add(piece);
-  }
-
-  private recount(row: number): void {
-    let free = 0;
-    for (let i = (row + 1) * this.cols - 1; i >= row * this.cols; i -= 1) {
-      free = this.busy[i] ? 0 : free + 1;
-      this.run[i] = free;
-    }
-  }
-
-  /** Отрезки контура в координатах поля. */
-  private edges(shape: Shape, x: number, y: number): number[][] {
-    return shape.segments.map((s) =>
-      this.swap
-        ? [s.ay + y, s.ax + x, s.by + y, s.bx + x]
-        : [s.ax + x, s.ay + y, s.bx + x, s.by + y],
-    );
-  }
-
-  /** Клетки, середина которых попала внутрь заготовки. */
-  private *inside(shape: Shape, x: number, y: number): Generator<Span> {
-    const { cell, swap } = this;
-    for (const { polygon } of shape.outlines) {
-      const points = polygon.map(([px, py]) => (swap ? [py + y, px + x] : [px + x, py + y]));
-      let [top, bottom] = [Infinity, -Infinity];
-      for (const [, py] of points) {
-        top = Math.min(top, py);
-        bottom = Math.max(bottom, py);
-      }
-      for (let row = Math.floor(top / cell); row <= Math.floor(bottom / cell); row += 1) {
-        const level = (row + 0.5) * cell;
-        const cross: number[] = [];
-        points.forEach(([ax, ay], i) => {
-          const [bx, by] = points[(i + 1) % points.length];
-          if (ay > level !== by > level) cross.push(ax + ((level - ay) / (by - ay)) * (bx - ax));
-        });
-        cross.sort((a, b) => a - b);
-        for (let i = 1; i < cross.length; i += 2) {
-          const from = Math.ceil(cross[i - 1] / cell - 0.5);
-          const to = Math.floor(cross[i] / cell - 0.5);
-          if (from <= to) yield [row, from, to];
-        }
-      }
-    }
-  }
-
-  /** Все клетки, которых касается заготовка, лежащая в углу листа. */
-  private mask(blankId: string, rotation: Rotation): Span[] {
-    const key = `${blankId}|${rotation}`;
-    const known = this.masks.get(key);
-    if (known) return known;
-    const { cell } = this;
-    const shape = shapeOf({ blankId, rotation }, this.blanks);
-    const spans: Span[] = [...this.inside(shape, 0, 0)];
-    for (const [ax, ay, bx, by] of this.edges(shape, 0, 0)) {
-      const [y0, y1] = [Math.min(ay, by), Math.max(ay, by)];
-      for (let row = Math.floor((y0 + EXACT) / cell); row <= Math.floor((y1 - EXACT) / cell); row += 1) {
-        const at = (level: number) =>
-          by === ay ? null : ax + ((Math.min(y1, Math.max(y0, level)) - ay) / (by - ay)) * (bx - ax);
-        const [p, q] = [at(row * cell) ?? ax, at((row + 1) * cell) ?? bx];
-        const from = Math.floor((Math.min(p, q) + EXACT) / cell);
-        const to = Math.floor((Math.max(p, q) - EXACT) / cell);
-        spans.push([row, Math.max(0, Math.min(from, to)), Math.max(from, to)]);
-      }
-    }
-    // Склеиваем перекрывшиеся полосы: проверять останется меньше.
-    spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const merged: Span[] = [];
-    for (const span of spans) {
-      const last = merged[merged.length - 1];
-      if (last && last[0] === span[0] && span[1] <= last[2] + 1) last[2] = Math.max(last[2], span[2]);
-      else merged.push([...span]);
-    }
-    this.masks.set(key, merged);
-    return merged;
-  }
-
-  add(piece: Piece): void {
-    this.pieces.push(piece);
-    const { cell, cols, rows, busy } = this;
-    const { gap, edge } = this.sheet;
-    const shape = shapeOf(piece, this.blanks);
-    const [x, y] = [piece.x - edge, piece.y - edge];
-    const touched = new Set<number>();
-    const mark = (row: number, from: number, to: number) => {
-      if (row < 0 || row >= rows) return;
-      busy.fill(1, row * cols + Math.max(0, from), row * cols + Math.max(0, Math.min(cols, to + 1)));
-      touched.add(row);
-    };
-    for (const span of this.inside(shape, x, y)) mark(...span);
-    for (const [ax, ay, bx, by] of this.edges(shape, x, y)) {
-      const [dx, dy] = [bx - ax, by - ay];
-      const length = dx * dx + dy * dy;
-      const lastRow = Math.min(rows - 1, Math.floor((Math.max(ay, by) + gap) / cell));
-      for (let row = Math.max(0, Math.floor((Math.min(ay, by) - gap) / cell)); row <= lastRow; row += 1) {
-        const cy = (row + 0.5) * cell;
-        const lastCol = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + gap) / cell));
-        for (let col = Math.max(0, Math.floor((Math.min(ax, bx) - gap) / cell)); col <= lastCol; col += 1) {
-          if (busy[row * cols + col]) continue;
-          const cx = (col + 0.5) * cell;
-          const t = Math.min(1, Math.max(0, ((cx - ax) * dx + (cy - ay) * dy) / length));
-          if (Math.hypot(cx - ax - t * dx, cy - ay - t * dy) < gap - EXACT) mark(row, col, col);
-        }
-      }
-    }
-    for (const row of touched) this.recount(row);
-  }
-
-  private isFree(piece: Piece): boolean {
-    return (
-      isOnSheet(piece, this.blanks, this.sheet) &&
-      !this.pieces.some((other) => overlaps(piece, other, this.blanks, this.sheet.gap, EXACT))
-    );
-  }
-
-  /** Первое свободное место: по строкам поля, в строке — слева направо. */
-  find(blankId: string, rotation: Rotation): { piece: Piece; row: number; col: number } | null {
-    const { cell, cols, run, swap } = this;
-    const { edge } = this.sheet;
-    const shape = shapeOf({ blankId, rotation }, this.blanks);
-    const [w, h] = swap ? [shape.h, shape.w] : [shape.w, shape.h];
-    const [spareX, spareY] = [this.width - w, this.height - h];
-    if (spareX < -EXACT || spareY < -EXACT) return null;
-    const mask = this.mask(blankId, rotation);
-    const lastRow = Math.ceil(Math.max(0, spareY) / cell - 1e-6);
-    const lastCol = Math.ceil(Math.max(0, spareX) / cell - 1e-6);
-    const key = `${blankId}|${rotation}`;
-    let [row, col] = this.from.get(key) ?? [0, 0];
-    // С полосы, которая помешала в прошлый раз, проверка начинается снова.
-    let hint = 0;
-    for (; row <= lastRow; row += 1, col = 0) {
-      const y = Math.max(0, Math.min(spareY, row * cell));
-      const base = Math.min(row, Math.floor(y / cell + 1e-6));
-      scan: while (col <= lastCol) {
-        const x = Math.max(0, Math.min(spareX, col * cell));
-        const start = Math.min(col, Math.floor(x / cell + 1e-6));
-        for (let i = 0; i < mask.length; i += 1) {
-          const n = (i + hint) % mask.length;
-          const [r, from, to] = mask[n];
-          const free = run[(base + r) * cols + start + from];
-          if (free < to - from + 1 && start + to < cols) {
-            hint = n;
-            col += Math.max(1, free + 1);
-            continue scan;
-          }
-        }
-        const piece: Piece = {
-          id: "",
-          blankId,
-          rotation,
-          x: edge + (swap ? y : x),
-          y: edge + (swap ? x : y),
-        };
-        if (this.isFree(piece)) {
-          this.from.set(key, [row, col]);
-          return { piece, row, col };
-        }
-        col += 1;
-      }
-    }
-    this.from.set(key, [lastRow + 1, 0]);
-    return null;
-  }
-
-  /** Придвигает заготовку вплотную: клетки грубее настоящего зазора. */
-  tighten(piece: Piece): Piece {
-    const { edge } = this.sheet;
-    let out = piece;
-    const axes = this.swap ? (["x", "y"] as const) : (["y", "x"] as const);
-    for (let pass = 0; pass < 2; pass += 1) {
-      for (const axis of axes) {
-        let step = this.cell * 2;
-        while (step > 0.01) {
-          const next = { ...out, [axis]: Math.max(edge, out[axis] - step) };
-          if (next[axis] < out[axis] && this.isFree(next)) out = next;
-          else step /= 2;
-        }
-      }
-    }
-    return out;
-  }
-}
+/** Сколько узоров каждой заготовки пробовать целиком, с заполнением остатка. */
+const PATTERNS = 6;
+/** Крупные клетки: каждая попытка в несколько раз быстрее. */
+const COARSE = 40_000;
+/** Перестановки пробуют разные клетки: удачные места у них не совпадают. */
+const MIXED = [30_000, COARSE, 70_000, 180_000];
+/** Столько перестановок подряд без улучшения — дальше искать нечего. */
+const PATIENCE = 400;
 
 // ─── Варианты раскладки ────────────────────────────────────
 
@@ -302,8 +86,8 @@ function ways(several: boolean): Way[] {
   return out;
 }
 
-function packByOutline(items: readonly NestItem[], blanks: Blanks, sheet: Sheet, way: Way): Spot[] {
-  const field = new Field(blanks, sheet, way.swap);
+function packByOutline(items: readonly NestItem[], blanks: Blanks, sheet: Sheet, way: Way, cells: number): Spot[] {
+  const field = new Field(blanks, sheet, way.swap, cells);
   const put = (blankId: string, turn: readonly Rotation[]): boolean => {
     let best: { piece: Piece; score: number } | null = null;
     for (const rotation of turn) {
@@ -376,7 +160,7 @@ function countMissing(items: readonly NestItem[], spots: readonly Spot[]): Map<s
 /** Больше — лучше: сперва заказанное, потом всего, потом меньше занятый угол. */
 function rate(items: readonly NestItem[], spots: readonly Spot[], blanks: Blanks, sheet: Sheet): number {
   const left = new Map(items.map((i) => [i.blankId, i.count]));
-  let [wanted, total, right, bottom] = [0, 0, 0, 0];
+  let [wanted, total, right, bottom, x, y] = [0, 0, 0, 0, 0, 0];
   for (const spot of spots) {
     const { area } = blanks.get(spot.blankId)!;
     const { w, h } = shapeOf(spot, blanks);
@@ -386,58 +170,295 @@ function rate(items: readonly NestItem[], spots: readonly Spot[], blanks: Blanks
     left.set(spot.blankId, need - 1);
     right = Math.max(right, spot.x + w);
     bottom = Math.max(bottom, spot.y + h);
+    x += (spot.x + w / 2) / sheet.w;
+    y += (spot.y + h / 2) / sheet.h;
   }
   const whole = sheet.w * sheet.h;
-  return (wanted * 1000 + total) / whole - ((right * bottom) / whole) * 0.001;
+  const spread = spots.length ? Math.min(x, y) / spots.length : 0;
+  return (wanted * 1000 + total) / whole - ((right * bottom) / whole) * 0.001 - spread * 1e-5;
 }
+
+/** Докладывает то, что просили положить «сколько войдёт». */
+function topUp(field: Field, items: readonly NestItem[], blanks: Blanks): void {
+  const extra = items
+    .filter((item) => item.fill)
+    .sort((a, b) => blanks.get(b.blankId)!.area - blanks.get(a.blankId)!.area);
+  for (const { blankId } of extra) {
+    while (field.pieces.length < MAX_PIECES) {
+      const spot = nextSpot(field, blankId, ROTATIONS, blanks);
+      if (!spot) break;
+      field.add(spot);
+    }
+  }
+}
+
+/** Первое свободное место, где заготовка закончится раньше всего. */
+function nextSpot(field: Field, blankId: string, turns: readonly Rotation[], blanks: Blanks): Piece | null {
+  let best: { piece: Piece; score: number } | null = null;
+  for (const rotation of turns) {
+    const found = field.find(blankId, rotation);
+    if (!found) continue;
+    const { piece } = found;
+    const { w, h } = shapeOf(piece, blanks);
+    const score = field.swap ? piece.x + w + piece.y * 1e-4 : piece.y + h + piece.x * 1e-4;
+    if (!best || score < best.score - 1e-9) best = { piece, score };
+  }
+  return best && field.tighten(best.piece);
+}
+
+/** Готовые места — узор или прежняя раскладка, на свободное — остальное. */
+function packPattern(
+  pattern: readonly Spot[],
+  items: readonly NestItem[],
+  blanks: Blanks,
+  sheet: Sheet,
+  swap: boolean,
+): Spot[] {
+  const field = new Field(blanks, sheet, swap, COARSE);
+  const left = new Map(items.map((i) => [i.blankId, i.count]));
+  const filled = new Set(items.filter((i) => i.fill).map((i) => i.blankId));
+  for (const spot of pattern) {
+    const n = left.get(spot.blankId) ?? 0;
+    if ((n > 0 || filled.has(spot.blankId)) && field.tryAdd({ ...spot, id: "" })) left.set(spot.blankId, n - 1);
+  }
+  const rest = [...items].sort((a, b) => blanks.get(b.blankId)!.area - blanks.get(a.blankId)!.area);
+  for (const { blankId } of rest) {
+    for (let n = left.get(blankId)!; n > 0 && field.pieces.length < MAX_PIECES; n -= 1) {
+      const spot = nextSpot(field, blankId, ROTATIONS, blanks);
+      if (!spot) break;
+      field.add(spot);
+    }
+  }
+  topUp(field, items, blanks);
+  return field.pieces;
+}
+
+// ─── Перестановки ──────────────────────────────────────────
+
+interface Turn {
+  blankId: string;
+  rotation: Rotation;
+}
+
+/** Предсказуемая случайность: на тех же данных — та же раскладка. */
+function randomFrom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Кладёт заготовки по очереди, каждую в её повороте. */
+function packInOrder(
+  order: readonly Turn[],
+  items: readonly NestItem[],
+  blanks: Blanks,
+  sheet: Sheet,
+  swap: boolean,
+  cells: number,
+): Spot[] {
+  const field = new Field(blanks, sheet, swap, cells);
+  for (const { blankId, rotation } of order) {
+    const spot =
+      nextSpot(field, blankId, [rotation], blanks) ?? nextSpot(field, blankId, ROTATIONS, blanks);
+    if (spot) field.add(spot);
+  }
+  topUp(field, items, blanks);
+  return field.pieces;
+}
+
+function changed(order: readonly Turn[], random: () => number): Turn[] {
+  const next = [...order];
+  const at = () => Math.floor(random() * next.length);
+  for (let n = random() < 0.3 ? 2 : 1; n > 0; n -= 1) {
+    const [i, j, what] = [at(), at(), random()];
+    if (what < 0.5) {
+      next[i] = { ...next[i], rotation: ROTATIONS[Math.floor(random() * 4)] };
+    } else if (what < 0.75) {
+      [next[i], next[j]] = [next[j], next[i]];
+    } else {
+      next.splice(j, 0, ...next.splice(i, 1));
+    }
+  }
+  return next;
+}
+
+// ─── Подбор ────────────────────────────────────────────────
 
 /** Перебирает варианты по одному: между ними можно перерисовать страницу. */
 export function* nestSteps(
   items: readonly NestItem[],
   blanks: Blanks,
   sheet: Sheet,
+  start: readonly Spot[] = [],
 ): Generator<NestOutcome, void> {
   const real = items.filter((i) => blanks.has(i.blankId) && (i.count > 0 || i.fill));
-  let best: Spot[] = [];
-  let score = -Infinity;
-  const consider = (spots: Spot[]) => {
-    const next = rate(real, spots, blanks, sheet);
-    // Ровные ряды резать проще: контур должен дать ощутимый выигрыш.
-    if (next > score + 1e-6) [best, score] = [spots, next];
-    return { spots: best, missing: countMissing(real, best) };
-  };
   if (!real.length) {
     yield { spots: [], missing: new Map() };
     return;
   }
-  const boxes = consider(packByBox(real, blanks, sheet));
-  yield boxes;
-  const complete = () =>
-    best.length >= MAX_PIECES || (!real.some((i) => i.fill) && !countMissing(real, best).size);
-  if (complete()) return;
-  for (const way of ways(real.length > 1)) {
-    yield consider(packByOutline(real, blanks, sheet, way));
-    if (complete()) return;
+  const simple = forPacking(blanks, real.map((i) => i.blankId), sheet);
+  let best: Spot[] = [];
+  let score = -Infinity;
+  let [ordered, orderedScore, swap]: [Spot[], number, boolean] = [[], -Infinity, false];
+  const outcome = () => ({ spots: best, missing: countMissing(real, best) });
+  const consider = (spots: Spot[], swapped?: boolean) => {
+    const next = rate(real, spots, blanks, sheet);
+    if (next > score + 1e-7) [best, score] = [spots, next];
+    if (swapped !== undefined && next > orderedScore) [ordered, orderedScore, swap] = [spots, next, swapped];
+    return next;
+  };
+
+  // Прежняя раскладка — тоже вариант: подбор её не ухудшит.
+  if (start.length) consider(packPattern(start, real, blanks, sheet, false), false);
+  consider(packByBox(real, blanks, sheet));
+  yield outcome();
+
+  const several = real.length > 1;
+  const variants = ways(several);
+  for (const way of variants) {
+    consider(packByOutline(real, simple.blanks, simple.sheet, way, COARSE), way.swap);
+    yield outcome();
+  }
+
+  for (const item of real) {
+    if (item.count < 2 && !item.fill) continue;
+    const patterns = rowPatterns(
+      item.blankId,
+      simple.blanks.get(item.blankId)!,
+      simple.sheet,
+      item.fill && !several ? MAX_PIECES : Math.max(item.count, 1),
+    );
+    let step = patterns.next();
+    for (; !step.done; step = patterns.next()) yield outcome();
+    for (const pattern of step.value.slice(0, PATTERNS)) {
+      for (const swapped of [false, true]) {
+        consider(packPattern(pattern, real, simple.blanks, simple.sheet, swapped), swapped);
+        yield outcome();
+      }
+    }
+  }
+
+  // Порядок — как заготовки лежат в лучшей раскладке, не вошедшие в конце.
+  const along = (s: Spot) => (swap ? [s.x, s.y] : [s.y, s.x]);
+  const seen = new Map<string, number>();
+  let order: Turn[] = [...ordered]
+    .sort((a, b) => along(a)[0] - along(b)[0] || along(a)[1] - along(b)[1])
+    .filter(({ blankId }) => {
+      const n = (seen.get(blankId) ?? 0) + 1;
+      seen.set(blankId, n);
+      const item = real.find((i) => i.blankId === blankId)!;
+      return n <= item.count || item.fill;
+    })
+    .map(({ blankId, rotation }) => ({ blankId, rotation }));
+  for (const [blankId, count] of countMissing(real, ordered)) {
+    for (let n = 0; n < Math.min(count, 3); n += 1) order.push({ blankId, rotation: 0 });
+  }
+  const random = randomFrom(order.length + 1);
+  let current = -Infinity;
+  for (let idle = 0; idle < PATIENCE && order.length; idle += 1) {
+    // Между перестановками проходим те же способы на мелких клетках.
+    const fine = idle % 4 === 3 ? variants.shift() : undefined;
+    if (fine) {
+      consider(packByOutline(real, simple.blanks, simple.sheet, fine, FINE));
+      yield outcome();
+    }
+    const next = current === -Infinity ? order : changed(order, random);
+    const swapped: boolean = random() < 0.15 ? !swap : swap;
+    const cells = MIXED[Math.floor(random() * MIXED.length)];
+    const before = score;
+    const value = consider(packInOrder(next, real, simple.blanks, simple.sheet, swapped, cells));
+    // Чуть худшее тоже берём: иначе поиск застрянет на первом же варианте.
+    if (value >= current - 2e-6) [order, current, swap] = [next, value, swapped];
+    if (score > before) idle = 0;
+    yield outcome();
   }
 }
 
-/** Лучшая раскладка за отведённое время; null — подбор отменили. */
+/**
+ * Лучшая раскладка за отведённое время; null — подбор отменили. onBetter
+ * получает каждую следующую раскладку, которая оказалась плотнее.
+ */
 export async function nest(
   items: readonly NestItem[],
   blanks: Blanks,
   sheet: Sheet,
-  { budgetMs = 5000, isCancelled }: { budgetMs?: number; isCancelled?: () => boolean } = {},
+  {
+    budgetMs = 5000,
+    start,
+    isCancelled,
+    onBetter,
+  }: {
+    budgetMs?: number;
+    /** Что лежит на листе сейчас. */
+    start?: readonly Spot[];
+    isCancelled?: () => boolean;
+    onBetter?: (outcome: NestOutcome) => void;
+  } = {},
 ): Promise<NestOutcome | null> {
   const until = Date.now() + budgetMs;
   let last: NestOutcome = { spots: [], missing: new Map() };
-  for (const step of nestSteps(items, blanks, sheet)) {
+  let shown = 0;
+  for (const step of nestSteps(items, blanks, sheet, start)) {
+    if (step.spots !== last.spots) onBetter?.(step);
     last = step;
-    if (Date.now() > until) break;
-    // Даём странице перерисоваться и принять нажатия.
+    const now = Date.now();
+    if (now > until) break;
+    // Раз в кадр даём странице перерисоваться и принять нажатия.
+    if (now - shown < 16) continue;
     await new Promise<void>((done) => setTimeout(done, 0));
+    shown = Date.now();
     if (isCancelled?.()) return null;
   }
   return last;
+}
+
+// ─── Свободное место ───────────────────────────────────────
+
+/** Лист с заготовками, на который примеряют другие. */
+function restOf(pieces: readonly Piece[], blanks: Blanks, sheet: Sheet) {
+  return [false, true].map((swap) => {
+    const field = new Field(blanks, sheet, swap, COARSE, pieces);
+    return { field, restore: field.snapshot() };
+  });
+}
+
+/**
+ * Самое большое число заготовок на свободном месте, не больше limit.
+ * quick — один способ вместо шести: число может оказаться чуть меньше.
+ */
+function putMost(
+  rest: ReturnType<typeof restOf>,
+  blankId: string,
+  limit: number,
+  blanks: Blanks,
+  quick = false,
+): Spot[] {
+  let best: Spot[] = [];
+  for (const { field, restore } of rest) {
+    // Сначала все одним боком, и только потом — как войдёт.
+    for (const turns of [ROTATIONS, [0, 180], [90, 270]] as const) {
+      if (best.length >= limit) return best;
+      const out: Spot[] = [];
+      while (out.length < limit) {
+        const spot =
+          nextSpot(field, blankId, turns, blanks) ??
+          (turns === ROTATIONS ? null : nextSpot(field, blankId, ROTATIONS, blanks));
+        if (!spot) break;
+        field.add(spot);
+        out.push(spot);
+      }
+      // Не вошла ни одна — другим порядком не войдёт тоже.
+      if (!out.length) break;
+      restore();
+      if (out.length > best.length) best = out;
+      if (quick) return best;
+    }
+  }
+  return best;
 }
 
 /** Докладывает заготовки, не трогая те, что уже лежат. */
@@ -448,17 +469,35 @@ export function addToSheet(
   blanks: Blanks,
   sheet: Sheet,
 ): Spot[] {
-  const field = new Field(blanks, sheet, false, pieces);
-  const out: Spot[] = [];
-  while (out.length < count && field.pieces.length < MAX_PIECES) {
-    // Соседям по листу удобнее один поворот: другой — если этот не вошёл.
-    const [found] = ROTATIONS.map((rotation) => field.find(blankId, rotation))
-      .filter((f) => f !== null)
-      .sort((a, b) => (a.piece.rotation % 180) - (b.piece.rotation % 180) || a.piece.rotation - b.piece.rotation);
-    if (!found) break;
-    const piece = field.tighten(found.piece);
-    field.add(piece);
-    out.push(piece);
+  const simple = forPacking(blanks, [...pieces.map((p) => p.blankId), blankId], sheet);
+  const rest = restOf(pieces, simple.blanks, simple.sheet);
+  return putMost(rest, blankId, Math.min(count, MAX_PIECES - pieces.length), simple.blanks);
+}
+
+/** Больше одной формы в подсказке не показываем: дальше просто «много». */
+const MANY = 50;
+
+/** Сколько каждой из этих форм войдёт на свободное место. По одной за шаг. */
+export function* fitsIntoRest(
+  pieces: readonly Piece[],
+  blanks: Blanks,
+  candidates: readonly string[],
+  sheet: Sheet,
+  quick = false,
+): Generator<{ blankId: string; count: number }> {
+  const used = pieces.reduce((sum, p) => sum + blanks.get(p.blankId)!.area, 0);
+  const free = (sheet.w - 2 * sheet.edge) * (sheet.h - 2 * sheet.edge) - used;
+  // Лист с заготовками готовим один раз на каждый зазор.
+  const ready = new Map<number, ReturnType<typeof restOf>>();
+  for (const blankId of candidates) {
+    const limit = Math.min(MANY, MAX_PIECES - pieces.length, Math.floor(free / blanks.get(blankId)!.area));
+    if (limit < 1) {
+      yield { blankId, count: 0 };
+      continue;
+    }
+    const simple = forPacking(blanks, [...pieces.map((p) => p.blankId), blankId], sheet);
+    const rest = ready.get(simple.sheet.gap) ?? restOf(pieces, simple.blanks, simple.sheet);
+    ready.set(simple.sheet.gap, rest);
+    yield { blankId, count: putMost(rest, blankId, limit, simple.blanks, quick).length };
   }
-  return out;
 }

@@ -56,6 +56,7 @@ export async function openDie(id: string): Promise<Draft> {
     source: die.drawing,
     scale: die.scale,
     productIds: die.summary.productIds,
+    work: die.summary.work,
     notes: [],
   });
 }
@@ -71,6 +72,7 @@ export async function saveDie(draft: Draft, id: string | null): Promise<EpsDieIn
       scale: draft.scale,
       drawing: draft.source,
       productIds: draft.productIds,
+      work: draft.work,
     }),
   );
   return die;
@@ -86,7 +88,11 @@ export function sameFileDie(dies: readonly EpsDieInfo[], fileName: string): EpsD
 }
 
 /** Разбирает файл. Ошибка — всегда с понятным человеку текстом. */
-export async function readDraft(file: File, key: string, productIds: string[]): Promise<Draft> {
+export async function readDraft(
+  file: File,
+  key: string,
+  { productIds, work }: Pick<Draft, "productIds" | "work">,
+): Promise<Draft> {
   try {
     if (file.size > MAX_FILE_BYTES) throw new EpsReadError("Файл больше 60 МБ");
     const { drawing, notes } = readEpsFile(new Uint8Array(await file.arrayBuffer()));
@@ -99,6 +105,7 @@ export async function readDraft(file: File, key: string, productIds: string[]): 
       source: drawing,
       scale: 1,
       productIds,
+      work,
       notes,
     });
   } catch (e) {
