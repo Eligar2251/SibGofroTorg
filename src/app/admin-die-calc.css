@@ -177,6 +177,10 @@
   font-weight: 500;
   font-size: 12px;
 }
+/* Поле «Коробок на листе» в панели над схемой: в строку с кнопками. */
+.dgc-root .dgc-count {
+  font-weight: 700;
+}
 .dgc-tabs {
   display: flex;
   gap: 2px;

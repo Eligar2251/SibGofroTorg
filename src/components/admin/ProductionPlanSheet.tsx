@@ -7,8 +7,8 @@
 // Печатается по плану (ПЛ-…) или по проведённой комплектации (КМП-…):
 //   • дата плана;
 //   • позиции — что изготовить;
-//   • сколько единиц на изготовление;
-//   • оплачено или нет;
+//   • количество;
+//   • «Оплачено» — пустая клетка: отмечают ручкой;
 //   • последняя колонка «Выполнено» — пустой квадратик: работник рукой
 //     ставит галочку, когда позиция готова.
 //
@@ -22,7 +22,7 @@
 // а тема админки не может перекрасить бланк.
 //
 // НАСТРОЙКИ
-// Размер шрифта и состав бланка (сырьё, подсказка, подписи, реквизиты,
+// Размер шрифта и состав бланка (материал, подсказка, подписи, реквизиты,
 // заголовок) настраиваются прямо в бланке и сохраняются в браузере:
 // настроил один раз — дальше печатаешь так же.
 // =========================================================
@@ -77,7 +77,9 @@ export function ProductionPlanSheet({
     if (triggered.current) return;
     triggered.current = true;
     const prev = document.title;
-    document.title = `План на изготовление — ${plan.source}`;
+    document.title = ["План на изготовление", plan.source]
+      .filter(Boolean)
+      .join(" — ");
     function onAfter() {
       document.title = prev;
       onDone?.();
@@ -177,7 +179,7 @@ export function ProductionPlanSheet({
                     }))
                   }
                 />
-                <span>Показывать, из каких листов делать</span>
+                <span>Показывать материал</span>
               </label>
               <label className="pln-settings__check">
                 <input
@@ -247,7 +249,13 @@ export function ProductionPlanSheet({
               <b>Дата плана:</b> {formatPlanDate(planDate)}
             </div>
             <div>
-              <b>{plan.source}</b> · <b>позиций:</b> {plan.rows.length}
+              {plan.source ? (
+                <>
+                  <b>{plan.source}</b> ·{" "}
+                </>
+              ) : null}
+              <b>Позиций:</b>{" "}
+              {plan.rows.filter((row) => row.name || row.quantity).length}
             </div>
             {plan.createdBy ? <div>План выдал: {plan.createdBy}</div> : null}
           </div>
@@ -255,16 +263,24 @@ export function ProductionPlanSheet({
 
         {settings.showSpent && plan.materials.length ? (
           <div className="pln-spent">
-            <b>Из каких листов:</b> {plan.materials.join("; ")}
+            <b>Материал:</b> {plan.materials.join("; ")}
           </div>
         ) : null}
 
         <table className="pln-table">
+          {/* Ширины заданы здесь: колонки ровные при любых названиях. */}
+          <colgroup>
+            <col style={{ width: "8%" }} />
+            <col />
+            <col style={{ width: "15%" }} />
+            <col style={{ width: "15%" }} />
+            <col style={{ width: "15%" }} />
+          </colgroup>
           <thead>
             <tr>
               <th className="pln-col-n">№</th>
-              <th className="pln-col-name">Наименование (позиция)</th>
-              <th className="pln-col-num">Кол-во на изготовление</th>
+              <th className="pln-col-name">Наименование</th>
+              <th className="pln-col-num">Количество</th>
               <th className="pln-col-paid">Оплачено</th>
               <th className="pln-col-fact">Выполнено</th>
             </tr>
@@ -277,25 +293,12 @@ export function ProductionPlanSheet({
               return (
                 <tr key={index}>
                   <td className="pln-col-n">{isBlank ? "" : index + 1}</td>
-                  <td className="pln-col-name">
-                    <span className="pln-col-name__text">{row.name}</span>
-                    {row.sku ? (
-                      <span className="pln-col-sku"> · {row.sku}</span>
-                    ) : null}
-                  </td>
+                  <td className="pln-col-name">{row.name}</td>
                   <td className="pln-col-num">
                     {isBlank ? "" : fmtQty(row.quantity)}
                   </td>
-                  <td className="pln-col-paid">
-                    {/* Оплата неизвестна — обводят нужное ручкой. */}
-                    {row.paid === null ? (
-                      <span className="pln-col-paid__ask">да / нет</span>
-                    ) : row.paid ? (
-                      "Да"
-                    ) : (
-                      "Нет"
-                    )}
-                  </td>
+                  {/* Пусто намеренно: оплату отмечают ручкой. */}
+                  <td className="pln-col-paid" />
                   <td className="pln-col-fact">
                     <span className="pln-col-fact__box" aria-hidden="true" />
                   </td>
@@ -417,7 +420,8 @@ const PRODUCTION_PLAN_CSS = `
   .pln-sheet { padding: 0 !important; max-width: none !important; margin: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
   .pln-print-close, .pln-settings { display: none !important; }
   .pln-table thead { display: table-header-group; }
-  .pln-table tfoot { display: table-footer-group; }
+  /* «Итого» — один раз в конце, а не внизу каждой страницы. */
+  .pln-table tfoot { display: table-row-group; }
   .pln-table tr { break-inside: avoid; }
   .pln-sign { break-inside: avoid; }
 }
@@ -443,23 +447,15 @@ const PRODUCTION_PLAN_CSS = `
 .pln-spent { margin-top: 3mm; padding: 2.5mm 3mm; background: #f2efe6; border: 1px solid #cdc7b8; border-radius: 1.5mm; font-size: calc(11.5px * var(--pln-scale, 1)); font-weight: 500; }
 .pln-spent b { font-weight: 800; }
 
-.pln-table { width: 100%; border-collapse: collapse; margin-top: 4mm; }
-.pln-table th, .pln-table td { border: 1px solid #6f6a5c; padding: 2mm 2.2mm; font-size: calc(11.5px * var(--pln-scale, 1)); vertical-align: top; }
-.pln-table th { background: #e6e1d4; font-weight: 800; text-align: left; text-transform: uppercase; letter-spacing: 0.02em; }
-.pln-col-n { width: 9mm; text-align: center; font-weight: 600; }
-.pln-col-name { width: auto; }
-.pln-col-name__text { font-weight: 600; }
-.pln-col-num { width: 31mm; text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pln-col-paid { width: 24mm; text-align: center; font-weight: 700; }
-.pln-col-paid__ask { color: #4b463c; font-weight: 500; }
-.pln-col-fact { width: 20mm; background: #fbfaf5; text-align: center; }
+.pln-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 4mm; }
+.pln-table th, .pln-table td { box-sizing: border-box; border: 1px solid #6f6a5c; padding: 1.5mm 2mm; font-size: calc(12px * var(--pln-scale, 1)); line-height: 1.3; vertical-align: middle; text-align: center; overflow-wrap: break-word; }
+.pln-table th { height: 9mm; padding: 1.5mm 1mm; background: #e6e1d4; font-weight: 800; }
+.pln-table tbody td { height: 11mm; background: #fff; font-weight: 600; }
+.pln-table tfoot td { height: 9mm; background: #e6e1d4; font-weight: 800; }
+.pln-table .pln-col-name { padding: 1.5mm 2.5mm; text-align: left; }
+.pln-table .pln-col-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Пустой квадратик под ручную галочку: работник отмечает им выполненную позицию. */
-.pln-col-fact__box { display: inline-block; width: 5mm; height: 5mm; border: 1px solid #16160f; border-radius: 0.8mm; background: #fff; vertical-align: middle; }
-.pln-col-sku { color: #4b463c; font-weight: 500; font-size: calc(10.5px * var(--pln-scale, 1)); }
-.pln-table tbody tr:nth-child(even) td { background: #faf9f4; }
-.pln-table tbody tr:nth-child(even) td.pln-col-fact { background: #f7f5ee; }
-.pln-table tbody td { height: 12mm; }
-.pln-table tfoot td { background: #e6e1d4; font-weight: 800; font-size: calc(12px * var(--pln-scale, 1)); }
+.pln-col-fact__box { display: block; box-sizing: border-box; width: 5mm; height: 5mm; margin: 0 auto; border: 1px solid #16160f; border-radius: 0.8mm; background: #fff; }
 
 .pln-hint { margin-top: 3mm; font-size: calc(10.5px * var(--pln-scale, 1)); color: #3f3b33; font-weight: 500; }
 .pln-note { margin-top: 2.5mm; padding: 2.5mm 3mm; background: #fdf6e6; border: 1px solid #e2cf9f; border-radius: 1.5mm; font-size: calc(11.5px * var(--pln-scale, 1)); font-weight: 500; }

@@ -403,19 +403,19 @@ export function findSheetHint(
 /** Строка печатного бланка. */
 export interface PlanPrintRow {
   name: string;
-  sku: string | null;
   quantity: number;
-  /** null — неизвестно: печатаем «да / нет», чтобы отметили ручкой. */
-  paid: boolean | null;
 }
 
-/** Печатный бланк плана. Числа листов в нём нет намеренно. */
+/**
+ * Печатный бланк плана. Числа листов в нём нет намеренно, а оплату
+ * отмечают на бумаге ручкой — поэтому её здесь тоже нет.
+ */
 export interface PlanPrint {
-  /** «План ПЛ-3», «КМП-12» или «черновик». */
+  /** «План ПЛ-3» или «Комплектация КМП-12»; пусто у несохранённого плана. */
   source: string;
   planDate: string;
   rows: PlanPrintRow[];
-  /** Из каких листов делать — только названия. */
+  /** Материал (гофролист) — только названия. */
   materials: string[];
   totalQuantity: number;
   comment: string | null;
@@ -433,13 +433,11 @@ export function printFromPlan(
   },
 ): PlanPrint {
   return {
-    source: plan.number ? `План ПЛ-${plan.number}` : "Черновик плана",
+    source: plan.number ? `План ПЛ-${plan.number}` : "",
     planDate: normalizePlanDate(plan.date),
     rows: plan.lines.map((line) => ({
       name: line.name,
-      sku: line.sku || null,
       quantity: line.quantity,
-      paid: isBlankPlanLine(line) ? null : line.paid,
     })),
     materials: uniqueNames(plan.lines.map((line) => line.sheetName)),
     totalQuantity: planTotals(plan.lines).quantity,
@@ -448,7 +446,7 @@ export function printFromPlan(
   };
 }
 
-/** Бланк по комплектации, проведённой без плана: оплата неизвестна. */
+/** Бланк по комплектации, проведённой без плана. */
 export function printFromAssembly(
   assembly: Pick<
     WarehouseAssembly,
@@ -463,9 +461,7 @@ export function printFromAssembly(
     planDate: normalizePlanDate(assembly.date),
     rows: produced.map((item) => ({
       name: item.name,
-      sku: item.sku ?? null,
       quantity: roundQty(item.quantity),
-      paid: null,
     })),
     materials: uniqueNames((assembly.spentItems ?? []).map((i) => i.name)),
     totalQuantity: roundQty(

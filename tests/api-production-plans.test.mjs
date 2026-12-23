@@ -17,7 +17,7 @@ const { PUT, PATCH, DELETE } = await import(
 const assemblyApi = await import(
   "../src/app/api/admin/warehouse/assemblies/[id]/route.ts"
 );
-const { STUB_DB, STUB_MISSING_TABLES, resetStubDb } = await import(
+const { STUB_DB, STUB_FAIL_WRITES, STUB_MISSING_TABLES, resetStubDb } = await import(
   "./stubs/stub-supabase.ts"
 );
 
@@ -198,4 +198,13 @@ test("без таблицы раздел открывается и объясн�
   assert.equal(created.status, 400);
   assert.match(created.body.error, /migration_production_plans\.sql/);
   STUB_MISSING_TABLES.length = 0;
+});
+
+test("отказ базы в правах объясняется по-русски, а не текстом Postgres", async () => {
+  seed();
+  STUB_FAIL_WRITES.push("warehouse_production_plans");
+  const created = await call(POST, "", { lines: [LINE] });
+  STUB_FAIL_WRITES.length = 0;
+  assert.equal(created.status, 400);
+  assert.match(created.body.error, /нет прав доступа.*migration_production_plans\.sql/);
 });
