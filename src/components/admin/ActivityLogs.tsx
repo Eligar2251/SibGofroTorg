@@ -60,6 +60,7 @@ const entityLabels: Record<string, string> = {
   payment: "Платёж",
   receipt: "Поступление",
   assembly: "Комплектация",
+  "production-plan": "План на изготовление",
   product: "Товар",
   transport: "Перевозка",
   delivery: "Доставка",

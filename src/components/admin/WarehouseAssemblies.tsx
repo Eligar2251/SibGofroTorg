@@ -30,9 +30,15 @@ import { type PickerProduct } from "@/components/admin/ProductPicker";
 import { ProductNameInput } from "@/components/admin/ProductNameInput";
 import { ModalPortal } from "@/components/admin/ModalPortal";
 import { ProductionPlanSheet } from "@/components/admin/ProductionPlanSheet";
-import { ProductionPlanEditor } from "@/components/admin/ProductionPlanEditor";
+import { ProductionPlans } from "@/components/admin/ProductionPlans";
 import { useEscapeClose } from "@/hooks/use-escape-close";
-import { buildProductionPlan } from "@/lib/production-plan";
+import {
+  collectSheetHints,
+  printFromAssembly,
+  printFromPlan,
+  type PlanPrint,
+  type ProductionPlanDoc,
+} from "@/lib/production-plan";
 import {
   DEFAULT_ASSEMBLY_SURCHARGE_RUB,
   SELF_ASSEMBLY_SUPPLIER_NAME,
@@ -1650,9 +1656,10 @@ export function WarehouseAssemblies({
   const [actionError, setActionError] = useState<string>("");
   const [successNote, setSuccessNote] = useState<string>("");
   /** Комплектация, по которой печатаем план на изготовление. */
-  const [planDoc, setPlanDoc] = useState<WarehouseAssembly | null>(null);
-  /** План без комплектации — позиции вводятся руками. */
-  const [standalonePlan, setStandalonePlan] = useState(false);
+  const [planPrint, setPlanPrint] = useState<PlanPrint | null>(null);
+  const [plans, setPlans] = useState<ProductionPlanDoc[]>([]);
+  /** Почему планы не читаются или не сохраняются (например, нет таблицы). */
+  const [plansNotice, setPlansNotice] = useState("");
 
   useEffect(() => {
     setDocs(initialAssemblies);
@@ -1684,7 +1691,38 @@ export function WarehouseAssemblies({
     }
   }, [quickOpen, onQuickActionHandled]);
 
+  // Список приходит заново при каждом обновлении журнала: отмена КМП-…
+  // возвращает её план в черновики.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/admin/warehouse/production-plans")
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (cancelled) return;
+        if (r.ok) setPlans(data.plans ?? []);
+        setPlansNotice(
+          r.ok ? (data.notice ?? "") : data.error || "Не удалось загрузить планы"
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setPlansNotice("Нет связи — планы не загружены");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialAssemblies]);
+
   const presets = useMemo(() => extractAssemblyPresets(docs), [docs]);
+  /** Из какого листа делали коробку раньше и сколько с листа выходило. */
+  const sheetHints = useMemo(
+    () => collectSheetHints(plans, extractAssemblyPresets(docs, 500)),
+    [plans, docs]
+  );
+
+  function printAssemblyPlan(doc: WarehouseAssembly) {
+    const plan = plans.find((p) => p.assemblyId === doc.id);
+    setPlanPrint(plan ? printFromPlan(plan) : printFromAssembly(doc));
+  }
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1841,14 +1879,6 @@ export function WarehouseAssemblies({
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"
-            className="admin-btn admin-btn--ghost"
-            onClick={() => setStandalonePlan(true)}
-            title="План на изготовление без комплектации — позиции вводятся вручную"
-          >
-            <Printer size={15} /> План без комплектации
-          </button>
-          <button
-            type="button"
             className={`admin-btn ${
               showCreateForm ? "admin-btn--ghost" : "admin-btn--primary"
             }`}
@@ -1907,6 +1937,16 @@ export function WarehouseAssemblies({
         </div>
       )}
 
+      <ProductionPlans
+        plans={plans}
+        notice={plansNotice}
+        products={products}
+        hints={sheetHints}
+        onPlansChange={setPlans}
+        onPrint={setPlanPrint}
+        onStockChanged={() => router.refresh()}
+      />
+
       {/* Форма создания / проведения */}
       {showCreateForm && (
         <div className="admin-card" style={{ padding: 18 }}>
@@ -1954,21 +1994,11 @@ export function WarehouseAssemblies({
       {/* План на изготовление. Рендерим порталом в <body>: внутри
           .admin-main бланк скрывало бы правило печати, и на бумагу
           ушёл бы интерфейс админки. */}
-      {planDoc && (
+      {planPrint && (
         <ModalPortal>
           <ProductionPlanSheet
-            plan={buildProductionPlan(planDoc)}
-            onDone={() => setPlanDoc(null)}
-          />
-        </ModalPortal>
-      )}
-
-      {/* План без комплектации: позиции и сырьё вводятся руками. */}
-      {standalonePlan && (
-        <ModalPortal>
-          <ProductionPlanEditor
-            products={products}
-            onDone={() => setStandalonePlan(false)}
+            plan={planPrint}
+            onDone={() => setPlanPrint(null)}
           />
         </ModalPortal>
       )}
@@ -2227,7 +2257,7 @@ export function WarehouseAssemblies({
                             <button
                               type="button"
                               className="admin-btn admin-btn--ghost admin-btn--sm"
-                              onClick={() => setPlanDoc(doc)}
+                              onClick={() => printAssemblyPlan(doc)}
                               disabled={busyId === doc.id}
                               title="План на изготовление для работника (печать)"
                             >

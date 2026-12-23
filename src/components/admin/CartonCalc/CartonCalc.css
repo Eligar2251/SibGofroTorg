@@ -253,27 +253,17 @@
   gap: 10px;
 }
 
-.cc-preview__svg {
-  width: 100%;
-  height: auto;
-  max-height: 460px;
-  display: block;
+.cc-preview__frame {
   background: var(--adm-ui-surface-3, #f5f7fa);
   border: 1px solid var(--cc-line);
   border-radius: var(--adm-r-sm, 6px);
+  overflow: hidden;
 }
 
-.cc-preview__sheet {
-  fill: var(--adm-ui-surface, #fff);
-  stroke: var(--adm-ui-border-strong, #cbd5e1);
-  stroke-width: 1;
-}
-
-.cc-preview__label {
-  font-size: 9px;
-  fill: var(--adm-ink-soft, #2e2e2a);
-  font-family: var(--adm-font-body, inherit);
-  pointer-events: none;
+.cc-preview__warn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--adm-rust, #b83a24);
 }
 
 .cc-legend {

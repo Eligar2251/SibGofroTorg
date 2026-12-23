@@ -234,7 +234,8 @@ function betterThan(
   return candidate.used > current.used + 1e-9;
 }
 
-function summarize(
+/** Итоги по готовым заготовкам: сколько легло, сколько площади ушло. */
+export function summarizePlacements(
   placements: Placement[],
   sheetW: number,
   sheetL: number,
@@ -344,7 +345,7 @@ export function nestDies(params: {
     }
   }
 
-  return summarize(bestPlacements, sheetW, sheetL);
+  return summarizePlacements(bestPlacements, sheetW, sheetL);
 }
 
 /** Форма для подбора микса: габарит заготовки и доля в заказе. */
@@ -379,6 +380,29 @@ export interface MixResult extends NestResult {
 }
 
 /**
+ * Сколько листов нужно на заказ при таком составе листа — по самой
+ * «требовательной» форме. Отдельно от подбора: тем же правилом
+ * считается раскладка, которую человек поправил руками.
+ */
+export function mixCoverage(
+  demand: Record<string, number>,
+  perSheet: Record<string, number>,
+): { sheets: number; produced: number; coversDemand: boolean } {
+  let sheets = 0;
+  for (const [id, need] of Object.entries(demand)) {
+    const per = perSheet[id] ?? 0;
+    if (per > 0) sheets = Math.max(sheets, Math.ceil(need / per));
+  }
+  return {
+    sheets,
+    produced: sheets * Object.values(perSheet).reduce((a, b) => a + b, 0),
+    coversDemand: Object.entries(demand).every(
+      ([id, need]) => sheets * (perSheet[id] ?? 0) >= need,
+    ),
+  };
+}
+
+/**
  * Подбор микса: сколько коробок каждой формы класть на один лист.
  *
  * Пропорция берётся из заказа: формы делят лист в той же доле, в какой
@@ -403,7 +427,7 @@ export function optimizeMix(params: {
   const demand: Record<string, number> = {};
   for (const form of active) demand[form.id] = Math.floor(form.demand);
 
-  const empty = summarize([], sheetW, sheetL);
+  const empty = summarizePlacements([], sheetW, sheetL);
   if (!active.length) {
     return {
       ...empty,
@@ -455,7 +479,7 @@ export function optimizeMix(params: {
   let bestPicks: NestDie[] = [];
   // Считаем «лучшим» результатом пустую раскладку и заменяем её первой
   // удачной: так сравнение всегда идёт с числами, а не с null.
-  let bestResult: NestResult = summarize([], sheetW, sheetL);
+  let bestResult: NestResult = summarizePlacements([], sheetW, sheetL);
 
   for (let total = maxTotal; total >= active.length; total -= 1) {
     const picks = picksFor(total);
@@ -513,18 +537,7 @@ export function optimizeMix(params: {
 
   const perSheet: Record<string, number> = { ...bestResult.counts };
 
-  // Сколько листов нужно на заказ: по самой «требовательной» форме.
-  let sheets = 0;
-  for (const form of active) {
-    const per = perSheet[form.id] ?? 0;
-    if (per <= 0) continue;
-    sheets = Math.max(sheets, Math.ceil(demand[form.id] / per));
-  }
-  const produced =
-    sheets * Object.values(perSheet).reduce((a, b) => a + b, 0);
-  const coversDemand = active.every(
-    (form) => sheets * (perSheet[form.id] ?? 0) >= demand[form.id],
-  );
+  const { sheets, produced, coversDemand } = mixCoverage(demand, perSheet);
 
   return {
     ...bestResult,

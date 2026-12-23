@@ -183,7 +183,9 @@ export function ProductNameInput({
               // Enter — оставить написанное и закрыть подсказки.
               e.preventDefault();
               setOpen(false);
-            } else if (e.key === "Escape") {
+            } else if (e.key === "Escape" && open) {
+              // Закрываем только подсказки, а не всё окно под ними.
+              e.preventDefault();
               setOpen(false);
             }
           }}

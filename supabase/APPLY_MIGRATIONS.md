@@ -193,11 +193,18 @@ SELECT
   `42P01: relation "_seed_descriptions" does not exist`.
 
 ## Вариант 1 — Полное развёртывание / обновление всей БД одним файлом
-- **`supabase/FULL_DATABASE_MIGRATION.sql`** — единый консолидированный скрипт (58 таблиц + `die_calc_job_stats`, все RPC, триггеры, RLS и публикации Realtime), который включает `schema.sql` и **все 73 файла `migration_*.sql`** (включая связки карточек `migration_product_links.sql` из прошлого мержа PR #146 и все новые миграции текущей ветки). Полностью идемпотентен: можно запускать как на чистом проекте Supabase, так и поверх рабочей базы.
+- **`supabase/FULL_DATABASE_MIGRATION.sql`** — единый консолидированный скрипт (61 таблица + `die_calc_job_stats`, все RPC, триггеры, RLS и публикации Realtime), который включает `schema.sql` и **все 81 файл `migration_*.sql`** (включая связки карточек `migration_product_links.sql` из прошлого мержа PR #146 и все новые миграции текущей ветки). Полностью идемпотентен: можно запускать как на чистом проекте Supabase, так и поверх рабочей базы.
 
 ## Вариант 2 — Новые отдельные файлы миграций этой ветки (`arena/953bcfd6-sibgofrotorg`)
 1. **`supabase/migration_warehouse_assemblies.sql`** — таблица комплектации номенклатуры `warehouse_assemblies` (`КМП-…` с привязкой к авто-поставке `ПО-…` от «СибГофроТорг»), счётчик `warehouse_assembly`, RLS и Realtime.
 2. **`supabase/migration_local_db_sync_and_emergency_auth.sql`** — таблица аудита синхронизации локальной БД и аварийного входа по файлу `db_sync_runs` (`supabase_to_local`, `local_to_supabase`, `bidirectional`, `emergency_file_login` + фиксация полного пути локального файла `local_file_path`), RLS и Realtime.
+
+## Планы на изготовление (`arena/85ed4112-sibgofrotorg`)
+- **`supabase/migration_production_plans.sql`** — таблица
+  `warehouse_production_plans`: планы `ПЛ-…`, которые составляют отдельно и
+  при желании проводят комплектацией `КМП-…`. Без этой таблицы план можно
+  составить и напечатать, но не сохранить и не провести — раздел скажет об
+  этом сам. Идемпотентна.
 
 ## Калькулятор гофрокартона (`arena/18b92e76-sibgofrotorg`)
 - **`supabase/migration_carton_calc.sql`** — два справочника калькулятора

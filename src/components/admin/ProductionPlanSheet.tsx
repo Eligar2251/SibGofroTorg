@@ -2,12 +2,13 @@
 // FILE: src/components/admin/ProductionPlanSheet.tsx
 // План на изготовление — печатная таблица для цехового работника.
 //
-// Печатается по проведённой комплектации (КМП-…) или без неё:
+// Числа листов в бланке нет намеренно: расход видят только в админке.
+//
+// Печатается по плану (ПЛ-…) или по проведённой комплектации (КМП-…):
 //   • дата плана;
 //   • позиции — что изготовить;
 //   • сколько единиц на изготовление;
-//   • сколько листов потрачено (считается автоматически по комплектации
-//     или по сырью, если комплектации не было);
+//   • оплачено или нет;
 //   • последняя колонка «Выполнено» — пустой квадратик: работник рукой
 //     ставит галочку, когда позиция готова.
 //
@@ -34,7 +35,7 @@ import { SITE_NAME } from "@/lib/seo";
 import {
   formatPlanDate,
   normalizePlanDate,
-  type ProductionPlan,
+  type PlanPrint,
 } from "@/lib/production-plan";
 import {
   DEFAULT_PRODUCTION_PLAN_SETTINGS,
@@ -55,7 +56,7 @@ export function ProductionPlanSheet({
   plan,
   onDone,
 }: {
-  plan: ProductionPlan;
+  plan: PlanPrint;
   onDone?: () => void;
 }) {
   const [printing, setPrinting] = useState(false);
@@ -76,9 +77,7 @@ export function ProductionPlanSheet({
     if (triggered.current) return;
     triggered.current = true;
     const prev = document.title;
-    document.title = plan.assemblyNumber
-      ? `План на изготовление КМП-${plan.assemblyNumber}`
-      : "План на изготовление";
+    document.title = `План на изготовление — ${plan.source}`;
     function onAfter() {
       document.title = prev;
       onDone?.();
@@ -88,7 +87,7 @@ export function ProductionPlanSheet({
       document.title = prev;
       window.removeEventListener("afterprint", onAfter);
     };
-  }, [plan.assemblyNumber, onDone]);
+  }, [plan.source, onDone]);
 
   function doPrint() {
     setPrinting(true);
@@ -98,7 +97,6 @@ export function ProductionPlanSheet({
   const phone = SITE_PHONE;
   const address = SITE_ADDRESS;
   const title = settings.title || DEFAULT_PRODUCTION_PLAN_SETTINGS.title;
-  const isManual = plan.source === "manual";
 
   return (
     <div className="pln-print-root">
@@ -179,7 +177,7 @@ export function ProductionPlanSheet({
                     }))
                   }
                 />
-                <span>Показывать сырьё</span>
+                <span>Показывать, из каких листов делать</span>
               </label>
               <label className="pln-settings__check">
                 <input
@@ -249,33 +247,15 @@ export function ProductionPlanSheet({
               <b>Дата плана:</b> {formatPlanDate(planDate)}
             </div>
             <div>
-              {isManual ? (
-                <>
-                  <b>Источник:</b> без комплектации
-                </>
-              ) : (
-                <>
-                  <b>Комплектация:</b> КМП-{plan.assemblyNumber}
-                  {plan.assemblyDate
-                    ? ` от ${formatPlanDate(plan.assemblyDate)}`
-                    : ""}
-                </>
-              )}
-            </div>
-            <div>
-              <b>Позиций:</b> {plan.rows.length} · <b>листов:</b>{" "}
-              {fmtQty(plan.totalSheets)}
+              <b>{plan.source}</b> · <b>позиций:</b> {plan.rows.length}
             </div>
             {plan.createdBy ? <div>План выдал: {plan.createdBy}</div> : null}
           </div>
         </header>
 
-        {settings.showSpent && plan.spent.length ? (
+        {settings.showSpent && plan.materials.length ? (
           <div className="pln-spent">
-            <b>Сырьё (расходуется по плану):</b>{" "}
-            {plan.spent
-              .map((s) => `${s.name || "—"} — ${fmtQty(s.quantity)} шт.`)
-              .join("; ")}
+            <b>Из каких листов:</b> {plan.materials.join("; ")}
           </div>
         ) : null}
 
@@ -285,18 +265,18 @@ export function ProductionPlanSheet({
               <th className="pln-col-n">№</th>
               <th className="pln-col-name">Наименование (позиция)</th>
               <th className="pln-col-num">Кол-во на изготовление</th>
-              <th className="pln-col-num">Листов потрачено</th>
+              <th className="pln-col-paid">Оплачено</th>
               <th className="pln-col-fact">Выполнено</th>
             </tr>
           </thead>
           <tbody>
-            {plan.rows.map((row) => {
+            {plan.rows.map((row, index) => {
               // Пустая строка бланка: на ней работник пишет от руки,
               // поэтому числа в ней не печатаем.
-              const isBlank = !row.name && !row.quantity && !row.sheetsSpent;
+              const isBlank = !row.name && !row.quantity;
               return (
-                <tr key={row.index}>
-                  <td className="pln-col-n">{isBlank ? "" : row.index}</td>
+                <tr key={index}>
+                  <td className="pln-col-n">{isBlank ? "" : index + 1}</td>
                   <td className="pln-col-name">
                     <span className="pln-col-name__text">{row.name}</span>
                     {row.sku ? (
@@ -306,8 +286,15 @@ export function ProductionPlanSheet({
                   <td className="pln-col-num">
                     {isBlank ? "" : fmtQty(row.quantity)}
                   </td>
-                  <td className="pln-col-num">
-                    {isBlank ? "" : fmtQty(row.sheetsSpent)}
+                  <td className="pln-col-paid">
+                    {/* Оплата неизвестна — обводят нужное ручкой. */}
+                    {row.paid === null ? (
+                      <span className="pln-col-paid__ask">да / нет</span>
+                    ) : row.paid ? (
+                      "Да"
+                    ) : (
+                      "Нет"
+                    )}
                   </td>
                   <td className="pln-col-fact">
                     <span className="pln-col-fact__box" aria-hidden="true" />
@@ -320,7 +307,7 @@ export function ProductionPlanSheet({
                 <td className="pln-col-n">—</td>
                 <td className="pln-col-name">Позиций нет</td>
                 <td className="pln-col-num" />
-                <td className="pln-col-num" />
+                <td className="pln-col-paid" />
                 <td className="pln-col-fact" />
               </tr>
             ) : null}
@@ -330,7 +317,7 @@ export function ProductionPlanSheet({
               <td className="pln-col-n" />
               <td className="pln-col-name">Итого</td>
               <td className="pln-col-num">{fmtQty(plan.totalQuantity)}</td>
-              <td className="pln-col-num">{fmtQty(plan.totalSheets)}</td>
+              <td className="pln-col-paid" />
               <td className="pln-col-fact" />
             </tr>
           </tfoot>
@@ -463,6 +450,8 @@ const PRODUCTION_PLAN_CSS = `
 .pln-col-name { width: auto; }
 .pln-col-name__text { font-weight: 600; }
 .pln-col-num { width: 31mm; text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pln-col-paid { width: 24mm; text-align: center; font-weight: 700; }
+.pln-col-paid__ask { color: #4b463c; font-weight: 500; }
 .pln-col-fact { width: 20mm; background: #fbfaf5; text-align: center; }
 /* Пустой квадратик под ручную галочку: работник отмечает им выполненную позицию. */
 .pln-col-fact__box { display: inline-block; width: 5mm; height: 5mm; border: 1px solid #16160f; border-radius: 0.8mm; background: #fff; vertical-align: middle; }

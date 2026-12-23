@@ -36,6 +36,7 @@ export type EntityType =
   | "admin-user"
   | "cash-collection"
   | "purchase-plan"
+  | "production-plan"
   | "client-request"
   | "wp-intake"
   | "wp-shipment"

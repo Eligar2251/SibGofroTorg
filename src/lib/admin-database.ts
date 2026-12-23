@@ -119,6 +119,7 @@ const TABLE_META: Record<string, TableMeta> = {
   warehouse_supply_plans: { label: "Планы поставок", group: "Склад и продажи" },
   warehouse_purchase_plans: { label: "Планы закупок", group: "Склад и продажи" },
   warehouse_assemblies: { label: "Комплектация номенклатуры", group: "Склад и продажи" },
+  warehouse_production_plans: { label: "Планы на изготовление", group: "Склад и продажи" },
   purchase_payments: { label: "Оплаты закупок", group: "Склад и продажи" },
   transports: { label: "Перевозки", group: "Склад и продажи" },
   deliveries: { label: "Доставки", group: "Склад и продажи" },
