@@ -90,6 +90,7 @@ const ORDERED_MIGRATIONS = [
 
   // 6a. Калькулятор гофрокартона (марки, штанцформы, форматы листа)
   "migration_carton_calc.sql",
+  "migration_eps_dies.sql",
 
   // 7. Управленческий учёт аренды
   "migration_rent_accounting.sql",
@@ -346,9 +347,10 @@ chunks.push(`-- ================================================================
 --
 -- Включает абсолютно ВСЕ миграции проекта (schema.sql + все ${ORDERED_MIGRATIONS.length} файла
 -- migration_*.sql, включая прошлые и текущие пул-реквесты/мержи):
---   • 61 таблица проекта (каталог, связки карточек product_link_groups,
+--   • 62 таблицы проекта (каталог, связки карточек product_link_groups,
 --     заказы, склад, поставки, КМП-комплектации warehouse_assemblies,
 --     планы на изготовление warehouse_production_plans,
+--     штанцформы из файлов EPS eps_dies,
 --     перевозки, банк, касса, зарплаты, табели, штанцформы, аренда,
 --     макулатура, журнал синхронизации локальной БД db_sync_runs и др.)
 --   • Все представления с security_invoker = true (die_calc_job_stats), индексы и GIN-индексы

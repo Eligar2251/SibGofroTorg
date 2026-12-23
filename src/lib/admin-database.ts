@@ -129,6 +129,7 @@ const TABLE_META: Record<string, TableMeta> = {
   cash_collections: { label: "Сдачи кассы", group: "Деньги" },
   salaries: { label: "Зарплаты и выплаты", group: "Деньги" },
   employees: { label: "Сотрудники", group: "Деньги" },
+  eps_dies: { label: "Штанцы из EPS", group: "Служебные" },
   doc_counters: { label: "Счётчики документов", group: "Служебные" },
   duty_schedule_state: { label: "Табели охраны", group: "Служебные" },
   duty_schedule_revisions: {
