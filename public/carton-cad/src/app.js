@@ -105,7 +105,7 @@ function leftHtml() {
     } else h += field('Толщина картона, мм', 'd', c.d) + '</div>' + sizeHtml(c);
     h += '</section>';
   }
-  return h + `<section><details data-d="ref"><summary>Справочник FEFCO</summary>${GROUPS.map(([a, b]) => kv(a + '××', b)).join('')}<p>Готовые шаблоны: 0201, 0300, 0427, 0470.</p></details></section>`;
+  return h + siteSectionHtml() + `<section><details data-d="ref"><summary>Справочник FEFCO</summary>${GROUPS.map(([a, b]) => kv(a + '××', b)).join('')}<p>Готовые шаблоны: 0201, 0300, 0427, 0470.</p></details></section>`;
 }
 
 function rightHtml() {
@@ -114,7 +114,7 @@ function rightHtml() {
     const L = S.items.filter(i => sheet.sel.has(i.id)), used = S.items.reduce((s, i) => s + data(S.designs.find(d => d.id === i.did).ents).an.area, 0);
     let h = `<section><h2>Раскладка</h2>${kv('Заготовок', S.items.length)}${kv('Площадь листа', fmt(S.sheet.w * S.sheet.h / 1e6) + ' м²')}${sheet.bad.size ? `<p class="warn">Проверь раскладку: ${sheet.bad.size} шт. — ${[...new Set(sheet.bad.values())].join(', ')}.</p>` : S.items.length ? kv('Использовано', fmt(used / (S.sheet.w * S.sheet.h) * 100) + '%') + '<p class="ok">Пересечений нет, всё в пределах полей.</p>' : '<p>Нажми «На лист» у заготовки слева.</p>'}</section>`;
     if (L.length === 1) { const i = L[0], d = sheet.dim(i); h += `<section><h2>${esc(sheet.api.info(i.did).name)}</h2><div class="grid">${field('X, мм', 'i.x', i.x)}${field('Y, мм', 'i.y', i.y)}</div>${kv('Габарит', `${fmt(d.w)} × ${fmt(d.h)}`)}${kv('Поворот', i.r * 90 + '°')}</section>`; }
-    return h + `<section><h2>Управление</h2><div class="keys"><b>R</b><span>повернуть на 90°</span><b>Shift+клик</b><span>выбрать несколько</span><b>Стрелки</b><span>сдвиг 1 мм, с Shift 10 мм</span><b>Alt</b><span>тянуть без привязки</span><b>Ctrl+D</b><span>дублировать</span></div></section>`;
+    return sitePriceHtml() + h + `<section><h2>Управление</h2><div class="keys"><b>R</b><span>повернуть на 90°</span><b>Shift+клик</b><span>выбрать несколько</span><b>Стрелки</b><span>сдвиг 1 мм, с Shift 10 мм</span><b>Alt</b><span>тянуть без привязки</span><b>Ctrl+D</b><span>дублировать</span></div></section>`;
   }
   const L = draft.chosen(), lines = L.filter(e => e.k !== 'm');
   if (L.length) {
@@ -172,6 +172,11 @@ function onChange(el) {
   const k = el.dataset.key; if (!k || k === 'exact') return;
   const c = cur(), n = parseFloat(String(el.value).replace(',', '.')), ok = Number.isFinite(n);
   if (k === 'newStyle') { newStyle = el.value; return; }
+  if (k === 'siteQuery') { site.query = el.value; render(); return; }
+  if (k === 'siteProdQuery') { site.prodQuery = el.value; render(); return; }
+  if (k === 'siteFefco') { site.fefco = el.value; return; }
+  if (k === 'siteWork') { site.work = el.value; render(); return; }
+  if (k === 'siteFormat') { siteApplyFormat(el.value); render(); return; }
   if (k === 'type') { draft.type = el.value; return; }
   if (k === 'grid') { draft.grid = n; return; }
   if (k === 'snap') { draft.snapOn = el.checked; return; }
@@ -266,7 +271,11 @@ const ACT = {
     for (const i of S.items.filter(q => sheet.sel.has(q.id))) { const { out, ...n } = sheet.place(i.did, i.r); add.push(n); S = { ...S, items: [...S.items, n] }; }
     const items = S.items; S = old; if (add.length) { sheet.sel = new Set(add.map(i => i.id)); commit({ items }); }
   },
-  type: id => draft.apply(e => e.k === 'm' ? e : { ...e, t: id })
+  type: id => draft.apply(e => e.k === 'm' ? e : { ...e, t: id }),
+  siteReload: () => loadSiteData(true),
+  siteOpen: id => siteOpenDie(id, false).catch(e => say(e.message)),
+  sitePlace: id => siteOpenDie(id, true).catch(e => say(e.message)),
+  siteSave: () => siteSave().catch(e => say('Сохранение на сайт не удалось: ' + e.message))
 };
 function addDesign(d) { draft.sel.clear(); commit({ designs: [...S.designs, d], cur: d.id }); refit(); }
 
@@ -331,6 +340,243 @@ async function openProject(f) {
   } catch { say('Это не файл проекта CartonLab или он повреждён'); }
 }
 for (const [id, fn] of [['eps', importEps], ['open', openProject]]) $(id).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) fn(f); });
+
+// ── Сайт внутри CAD: штанцы, листы картона, цены и сохранение ──
+// Всё перечисленное живёт прямо в редакторе (панель «Сайт» слева и цена
+// в панели справа): сохранённые штанцы сайта открываются чертежом и
+// кладутся на лист, лист картона выбирается из базы сайта с ценой,
+// текущий чертёж сохраняется обратно в базу. Данные — теми же API
+// админки (same-origin, кука сессии); вне админки панель покажет ошибку,
+// сам CAD при этом работает как раньше.
+const site = { dies: [], formats: [], products: [], loaded: false, loading: false, error: '', query: '', prodQuery: '', fefco: '', work: '', productIds: new Set(), formatId: '' };
+const siteParams = new URLSearchParams(location.search);
+
+async function siteFetch(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', ...opts });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((body && body.error) || `Сайт ответил ${r.status}`);
+  return body || {};
+}
+function siteFormat() { return site.formats.find(f => f.id === site.formatId) || null; }
+function siteWorkOf(design = cur()) {
+  const w = design?.siteWork;
+  if (Number.isFinite(w) && w > 0) return w;
+  const n = parseFloat(String(site.work).replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function siteApplyFormat(id) {
+  site.formatId = id;
+  const f = siteFormat();
+  if (!f) return;
+  commit({ sheet: { ...S.sheet, w: f.w, h: f.l } });
+  sheet.v.fit({ x: 0, y: 0, ...S.sheet });
+}
+// Путь чертежа базы (M/L/C/Z, мм в размерах файла) → ломаная CAD.
+function flatPath(d) {
+  const out = []; let x = 0, y = 0;
+  for (const [, cmd, text] of String(d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
+    const n = text.trim() ? text.trim().split(/\s+/).map(Number) : [];
+    if (cmd === 'Z') { if (out[0] !== x || out[1] !== y) out.push(out[0], out[1]); }
+    else if (cmd === 'C') {
+      const [x1, y1, x2, y2, x3, y3] = n;
+      for (let i = 1; i <= 16; i++) {
+        const t = i / 16, u = 1 - t;
+        out.push(u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+                 u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
+      }
+      x = x3; y = y3;
+    } else { [x, y] = n; out.push(x, y); }
+  }
+  return out;
+}
+function drawingToEnts(drawing, scale = 1) {
+  const ents = [];
+  (drawing.lines || []).forEach((line, li) => {
+    const role = drawing.styles?.[line.s]?.role || 'skip';
+    if (role === 'skip') return;
+    const t = role === 'crease' ? 'crease' : 'cut';
+    const pts = flatPath(line.d).map(v => v * scale);
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      const p = [pts[i], pts[i + 1], pts[i + 2], pts[i + 3]];
+      if (Math.hypot(p[2] - p[0], p[3] - p[1]) < 1e-9) continue;
+      ents.push({ id: uid(), k: 'l', t, p });
+    }
+  });
+  return ents;
+}
+// Сущности CAD → чертёж базы сайта (guide и метки не переносятся).
+function entsToDrawing(ents) {
+  const styles = [], idx = {}, lines = [];
+  const roleStyle = {
+    cut: { color: '#e23b3b', spot: '', width: 0.25, dash: [], fill: false, role: 'cut' },
+    crease: { color: '#2674d9', spot: '', width: 0.25, dash: [3, 1.8], fill: false, role: 'crease' },
+  };
+  for (const e of ents) {
+    if (e.k === 'm' || e.t === 'guide') continue;
+    const role = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
+    if (!role) continue;
+    let s = idx[role];
+    if (s === undefined) { s = styles.length; idx[role] = s; styles.push({ ...roleStyle[role] }); }
+    const p = e.p;
+    lines.push({ s, d: e.k === 'c' ? `M${rnd(p[0])} ${rnd(p[1])} C${p.slice(2, 8).map(rnd).join(' ')}` : `M${rnd(p[0])} ${rnd(p[1])} L${rnd(p[2])} ${rnd(p[3])}` });
+  }
+  return { version: 1, styles, lines };
+}
+async function loadSiteData(force) {
+  if (site.loading) return;
+  site.loading = true;
+  try {
+    const [diesBody, calcBody] = await Promise.all([siteFetch('/api/admin/eps-dies'), siteFetch('/api/admin/carton-calc')]);
+    site.dies = diesBody.dies || [];
+    site.formats = calcBody.database?.formats || [];
+    if (!site.formats.some(f => f.id === site.formatId)) site.formatId = site.formats[0]?.id || '';
+    try { const pb = await siteFetch('/api/admin/products?limit=5000'); site.products = pb.products || []; } catch { site.products = []; }
+    site.loaded = true; site.error = '';
+    const productId = siteParams.get('product');
+    if (productId && !force) {
+      const own = site.dies.find(d => (d.summary?.productIds || []).includes(productId));
+      if (own) await siteOpenDie(own.id, true);
+    }
+    const dieId = siteParams.get('die');
+    if (dieId && !force) await siteOpenDie(dieId, siteParams.get('mode') === 'sheet').catch(e => say(e.message));
+  } catch (e) {
+    site.error = 'Не удалось загрузить базу сайта: ' + (e.message || 'ошибка') + '. Откройте CAD из админки под своей учётной записью.';
+  } finally { site.loading = false; render(); }
+}
+async function siteOpenDie(id, toSheet) {
+  if (!site.loaded) await loadSiteData();
+  const body = await siteFetch(`/api/admin/eps-dies/${id}`);
+  const die = body.die;
+  const ents = drawingToEnts(die.drawing, Number(die.scale) || 1);
+  if (!ents.length) throw new Error('У этого штанца нет линий реза и биговки');
+  let design = S.designs.find(d => d.siteDieId === die.id);
+  if (!design) {
+    design = { id: uid(), name: die.name.slice(0, 60), ents, d: 3, P: null, R: null, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
+    addDesign(design);
+  } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
+  site.fefco = die.summary?.fefco || '';
+  site.work = die.summary?.work ? String(die.summary.work) : '';
+  site.productIds = new Set(die.summary?.productIds || []);
+  if (toSheet) {
+    if (data(design.ents).box.empty) throw new Error('У штанца пустой контур — на лист класть нечего');
+    const { out, ...item } = sheet.place(design.id);
+    sheet.sel = new Set([item.id]);
+    commit({ items: [...S.items, item] });
+    setMode('sheet');
+    if (out) say('Свободного места по габаритам нет — заготовка положена рядом с листом');
+  } else { setMode('draft'); refit(); }
+  say(`Штанц с сайта: ${die.name}`);
+}
+// После сохранения на сайте: товары есть — пишем реестр FEFCO (PUT сам
+// выгружает штанцформы в калькулятор), товаров нет — штанцформу в калькулятор.
+async function siteSyncAssignment(die) {
+  const fefco = die.summary?.fefco || '', ids = die.summary?.productIds || [];
+  const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (ids.length) {
+    const { registry } = await siteFetch('/api/admin/box-die-registry');
+    const entries = (registry.entries || []).map(e => ({ ...e }));
+    for (const pid of ids) {
+      const p = site.products.find(x => x.id === pid);
+      const ix = entries.findIndex(e => e.target === 'product' && e.targetId === pid);
+      const ex = ix >= 0 ? entries[ix] : null;
+      const marker = `Развёртка: ${die.name}`;
+      const note = !ex?.note ? marker : ex.note.includes(marker) ? ex.note : `${ex.note} · ${marker}`.slice(0, 200);
+      const entry = { id: ex?.id || uid(), target: 'product', targetId: pid, title: p?.name || ex?.title || die.name, lengthMm: ex?.lengthMm || 0, widthMm: ex?.widthMm || 0, heightMm: ex?.heightMm || 0, fefco: fefco || ex?.fefco || '', dieA: Math.round(die.w), dieB: Math.round(die.h), note };
+      if (ix >= 0) entries[ix] = entry; else entries.push(entry);
+    }
+    await siteFetch('/api/admin/box-die-registry', json('PUT', { registry: { version: 1, entries } }));
+    try {
+      const calc = await siteFetch('/api/admin/carton-calc');
+      const db = calc.database, kept = (db.dies || []).filter(d => d.id !== `cad-${die.id}`);
+      if (kept.length !== (db.dies || []).length) await siteFetch('/api/admin/carton-calc', json('PUT', { database: { ...db, dies: kept } }));
+    } catch { /* дублирование в калькуляторе не критично */ }
+    return;
+  }
+  try {
+    const { registry } = await siteFetch('/api/admin/box-die-registry');
+    const marker = `Развёртка: ${die.name}`;
+    const kept = (registry.entries || []).filter(e => !(e.target === 'product' && String(e.note || '').includes(marker)));
+    if (kept.length !== (registry.entries || []).length) await siteFetch('/api/admin/box-die-registry', json('PUT', { registry: { ...registry, entries: kept } }));
+  } catch { /* реестр догонит следующее сохранение */ }
+  const calc = await siteFetch('/api/admin/carton-calc');
+  const db = calc.database || { dies: [], formats: [] };
+  const cartonDie = { id: `cad-${die.id}`, name: (fefco ? `FEFCO ${fefco} · ` : '') + die.name, a: Math.round(die.w), b: Math.round(die.h), note: [`Развёртка ${Math.round(die.w)}×${Math.round(die.h)} мм`, fefco ? `FEFCO ${fefco}` : '', `eps:${die.id}`].filter(Boolean).join(' · ').slice(0, 240), ...(fefco ? { fefco } : {}), epsDieId: die.id };
+  const dies = [...(db.dies || []).filter(d => d.id !== cartonDie.id), cartonDie];
+  await siteFetch('/api/admin/carton-calc', json('PUT', { database: { ...db, dies } }));
+}
+async function siteSave() {
+  const c = cur();
+  if (!c) return;
+  const drawing = entsToDrawing(c.ents);
+  if (!drawing.lines.some(l => drawing.styles[l.s].role === 'cut')) { say('В чертеже нет линий реза — сохранять на сайт нечего'); return; }
+  const fefco = String(site.fefco || c.siteFefco || c.P?.style || '').trim().slice(0, 24);
+  const work = parseFloat(String(site.work).replace(',', '.')) || 0;
+  const body = { name: c.name, fileName: (c.name || 'cad').replace(/[\\/:*?"<>|]+/g, '_') + '.cad', scale: 1, drawing, productIds: [...site.productIds], work, fefco };
+  const id = c.siteDieId || null;
+  const resp = await siteFetch(id ? `/api/admin/eps-dies/${id}` : '/api/admin/eps-dies', { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const die = resp.die;
+  patchCur({ siteDieId: die.id, siteWork: work, siteFefco: fefco });
+  try { await siteSyncAssignment(die); }
+  catch (e) { say(`Штанц сохранён, но до реестра и калькулятора не доведён: ${e.message}`); await loadSiteData(true); return; }
+  await loadSiteData(true);
+  say(`Сохранено на сайт: ${die.name}, ${fmt(die.w)}×${fmt(die.h)} мм`);
+}
+function siteSectionHtml() {
+  let h = `<section><h2>Сайт СибГофроТорг</h2>`;
+  if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
+  if (!site.loaded) return h + `<p>Загружаю штанцы и листы с сайта…</p></section>`;
+  const q = site.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = site.dies.filter(d => {
+    const text = `${d.name} ${d.summary?.fefco || ''} ${d.w}×${d.h} ${(d.summary?.productIds || []).map(pid => site.products.find(p => p.id === pid)?.name || '').join(' ')}`.toLowerCase();
+    return q.every(w => text.includes(w));
+  });
+  h += `<label class="f">Найти штанц с сайта<input type="text" data-key="siteQuery" value="${esc(site.query)}" placeholder="название, FEFCO, размер"></label><div class="list" style="margin-top:8px">`;
+  h += found.slice(0, 25).map(d => `<div class="item"><button data-act="siteOpen" data-id="${d.id}">${esc(d.name)}<small>${fmt(d.w)} × ${fmt(d.h)} мм${d.summary?.fefco ? ` · FEFCO ${esc(d.summary.fefco)}` : ''}${d.summary?.productIds?.length ? ` · товаров: ${d.summary.productIds.length}` : ''}</small></button><button data-act="sitePlace" data-id="${d.id}" title="Открыть и положить на лист">На лист</button></div>`).join('');
+  h += `</div>`;
+  if (!found.length) h += `<p>Штанцев не найдено — сохрани текущий чертёж на сайт кнопкой ниже.</p>`;
+  const f = siteFormat();
+  h += `<label class="f" style="margin-top:10px">Лист картона<select data-key="siteFormat">`;
+  h += site.formats.map(x => `<option value="${x.id}" ${x.id === site.formatId ? 'selected' : ''}>${esc(x.name)}${x.boardName ? ' · ' + esc(x.boardName) : ''} — ${fmt(x.w)}×${fmt(x.l)}${x.price ? ', ' + fmt(x.price) + ' ₽' : ', цена не задана'}</option>`).join('') || '<option value="">Листов в базе нет</option>';
+  h += `</select></label>`;
+  if (f && f.price > 0 && f.w > 0 && f.l > 0) h += `<p>${fmt(f.price / ((f.w * f.l) / 1e6))} ₽/м²</p>`;
+  h += `<div class="grid" style="margin-top:10px"><label class="f">FEFCO для сохранения<input type="text" data-key="siteFefco" maxlength="24" value="${esc(site.fefco || cur()?.siteFefco || cur()?.P?.style || '')}" placeholder="0427"></label>${field('Работа за коробку, ₽', 'siteWork', site.work)}</div>`;
+  if (site.products.length) {
+    const pq = site.prodQuery.toLowerCase();
+    const prods = site.products.filter(p => !pq || p.name.toLowerCase().includes(pq)).slice(0, 8);
+    h += `<label class="f" style="margin-top:10px">Товары для этой развёртки<input type="text" data-key="siteProdQuery" value="${esc(site.prodQuery)}" placeholder="найти товар"></label><div class="siteprods">`;
+    h += prods.map(p => `<label><input type="checkbox" data-site-prod="${p.id}" ${site.productIds.has(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('') || '<p>Товары не найдены</p>';
+    h += `</div>`;
+  }
+  h += `<div class="row">${act('siteSave', 'Сохранить на сайт')}</div><p>Текущий чертёж уйдёт в базу штанцев; с товарами — ещё и в реестр FEFCO и калькулятор картона.</p></section>`;
+  return h;
+}
+function sitePriceHtml() {
+  let h = `<section><h2>Цена с сайта</h2>`;
+  if (site.error) return h + `<p class="warn">${esc(site.error)}</p></section>`;
+  if (!site.loaded) return h + `<p>Загружаю листы с сайта…</p></section>`;
+  const f = siteFormat();
+  if (!f) return h + `<p>Выбери лист картона в панели «Сайт» слева.</p></section>`;
+  const c = cur(), b = c ? data(c.ents).box : null;
+  let capacity = 0;
+  try { if (b && !b.empty) capacity = pack(b.w, b.h, S.sheet).length; } catch { capacity = 0; }
+  h += kv('Лист', `${esc(f.name)}${f.boardName ? ' · ' + esc(f.boardName) : ''}`);
+  h += kv('Цена листа', f.price > 0 ? fmt(f.price) + ' ₽' : 'не задана');
+  if (S.items.length) h += kv('Размещено заготовок', S.items.length);
+  if (capacity) h += kv('Помещается на лист', capacity + ' шт.');
+  if (f.price > 0 && capacity) {
+    const material = f.price / capacity, work = siteWorkOf(c);
+    h += kv('Картон за заготовку', fmt(material) + ' ₽') + kv('Работа', fmt(work) + ' ₽') + kv('Итого за коробку', fmt(material + work) + ' ₽');
+  } else if (f.price > 0 && !capacity) h += `<p>Заготовка не помещается на выбранный лист по габаритам.</p>`;
+  else h += `<p>Укажи цену листа в базе сайта — здесь появится цена коробки.</p>`;
+  return h + `</section>`;
+}
+document.addEventListener('change', e => {
+  const p = e.target.closest?.('[data-site-prod]');
+  if (!p) return;
+  if (p.checked) site.productIds.add(p.dataset.siteProd); else site.productIds.delete(p.dataset.siteProd);
+});
+if (siteParams.get('mode') === 'sheet') mode = 'sheet';
+loadSiteData();
 
 // ── Мост с сайтом СибГофроТорг (добавлен при интеграции, логику CAD не меняет) ──
 // Родительская страница админки встраивает CAD в iframe того же origin и шлёт:

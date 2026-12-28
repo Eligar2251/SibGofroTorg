@@ -1,8 +1,8 @@
 // =========================================================
 // FILE: src/app/[adminPath]/box-die-registry/page.tsx
-// Старый адрес «Штанцформы коробок». Раздел объединён в
-// «Штанцы и CAD» (/{adminPath}/cad?tab=registry) — адрес сохранён
-// для закладок и ведёт редиректом во вкладку реестра/FEFCO.
+// Старый адрес «Штанцформы коробок». Раздел объединён в «Штанцы и CAD»:
+// реестр FEFCO ведётся при сохранении из самого CAD — адрес
+// сохранён для закладок и ведёт редиректом в CAD.
 // =========================================================
 
 import { notFound, redirect } from "next/navigation";
@@ -28,5 +28,5 @@ export default async function AdminBoxDieRegistryPage({
     notFound();
   }
 
-  redirect(`/${adminPath}/cad?tab=registry`);
+  redirect(`/${adminPath}/cad`);
 }

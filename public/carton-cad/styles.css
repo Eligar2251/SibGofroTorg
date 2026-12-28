@@ -87,3 +87,8 @@ canvas:focus-visible { outline: none; }
 }
 @media (max-width: 860px) { [data-mode=draft].split .p3d { display: none; } }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+/* Панель сайта внутри CAD */
+.siteprods{display:grid;gap:6px;margin-top:8px;max-height:190px;overflow:auto}
+.siteprods label{display:flex;gap:8px;align-items:flex-start;Linden:pointer;font-size:13px;color:var(--ink)}
+.siteprods input{margin-top:2px;flex:none}

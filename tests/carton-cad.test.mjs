@@ -7,7 +7,7 @@
 //   • габарит, FEFCO из шаблона/названия, штанцформа калькулятора;
 //   • запись в реестр «товар → FEFCO + габарит»;
 //   • файлы CAD в public/carton-cad — тёмная тема и мост postMessage;
-//   • старые адреса разделов редиректят в хаб.
+//   • старые адреса разделов редиректят в CAD; штанцы/листы/цены/сохранение — внутри редактора.
 //
 // Запуск: npm run test:cad-hub
 // =========================================================
@@ -199,31 +199,42 @@ test("мост postMessage: сайт берёт и загружает чертё
   }
 });
 
-test("старые адреса разделов редиректят в объединённый хаб", () => {
-  const cases = [
-    ["src/app/[adminPath]/eps-dies/page.tsx", "tab=eps"],
-    ["src/app/[adminPath]/eps-layout/page.tsx", "tab=layout"],
-    ["src/app/[adminPath]/carton-calc/page.tsx", "tab=calc"],
-    ["src/app/[adminPath]/box-die-registry/page.tsx", "tab=registry"],
-  ];
-  for (const [rel, tab] of cases) {
+test("старые адреса разделов редиректят в CAD (вкладок больше нет)", () => {
+  for (const rel of [
+    "src/app/[adminPath]/eps-dies/page.tsx",
+    "src/app/[adminPath]/eps-layout/page.tsx",
+    "src/app/[adminPath]/carton-calc/page.tsx",
+    "src/app/[adminPath]/box-die-registry/page.tsx",
+  ]) {
     const src = read(rel);
     assert.ok(src.includes("redirect("), `${rel}: нужен redirect`);
-    assert.ok(src.includes(`/cad?`), `${rel}: редирект в /cad`);
-    assert.ok(src.includes(tab), `${rel}: вкладка ${tab}`);
+    assert.ok(src.includes("/cad"), `${rel}: редирект в /cad`);
+    assert.ok(!src.includes("tab="), `${rel}: без вкладок`);
   }
   const layout = read("src/app/[adminPath]/eps-layout/page.tsx");
   assert.match(layout, /product=/, "раскладка прокидывает ?product=");
+  assert.match(layout, /mode=sheet/, "раскладка открывает CAD в режиме листа");
 });
 
-test("хаб «Штанцы и CAD» собран из существующих клиентов", () => {
-  const hub = read("src/components/admin/carton-cad/CadHubClient.tsx");
-  for (const marker of ["CartonCadPanel", "EpsDiesClient", "EpsLayoutClient", "CartonCalcClient", "BoxDieRegistryClient"]) {
-    assert.ok(hub.includes(marker), `в хабе нет ${marker}`);
-  }
-  assert.match(hub, /cad-dies|Штанцы и CAD/);
+test("раздел «Штанцы и CAD» — только сам CAD, всё внутри редактора", () => {
+  const page = read("src/app/[adminPath]/cad/page.tsx");
+  assert.match(page, /<CartonCadPanel \/>/, "страница рендерит только CAD");
+  assert.ok(!page.includes("CadHubClient"), "хаба с вкладками больше нет");
+  assert.ok(!existsSync(join(ROOT, "src/components/admin/carton-cad/CadHubClient.tsx")), "CadHubClient удалён");
   const panel = read("src/components/admin/carton-cad/CartonCadPanel.tsx");
   assert.match(panel, /\/carton-cad\/index\.html/, "CAD встраивается iframe");
-  assert.match(panel, /syncDieAssignment/, "сохранение доводится до реестра/калькулятора");
-  assert.match(panel, /gridLayout/, "предварительный расчёт цены по листу");
+  // Штанцы, листы, товары, цены и сохранение — внутри самого CAD:
+  const app = read("public/carton-cad/src/app.js");
+  for (const marker of [
+    "function siteSectionHtml",
+    "function sitePriceHtml",
+    "function siteSave",
+    "/api/admin/eps-dies",
+    "/api/admin/carton-calc",
+    "/api/admin/box-die-registry",
+    "/api/admin/products",
+    "Сохранить на сайт",
+  ]) {
+    assert.ok(app.includes(marker), `в CAD нет: ${marker}`);
+  }
 });
