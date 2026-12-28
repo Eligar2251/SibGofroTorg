@@ -69,6 +69,8 @@ import {
 } from "@/lib/privacy";
 import { invalidateSiteSettingsCache } from "@/hooks/use-site-settings";
 import {
+  HOME_SALE_TITLE_DEFAULT,
+  HOME_SALE_TITLE_SETTING_KEY,
   SITE_PHONE,
   SITE_ADDRESS,
   SITE_EMAIL,
@@ -91,6 +93,11 @@ const contactFields = [
   { key: "phone", label: "Телефон отдела продаж (шапка, футер, контакты)", type: "text" },
   { key: "address", label: "Адрес (шапка, футер, контакты, самовывоз в заказе)", type: "text" },
   { key: "email", label: "Email", type: "email" },
+  {
+    key: HOME_SALE_TITLE_SETTING_KEY,
+    label: "Заголовок распродажи на главной (секция перед «Популярными товарами»)",
+    type: "text",
+  },
   {
     key: "working_hours",
     label: "Режим работы (везде на сайте: «8:30–17:00» или «Пн–Пт 8:30–17:00»)",
@@ -208,6 +215,7 @@ export function SettingsForm({ settings, adminPath, ownerMode = false }: Setting
       delivery_price: "800",
       free_delivery_threshold: "30000",
       registration_contact_field: "phone",
+      [HOME_SALE_TITLE_SETTING_KEY]: HOME_SALE_TITLE_DEFAULT,
       messenger_banner_enabled: "true",
       messenger_banner_text: "Мы есть в мессенджерах",
       messenger_banner_color: "#1b2b4b",

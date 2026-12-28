@@ -8,6 +8,17 @@ export const SITE_PHONE = "+7 (913) 915-81-46";
 
 export const SITE_PHONE_HREF = `tel:${SITE_PHONE.replace(/[^\d+]/g, "")}`;
 
+/** Ключ настройки заголовка секции распродажи на главной (админка «Настройки»). */
+export const HOME_SALE_TITLE_SETTING_KEY = "home_sale_title";
+/** Заголовок распродажи по умолчанию, если настройка не задана. */
+export const HOME_SALE_TITLE_DEFAULT = "Распродажа остатков";
+
+/** Итоговый заголовок распродажи на главной: настройка или дефолт. */
+export function resolveHomeSaleTitle(raw: string | null | undefined): string {
+  const t = String(raw || "").trim().slice(0, 120);
+  return t || HOME_SALE_TITLE_DEFAULT;
+}
+
 export const SITE_HOURS_WEEKDAY =
   process.env.NEXT_PUBLIC_COMPANY_HOURS_WEEKDAY || "8:30–17:00";
 
