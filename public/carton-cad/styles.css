@@ -93,3 +93,8 @@ canvas:focus-visible { outline: none; }
 .siteprods label{display:flex;gap:8px;align-items:flex-start;Linden:pointer;font-size:13px;color:var(--ink)}
 .siteprods input{margin-top:2px;flex:none}
 .sitefefco{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+
+/* Раскрывающиеся списки панели сайта: штанцы, картон, товары */
+.siteblock{margin-top:8px}
+details[data-d="siteDies"],details[data-d="siteSheets"],details[data-d="siteProducts"]{margin-top:10px}
+details[data-d="siteDies"] summary,details[data-d="siteSheets"] summary,details[data-d="siteProducts"] summary{color:var(--ink)}

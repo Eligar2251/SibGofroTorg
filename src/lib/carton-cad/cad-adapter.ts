@@ -21,7 +21,6 @@ import {
   type BoxDieRegistry,
 } from "../box-die-registry";
 import { roleOf, type DieDrawing, type DieStyle, type LineRole } from "../eps-die/die-types";
-import { flattenLine } from "../eps-die/die-geometry";
 
 /** Одна сущность чертежа CartonLab (см. public/carton-cad/src/geom.js). */
 export interface CadEnt {
@@ -92,13 +91,32 @@ export function drawingToCadEnts(drawing: DieDrawing): CadEnt[] {
     if (role === "skip") return;
     // У CAD нет перфорации — она уходит в рез (пунктир CAD не рисует).
     const t: CadEnt["t"] = role === "crease" ? "crease" : "cut";
-    const pts = flattenLine(line.d);
-    for (let i = 0; i + 3 < pts.length; i += 2) {
-      const p = [pts[i], pts[i + 1], pts[i + 2], pts[i + 3]];
-      if (Math.hypot(p[2] - p[0], p[3] - p[1]) < 1e-9) continue;
-      ents.push({ id: `cad-${li}-${i / 2}`, k: "l", t, p });
+    // Парсинг как в CAD (parseEps): кривые остаются кривыми Безье,
+    // подпути не соединяются отрезком между собой.
+    let cur: [number, number] | null = null;
+    let start: [number, number] | null = null;
+    let seq = 0;
+    const seg = (k: "l" | "c", p: number[]) => {
+      if (k === "c" || Math.hypot(p[2] - p[0], p[3] - p[1]) > 1e-4) {
+        ents.push({ id: `cad-${li}-${seq++}`, k, t, p });
+      }
+    };
+    for (const m of String(line.d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
+      const cmd = m[1];
+      const n = m[2].trim() ? m[2].trim().split(/\s+/).map(Number) : [];
+      if (cmd === "M" && n.length >= 2) { cur = start = [n[0], n[1]]; }
+      else if (cmd === "L" && cur && n.length >= 2) { seg("l", [...cur, n[0], n[1]]); cur = [n[0], n[1]]; }
+      else if (cmd === "C" && cur && n.length >= 6) { seg("c", [...cur, ...n.slice(0, 6)]); cur = [n[4], n[5]]; }
+      else if (cmd === "Z" && cur && start) { seg("l", [...cur, ...start]); cur = start; }
     }
   });
+  // Начало координат — в левом верхнем углу габарита, как в CAD при импорте EPS.
+  const box = cadSolidBox(ents);
+  if (!box.empty && (box.x !== 0 || box.y !== 0)) {
+    for (const e of ents) {
+      for (let i = 0; i + 1 < e.p.length; i += 2) { e.p[i] -= box.x; e.p[i + 1] -= box.y; }
+    }
+  }
   return ents;
 }
 
@@ -157,12 +175,6 @@ export function cadCartonDieId(epsDieId: string): string {
   return `cad-${String(epsDieId ?? "").trim()}`.slice(0, 120);
 }
 
-/**
- * Штанцформа для базы калькулятора картона по сохранённому штанцу.
- * FEFCO кладём и в название, и в примечание: в табличной базе
- * калькулятора отдельного поля нет — доедет строка примечания,
- * а в JSON-базе сохранятся и поля fefco/epsDieId.
- */
 export function cartonDieFromEpsDie(die: {
   id: string;
   name: string;

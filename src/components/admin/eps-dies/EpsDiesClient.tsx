@@ -217,7 +217,7 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
         <h1 className="admin-h1">Штанцы из EPS</h1>
         <p className="epd-note">
           База заготовок: загрузка сразу многих файлов, назначение линий, масштаб и привязка к
-          товарам. Разложить заготовки на листе — вкладка «Раскладка из EPS».
+          товарам. Разложить заготовки на листе и собрать коробку — во вкладке CAD этого раздела: кнопка «Открыть в CAD» в карточке штанца.
         </p>
         <div
           className={`epd-drop${over ? " epd-drop--over" : ""}`}

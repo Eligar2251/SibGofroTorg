@@ -19,7 +19,7 @@ import { MobileAdminShell } from "./mobile/MobileAdminShell";
 import { AdminBottomNav } from "./mobile/AdminBottomNav";
 import { AdminNotifications } from "./AdminNotifications";
 import { AdminRequestAlerts } from "./AdminRequestAlerts";
-import { RealtimeStatusIndicator } from "./RealtimeStatusIndicator";
+import { AdminEdgeTools } from "./AdminEdgeTools";
 import { AdminDbQuickBadge } from "./AdminDbQuickBadge";
 import { PcScheduledFullBackupRunner } from "./PcScheduledFullBackup";
 import { type AdminRole } from "@/lib/admin-rbac";
@@ -389,19 +389,17 @@ export function AdminShell({
       )}
 
       <div className="admin-content">
-        {/* Индикатор состояния realtime-канала: зелёный = данные живые,
-            красный = realtime недоступен, обновляем по таймеру. */}
-        {role && <RealtimeStatusIndicator />}
         {role === "owner" && <PcScheduledFullBackupRunner username={username} adminPath={adminPath} />}
 
         {/* Два кружка справа сверху: новые заявки · срочные
-            уведомления. Макулатурщику и юристу недоступны.
-            (Кружок «Планы поставок» убран вместе с вкладкой.) */}
+            уведомления — уезжают за край экрана за ручку-вкладку
+            (AdminEdgeTools), раскрываются кликом по ней.
+            Макулатурщику и юристу недоступны. */}
         {role && role !== "lawyer" && role !== "wastepaper" && (
-          <>
+          <AdminEdgeTools>
             <AdminRequestAlerts adminPath={adminPath} />
             <AdminNotifications adminPath={adminPath} />
-          </>
+          </AdminEdgeTools>
         )}
         <main className="admin-main">{children}</main>
 

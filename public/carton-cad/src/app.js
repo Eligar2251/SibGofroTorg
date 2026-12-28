@@ -155,11 +155,11 @@ function render() { // отложено, чтобы Tab успел переве�
   setTimeout(() => {
     queued = false;
     if (pressed) { waiting = true; return; }
-    const a = document.activeElement, key = a?.dataset?.key, dirty = key && a.tagName === 'INPUT' && a.type !== 'checkbox' && a.value !== a.defaultValue ? a.value : null, open = document.querySelector('[data-d=ref]')?.open;
+    const a = document.activeElement, key = a?.dataset?.key, dirty = key && a.tagName === 'INPUT' && a.type !== 'checkbox' && a.value !== a.defaultValue ? a.value : null, openDs = new Set([...document.querySelectorAll('details[data-d]')].filter(d => d.open).map(d => d.dataset.d));
     document.body.dataset.mode = mode; document.body.classList.toggle('split', split);
     document.querySelectorAll('.tabs button').forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-pressed', b.dataset.mode === mode); });
     $('left').innerHTML = leftHtml(); $('right').innerHTML = rightHtml(); $('bar').innerHTML = barHtml();
-    if (open) document.querySelector('[data-d=ref]').open = true;
+    openDs.forEach(k => { const el = document.querySelector(`details[data-d="${k}"]`); if (el) el.open = true; });
     $('hint').textContent = mode === 'draft' ? HINTS[draft.tool] : mode === 'sheet' ? 'Тяни заготовку мышью. Правая кнопка или пробел — сдвиг поля, колесо — масштаб.' : 'Модель свёрнута по биговкам текущего чертежа.';
     if (key) { const n = document.querySelector(`[data-key="${key}"]`); if (n) { if (dirty !== null) n.value = dirty; n.focus({ preventScroll: true }); if (n.tagName === 'INPUT' && n.type !== 'checkbox' && dirty === null) n.select(); } }
   }, 0);
@@ -370,38 +370,36 @@ function siteApplyFormat(id) {
   commit({ sheet: { ...S.sheet, w: f.w, h: f.l } });
   sheet.v.fit({ x: 0, y: 0, ...S.sheet });
 }
-// Путь чертежа базы (M/L/C/Z, мм в размерах файла) → ломаная CAD.
-function flatPath(d) {
-  const out = []; let x = 0, y = 0;
-  for (const [, cmd, text] of String(d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
-    const n = text.trim() ? text.trim().split(/\s+/).map(Number) : [];
-    if (cmd === 'Z') { if (out[0] !== x || out[1] !== y) out.push(out[0], out[1]); }
-    else if (cmd === 'C') {
-      const [x1, y1, x2, y2, x3, y3] = n;
-      for (let i = 1; i <= 16; i++) {
-        const t = i / 16, u = 1 - t;
-        out.push(u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
-                 u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
-      }
-      x = x3; y = y3;
-    } else { [x, y] = n; out.push(x, y); }
-  }
-  return out;
-}
+// Путь чертежа базы (M/L/C/Z) → сущности CAD — так же, как parseEps при
+// прямом импорте EPS: кривые остаются кривыми Безье, команды Z замыкают
+// подпуть, отдельные подпути НЕ соединяются отрезком между собой.
 function drawingToEnts(drawing, scale = 1) {
   const ents = [];
   (drawing.lines || []).forEach((line, li) => {
     const role = drawing.styles?.[line.s]?.role || 'skip';
     if (role === 'skip') return;
     const t = role === 'crease' ? 'crease' : 'cut';
-    const pts = flatPath(line.d).map(v => v * scale);
-    for (let i = 0; i + 3 < pts.length; i += 2) {
-      const p = [pts[i], pts[i + 1], pts[i + 2], pts[i + 3]];
-      if (Math.hypot(p[2] - p[0], p[3] - p[1]) < 1e-9) continue;
-      ents.push({ id: uid(), k: 'l', t, p });
+    let cur = null, start = null, seq = 0;
+    const seg = (k, q) => { if (k === 'c' || Math.hypot(q[2] - q[0], q[3] - q[1]) > 1e-4) ents.push({ id: uid(), k, t, p: q.map(v => v * scale) }); };
+    for (const m of String(line.d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
+      const cmd = m[1], n = m[2].trim() ? m[2].trim().split(/\s+/).map(Number) : [];
+      if (cmd === 'M') { cur = start = [n[0], n[1]]; }
+      else if (cmd === 'L' && cur && n.length >= 2) { seg('l', [...cur, n[0], n[1]]); cur = [n[0], n[1]]; }
+      else if (cmd === 'C' && cur && n.length >= 6) { seg('c', [...cur, ...n.slice(0, 6)]); cur = [n[4], n[5]]; }
+      else if (cmd === 'Z' && cur && start) { seg('l', [...cur, ...start]); cur = start; }
+      seq++;
     }
   });
-  return ents;
+  if (!ents.length) return ents;
+  const b = solidBox(ents);
+  return (!b.empty && (b.x || b.y)) ? ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [x - b.x, y - b.y]) })) : ents;
+}
+// Как importEps при прямом импорте файла: prepare() ставит дно и углы
+// сгибов, detect() определяет размеры L×W×H по биговкам.
+function sitePrepareEnts(ents) {
+  const q = prepare(ents, data(ents).an), fin = q ? q.ents : ents, d = q?.d || 3;
+  const R = detect(fin, data(fin).an, d);
+  return { ents: fin, d, R: R.err ? null : R };
 }
 // Сущности CAD → чертёж базы сайта (guide и метки не переносятся).
 function entsToDrawing(ents) {
@@ -410,30 +408,17 @@ function entsToDrawing(ents) {
     cut: { color: '#e23b3b', spot: '', width: 0.25, dash: [], fill: false, role: 'cut' },
     crease: { color: '#2674d9', spot: '', width: 0.25, dash: [3, 1.8], fill: false, role: 'crease' },
   };
-  const styleOf = role => {
+  for (const e of ents) {
+    if (e.k === 'm' || e.t === 'guide') continue;
+    const role = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
+    if (!role) continue;
+    const q = e.p;
+    if (e.k !== 'c' && Math.hypot(q[2] - q[0], q[3] - q[1]) < 1e-9) continue;
     let si = idx[role];
     if (si === undefined) { si = styles.length; idx[role] = si; styles.push({ ...roleStyle[role] }); }
-    return si;
-  };
-  // Пути пишем строго в формате базы: M x yL x yC ... — без пробела перед
-  // командами (серверный parseDieDrawing иначе отклоняет чертёж целиком).
-  // Соседние сегменты одной роли склеиваются в ломаные по общей точке.
-  for (const role of ['cut', 'crease']) {
-    let d = '', end = null, si = null;
-    const flush = () => { if (d) lines.push({ s: si, d }); d = ''; end = null; };
-    for (const e of ents) {
-      if (e.k === 'm' || e.t === 'guide') continue;
-      const r = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
-      if (r !== role) continue;
-      const q = e.p;
-      if (e.k !== 'c' && Math.hypot(q[2] - q[0], q[3] - q[1]) < 1e-9) continue;
-      const segEnd = e.k === 'c' ? [q[6], q[7]] : [q[2], q[3]];
-      const joined = end && Math.hypot(q[0] - end[0], q[1] - end[1]) < 0.01;
-      if (!joined) { flush(); si = styleOf(role); d = `M${rnd(q[0])} ${rnd(q[1])}`; }
-      d += e.k === 'c' ? `C${q.slice(2, 8).map(rnd).join(' ')}` : `L${rnd(q[2])} ${rnd(q[3])}`;
-      end = segEnd;
-    }
-    flush();
+    // Формат базы: без пробела перед L/C, иначе серверный parseDieDrawing
+    // отклоняет чертёж целиком.
+    lines.push({ s: si, d: e.k === 'c' ? `M${rnd(q[0])} ${rnd(q[1])}C${q.slice(2, 8).map(rnd).join(' ')}` : `M${rnd(q[0])} ${rnd(q[1])}L${rnd(q[2])} ${rnd(q[3])}` });
   }
   return { version: 1, styles, lines };
 }
@@ -462,13 +447,14 @@ async function siteOpenDie(id, toSheet) {
   if (!site.loaded) await loadSiteData();
   const body = await siteFetch(`/api/admin/eps-dies/${id}`);
   const die = body.die;
-  const ents = drawingToEnts(die.drawing, Number(die.scale) || 1);
-  if (!ents.length) throw new Error('У этого штанца нет линий реза и биговки');
+  const rawEnts = drawingToEnts(die.drawing, Number(die.scale) || 1);
+  if (!rawEnts.length) throw new Error('У этого штанца нет линий реза и биговки');
+  const prep = sitePrepareEnts(rawEnts), ents = prep.ents;
   let design = S.designs.find(d => d.siteDieId === die.id);
   if (!design) {
-    design = { id: uid(), name: die.name.slice(0, 60), ents, d: 3, P: null, R: null, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
+    design = { id: uid(), name: die.name.slice(0, 60), ents, d: prep.d, P: null, R: prep.R, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
     addDesign(design);
-  } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
+  } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, d: prep.d, R: prep.R, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
   site.fefco = die.summary?.fefco || '';
   site.work = die.summary?.work ? String(die.summary.work) : '';
   site.productIds = new Set(die.summary?.productIds || []);
@@ -540,6 +526,7 @@ function siteSectionHtml() {
   let h = `<section><h2>Сайт СибГофроТорг</h2>`;
   if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
   if (!site.loaded) return h + `<p>Загружаю штанцы и листы с сайта…</p></section>`;
+  h += `<details data-d="siteDies"><summary>Штанцы с сайта (${site.dies.length})</summary><div class="siteblock">`;
   const fefcos = [...new Set(site.dies.map(d => String(d.summary?.fefco || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
   if (fefcos.length) {
     h += `<p style="margin:0 0 8px">FEFCO существующих коробок из EPS — нажми, чтобы открыть развёртку:</p><div class="sitefefco">` + fefcos.map(f => act('siteFefco', `FEFCO ${esc(f)} · ${site.dies.filter(d => String(d.summary?.fefco || '').trim() === f).length}`, '', `data-id="${esc(f)}"`)).join('') + `</div>`;
@@ -553,18 +540,22 @@ function siteSectionHtml() {
   h += found.slice(0, 25).map(d => `<div class="item"><button data-act="siteOpen" data-id="${d.id}">${esc(d.name)}<small>${fmt(d.w)} × ${fmt(d.h)} мм${d.summary?.fefco ? ` · FEFCO ${esc(d.summary.fefco)}` : ''}${d.summary?.productIds?.length ? ` · товаров: ${d.summary.productIds.length}` : ''}</small></button><button data-act="sitePlace" data-id="${d.id}" title="Открыть и положить на лист">На лист</button></div>`).join('');
   h += `</div>`;
   if (!found.length) h += `<p>Штанцев не найдено — сохрани текущий чертёж на сайт кнопкой ниже.</p>`;
+  h += `</div></details>`;
   const f = siteFormat();
+  h += `<details data-d="siteSheets"><summary>Картон и листы (${site.formats.length})${f ? ' — ' + esc(f.name) : ''}</summary><div class="siteblock">`;
   h += `<label class="f" style="margin-top:10px">Лист картона<select data-key="siteFormat">`;
   h += site.formats.map(x => `<option value="${x.id}" ${x.id === site.formatId ? 'selected' : ''}>${esc(x.name)}${x.boardName ? ' · ' + esc(x.boardName) : ''} — ${fmt(x.w)}×${fmt(x.l)}${x.price ? ', ' + fmt(x.price) + ' ₽' : ', цена не задана'}</option>`).join('') || '<option value="">Листов в базе нет</option>';
   h += `</select></label>`;
   if (f && f.price > 0 && f.w > 0 && f.l > 0) h += `<p>${fmt(f.price / ((f.w * f.l) / 1e6))} ₽/м²</p>`;
+  h += `</div></details>`;
   h += `<div class="grid" style="margin-top:10px"><label class="f">FEFCO для сохранения<input type="text" data-key="siteFefco" maxlength="24" value="${esc(site.fefco || cur()?.siteFefco || cur()?.P?.style || '')}" placeholder="0427"></label>${field('Работа за коробку, ₽', 'siteWork', site.work)}</div>`;
   if (site.products.length) {
+    h += `<details data-d="siteProducts"><summary>Товары для развёртки${site.productIds.size ? ` (${site.productIds.size} выбрано)` : ''}</summary><div class="siteblock">`;
     const pq = site.prodQuery.toLowerCase();
     const prods = site.products.filter(p => !pq || p.name.toLowerCase().includes(pq)).slice(0, 8);
     h += `<label class="f" style="margin-top:10px">Товары для этой развёртки<input type="text" data-key="siteProdQuery" value="${esc(site.prodQuery)}" placeholder="найти товар"></label><div class="siteprods">`;
     h += prods.map(p => `<label><input type="checkbox" data-site-prod="${p.id}" ${site.productIds.has(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('') || '<p>Товары не найдены</p>';
-    h += `</div>`;
+    h += `</div></div></details>`;
   }
   h += `<div class="row">${act('siteSave', 'Сохранить на сайт')}</div><p>Текущий чертёж уйдёт в базу штанцев; с товарами — ещё и в реестр FEFCO и калькулятор картона.</p></section>`;
   return h;
