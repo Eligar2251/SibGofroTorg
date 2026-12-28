@@ -62,9 +62,9 @@ export function cadEntsToDrawing(ents: readonly CadEnt[]): DieDrawing {
   const entPath = (e: CadEnt): string => {
     const p = e.p;
     if (e.k === "c" && p.length >= 8) {
-      return `M${num(p[0])} ${num(p[1])} C${num(p[2])} ${num(p[3])} ${num(p[4])} ${num(p[5])} ${num(p[6])} ${num(p[7])}`;
+      return `M${num(p[0])} ${num(p[1])}C${num(p[2])} ${num(p[3])} ${num(p[4])} ${num(p[5])} ${num(p[6])} ${num(p[7])}`;
     }
-    if (p.length >= 4) return `M${num(p[0])} ${num(p[1])} L${num(p[2])} ${num(p[3])}`;
+    if (p.length >= 4) return `M${num(p[0])} ${num(p[1])}L${num(p[2])} ${num(p[3])}`;
     return "";
   };
   for (const e of ents) {

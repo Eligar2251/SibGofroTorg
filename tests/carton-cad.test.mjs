@@ -28,6 +28,7 @@ import {
   upsertRegistryEntriesForDie,
 } from "../src/lib/carton-cad/cad-adapter.ts";
 import { measureDie } from "../src/lib/eps-die/die-geometry.ts";
+import { parseDieDrawing } from "../src/lib/eps-die/die.ts";
 import { parseDie } from "../src/lib/carton-calc/database.ts";
 import { emptyBoxDieRegistry } from "../src/lib/box-die-registry.ts";
 
@@ -55,8 +56,9 @@ test("сущности CAD переводятся в чертёж базы, ко
     "только рез и биговка: guide и метка отброшены",
   );
   assert.equal(drawing.lines.length, 6);
-  assert.match(drawing.lines[0].d, /^M0 0 L400 0$/);
-  assert.match(drawing.lines[5].d, / C/, "кривая уехала кривой Безье");
+  assert.match(drawing.lines[0].d, /^M0 0L400 0$/, "пути без пробела перед L/C — формат базы");
+  assert.ok(parseDieDrawing(drawing), "чертёж проходит серверную валидацию parseDieDrawing");
+  assert.match(drawing.lines[5].d, /C60 170/, "кривая уехала кривой Безье");
 
   const geometry = measureDie(drawing);
   assert.equal(geometry.blanks.length, 1);
@@ -178,10 +180,11 @@ test("мини-CAD лежит в public/carton-cad в тёмной теме", ()
   assert.match(read("public/carton-cad/src/canvasview.js"), /'#0f1115'/, "поле чертежа тёмное");
   assert.match(read("public/carton-cad/src/view3d.js"), /clearColor\(0\.059/, "3D-сцена тёмная");
 
-  const templates = read("public/carton-cad/src/templates.js");
-  for (const code of ["0427", "0201", "0300", "0470"]) {
-    assert.ok(templates.includes(`'${code}'`), `шаблон FEFCO ${code} на месте`);
-  }
+  const appJs = read("public/carton-cad/src/app.js");
+  assert.ok(appJs.includes("make('blank')"), "редактор стартует пустым чертежом");
+  assert.ok(!appJs.includes("make('0427')"), "стандартных FEFCO-шаблонов в старте больше нет");
+  assert.ok(!appJs.includes("Справочник FEFCO"), "справочника стандартных FEFCO больше нет");
+  assert.ok(appJs.includes("siteFefco"), "FEFCO выбирается из существующих EPS-штанцев");
   const index = read("public/carton-cad/index.html");
   assert.match(index, /Импорт EPS/);
   assert.match(index, /data-act="svg"/);
