@@ -1,0 +1,229 @@
+// =========================================================
+// FILE: tests/carton-cad.test.mjs
+// Объединённый раздел «Штанцы и CAD» и интеграция мини-CAD
+// (cad.zip) с базой сайта:
+//   • сущности CAD → DieDrawing → контур measureDie;
+//   • DieDrawing → сущности CAD (обратная загрузка в редактор);
+//   • габарит, FEFCO из шаблона/названия, штанцформа калькулятора;
+//   • запись в реестр «товар → FEFCO + габарит»;
+//   • файлы CAD в public/carton-cad — тёмная тема и мост postMessage;
+//   • старые адреса разделов редиректят в хаб.
+//
+// Запуск: npm run test:cad-hub
+// =========================================================
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+import {
+  cadEntsToDrawing,
+  cadDesignFefco,
+  cadSolidBox,
+  cartonDieFromEpsDie,
+  cadCartonDieId,
+  drawingToCadEnts,
+  upsertRegistryEntriesForDie,
+} from "../src/lib/carton-cad/cad-adapter.ts";
+import { measureDie } from "../src/lib/eps-die/die-geometry.ts";
+import { parseDie } from "../src/lib/carton-calc/database.ts";
+import { emptyBoxDieRegistry } from "../src/lib/box-die-registry.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
+
+// ─── Адаптер CAD → база ─────────────────────────────────────
+
+const SQUARE_ENTS = [
+  { id: "1", k: "l", t: "cut", p: [0, 0, 400, 0] },
+  { id: "2", k: "l", t: "cut", p: [400, 0, 400, 300] },
+  { id: "3", k: "l", t: "cut", p: [400, 300, 0, 300] },
+  { id: "4", k: "l", t: "cut", p: [0, 300, 0, 0] },
+  { id: "5", k: "l", t: "crease", p: [200, 0, 200, 300] },
+  { id: "6", k: "c", t: "cut", p: [0, 150, 60, 170, 140, 130, 200, 150] },
+  { id: "7", k: "l", t: "guide", p: [-50, -50, 500, 400] },
+  { id: "8", k: "m", t: "guide", p: [200, 150], role: "base" },
+];
+
+test("сущности CAD переводятся в чертёж базы, контур считается", () => {
+  const drawing = cadEntsToDrawing(SQUARE_ENTS);
+  assert.deepEqual(
+    drawing.styles.map((s) => s.role),
+    ["cut", "crease"],
+    "только рез и биговка: guide и метка отброшены",
+  );
+  assert.equal(drawing.lines.length, 6);
+  assert.match(drawing.lines[0].d, /^M0 0 L400 0$/);
+  assert.match(drawing.lines[5].d, / C/, "кривая уехала кривой Безье");
+
+  const geometry = measureDie(drawing);
+  assert.equal(geometry.blanks.length, 1);
+  assert.deepEqual(
+    [Math.round(geometry.blanks[0].w), Math.round(geometry.blanks[0].h)],
+    [400, 300],
+  );
+  assert.ok(geometry.blanks[0].area > 100_000, "площадь внутри контура");
+});
+
+test("габарит CAD не учитывает вспомогательные линии и метки", () => {
+  const box = cadSolidBox(SQUARE_ENTS);
+  assert.equal(box.empty, false);
+  assert.deepEqual([Math.round(box.w), Math.round(box.h)], [400, 300]);
+  assert.deepEqual(cadSolidBox([]).empty, true);
+});
+
+test("чертёж базы открывается обратно в CAD сущностями", () => {
+  const drawing = cadEntsToDrawing(SQUARE_ENTS);
+  const ents = drawingToCadEnts(drawing);
+  assert.ok(ents.length >= 12, "кривая развернута в отрезки");
+  assert.ok(ents.every((e) => e.k === "l" && (e.t === "cut" || e.t === "crease")));
+  const box = cadSolidBox(ents);
+  assert.deepEqual([Math.round(box.w), Math.round(box.h)], [400, 300]);
+});
+
+test("номер FEFCO берётся из шаблона, потом из названия", () => {
+  assert.equal(cadDesignFefco({ P: { style: "0427" }, name: "Коробка" }), "0427");
+  assert.equal(cadDesignFefco({ P: null, name: "FEFCO 0201 новая" }), "0201");
+  assert.equal(cadDesignFefco({ P: null, name: "Лоток 300×200" }), "");
+  assert.equal(cadDesignFefco({}), "");
+});
+
+// ─── Калькулятор картона и реестр FEFCO ────────────────────
+
+test("штанцформа калькулятора из штанца CAD/EPS", () => {
+  const die = cartonDieFromEpsDie({
+    id: "epsdie_abc",
+    name: "0427 400×350×140",
+    w: 1130.4,
+    h: 993.2,
+    fefco: "0427",
+  });
+  assert.equal(die.id, cadCartonDieId("epsdie_abc"));
+  assert.equal(die.id, "cad-epsdie_abc");
+  assert.deepEqual([die.a, die.b], [1130, 993]);
+  assert.match(die.name, /^FEFCO 0427 · /);
+  assert.equal(die.fefco, "0427");
+  assert.equal(die.epsDieId, "epsdie_abc");
+  assert.match(die.note, /FEFCO 0427/);
+  assert.match(die.note, /eps:epsdie_abc/, "в примечании связь переживёт табличную базу");
+
+  const parsed = parseDie({ ...die, fefco: " 0427 ", epsDieId: " epsdie_abc " });
+  assert.equal(parsed.fefco, "0427");
+  assert.equal(parsed.epsDieId, "epsdie_abc");
+});
+
+test("развёртка и FEFCO вписываются в реестр по товарам", () => {
+  const registry = {
+    ...emptyBoxDieRegistry(),
+    entries: [
+      {
+        id: "reg-kept",
+        target: "product",
+        targetId: "p1",
+        title: "Коробка 1",
+        lengthMm: 400,
+        widthMm: 350,
+        heightMm: 140,
+        fefco: "",
+        dieA: 0,
+        dieB: 0,
+        note: "своя пометка",
+      },
+    ],
+  };
+  const next = upsertRegistryEntriesForDie(registry, {
+    name: "0427 400×350×140",
+    w: 1130,
+    h: 993,
+    fefco: "0427",
+    productIds: ["p1", "p2", "p1", ""],
+    products: new Map([
+      ["p1", { id: "p1", name: "Коробка 1", lengthMm: 400, widthMm: 350, heightMm: 140 }],
+    ]),
+  });
+  assert.equal(next.entries.length, 2);
+  const p1 = next.entries.find((e) => e.targetId === "p1");
+  assert.equal(p1.id, "reg-kept", "id существующей записи сохранён");
+  assert.equal(p1.fefco, "0427");
+  assert.deepEqual([p1.dieA, p1.dieB], [1130, 993]);
+  assert.match(p1.note, /своя пометка/);
+  assert.match(p1.note, /Развёртка: 0427/);
+  const p2 = next.entries.find((e) => e.targetId === "p2");
+  assert.equal(p2.fefco, "0427");
+  assert.deepEqual([p2.dieA, p2.dieB], [1130, 993]);
+});
+
+// ─── Файлы CAD и мост с сайтом ─────────────────────────────
+
+test("мини-CAD лежит в public/carton-cad в тёмной теме", () => {
+  for (const rel of [
+    "public/carton-cad/index.html",
+    "public/carton-cad/styles.css",
+    "public/carton-cad/src/app.js",
+    "public/carton-cad/src/templates.js",
+    "public/carton-cad/src/draft.js",
+    "public/carton-cad/src/sheet.js",
+    "public/carton-cad/src/view3d.js",
+    "public/carton-cad/src/fold.js",
+    "public/carton-cad/src/io.js",
+  ]) {
+    assert.ok(existsSync(join(ROOT, rel)), `нет файла ${rel}`);
+  }
+  const css = read("public/carton-cad/styles.css");
+  assert.match(css, /--bg:\s*#0f1115/, "фон — тёмная палитра админки");
+  assert.match(css, /color-scheme:\s*dark/);
+  assert.ok(!css.includes("#f3f5f8"), "светлого фона архива не осталось");
+  assert.match(read("public/carton-cad/src/canvasview.js"), /'#0f1115'/, "поле чертежа тёмное");
+  assert.match(read("public/carton-cad/src/view3d.js"), /clearColor\(0\.059/, "3D-сцена тёмная");
+
+  const templates = read("public/carton-cad/src/templates.js");
+  for (const code of ["0427", "0201", "0300", "0470"]) {
+    assert.ok(templates.includes(`'${code}'`), `шаблон FEFCO ${code} на месте`);
+  }
+  const index = read("public/carton-cad/index.html");
+  assert.match(index, /Импорт EPS/);
+  assert.match(index, /data-act="svg"/);
+  assert.match(index, /data-act="dxf"/);
+});
+
+test("мост postMessage: сайт берёт и загружает чертёж, логика CAD не тронута", () => {
+  const app = read("public/carton-cad/src/app.js");
+  assert.match(app, /carton-cad:get-design/);
+  assert.match(app, /carton-cad:load-design/);
+  assert.match(app, /e\.origin !== location\.origin/, "только свой origin");
+  // Исходные функции архива на месте:
+  for (const marker of ["function importEps", "function openProject", "function exportAs", "const ACT ="]) {
+    assert.ok(app.includes(marker), `в app.js сохранилась: ${marker}`);
+  }
+});
+
+test("старые адреса разделов редиректят в объединённый хаб", () => {
+  const cases = [
+    ["src/app/[adminPath]/eps-dies/page.tsx", "tab=eps"],
+    ["src/app/[adminPath]/eps-layout/page.tsx", "tab=layout"],
+    ["src/app/[adminPath]/carton-calc/page.tsx", "tab=calc"],
+    ["src/app/[adminPath]/box-die-registry/page.tsx", "tab=registry"],
+  ];
+  for (const [rel, tab] of cases) {
+    const src = read(rel);
+    assert.ok(src.includes("redirect("), `${rel}: нужен redirect`);
+    assert.ok(src.includes(`/cad?`), `${rel}: редирект в /cad`);
+    assert.ok(src.includes(tab), `${rel}: вкладка ${tab}`);
+  }
+  const layout = read("src/app/[adminPath]/eps-layout/page.tsx");
+  assert.match(layout, /product=/, "раскладка прокидывает ?product=");
+});
+
+test("хаб «Штанцы и CAD» собран из существующих клиентов", () => {
+  const hub = read("src/components/admin/carton-cad/CadHubClient.tsx");
+  for (const marker of ["CartonCadPanel", "EpsDiesClient", "EpsLayoutClient", "CartonCalcClient", "BoxDieRegistryClient"]) {
+    assert.ok(hub.includes(marker), `в хабе нет ${marker}`);
+  }
+  assert.match(hub, /cad-dies|Штанцы и CAD/);
+  const panel = read("src/components/admin/carton-cad/CartonCadPanel.tsx");
+  assert.match(panel, /\/carton-cad\/index\.html/, "CAD встраивается iframe");
+  assert.match(panel, /syncDieAssignment/, "сохранение доводится до реестра/калькулятора");
+  assert.match(panel, /gridLayout/, "предварительный расчёт цены по листу");
+});

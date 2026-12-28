@@ -21,6 +21,7 @@ import {
   saveDie,
   type DieProduct,
 } from "./api";
+import { syncDieAssignment } from "./assign";
 import { sizeText, withRolesFrom, type Draft } from "./draft";
 import { EpsDieDetails } from "./EpsDieDetails";
 import "./eps-dies.css";
@@ -92,7 +93,7 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
         const draft = await readDraft(
           file,
           `new-${nextKey.current++}`,
-          sameFileDie(dies, file.name)?.summary ?? { productIds: [], work: 0 },
+          sameFileDie(dies, file.name)?.summary ?? { productIds: [], work: 0, fefco: "" },
         );
         first ??= draft.key;
         // Тот же файл выбрали ещё раз — показываем свежий вариант.
@@ -121,8 +122,12 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
     }
   };
 
-  /** Записывает штанц и превращает его в сохранённый. */
-  const store = async (draft: Draft, separate: boolean) => {
+  /**
+   * Записывает штанц и превращает его в сохранённый. Сразу доводит
+   * его до реестра FEFCO / калькулятора картона (assign.ts): ошибка
+   * этого шага не откатывает сохранение, а возвращается текстом.
+   */
+  const store = async (draft: Draft, separate: boolean): Promise<{ die: EpsDieInfo; note: string }> => {
     const id = draft.saved ? draft.key : separate ? null : (sameFile(draft)?.id ?? null);
     const die = await saveDie(draft, id);
     setDies((list) => [...list.filter((d) => d.id !== die.id), die].sort(byName));
@@ -136,15 +141,21 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
         ),
     );
     setSelected((key) => (key === draft.key ? die.id : key));
-    return die;
+    let note = "";
+    try {
+      note = await syncDieAssignment(die, products);
+    } catch (e) {
+      note = `Штанц сохранён, но: ${messageOf(e, "не удалось довести его до реестра и калькулятора картона")}`;
+    }
+    return { die, note };
   };
 
   const save = async (draft: Draft, separate: boolean) => {
     setProgress("Сохраняю…");
     setStatus(null);
     try {
-      const die = await store(draft, separate);
-      setStatus({ kind: "ok", text: `Сохранено: ${die.name}, ${sizeText(die.w, die.h)}` });
+      const { die, note } = await store(draft, separate);
+      setStatus({ kind: "ok", text: `Сохранено: ${die.name}, ${sizeText(die.w, die.h)}${note ? `. ${note}` : ""}` });
     } catch (e) {
       setStatus({ kind: "err", text: messageOf(e, "Не удалось сохранить штанц") });
     }
@@ -195,7 +206,7 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
   const productNames = new Map(products.map((p) => [p.id, p.name]));
   const found = dies.filter((die) => {
     const linked = die.summary.productIds.map((id) => productNames.get(id) ?? "").join(" ");
-    const text = `${linked} ${die.name} ${die.fileName} ${die.w}×${die.h} ${die.w}x${die.h}`.toLowerCase();
+    const text = `${linked} ${die.summary.fefco ?? ""} ${die.name} ${die.fileName} ${die.w}×${die.h} ${die.w}x${die.h}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
   const replaced = fresh.filter((d) => sameFile(d)).length;
@@ -328,6 +339,7 @@ export function EpsDiesClient({ products }: { products: DieProduct[] }) {
                       {die.name}
                       <small>
                         {sizeText(die.w, die.h)}
+                        {die.summary.fefco ? ` · FEFCO ${die.summary.fefco}` : ""}
                         {die.summary.productIds.length > 0 &&
                           ` · товаров: ${die.summary.productIds.length}`}
                         {edited && " · есть правки"}

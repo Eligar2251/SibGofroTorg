@@ -114,12 +114,18 @@ export function parseDie(
   if (!(a > 0) || !(b > 0)) {
     if (!options.keepIncomplete) return null;
   }
+  const fefco = str(obj.fefco).trim().slice(0, 24);
+  const epsDieId = str(obj.epsDieId).trim().slice(0, 120);
   return {
     id: str(obj.id).trim() || uniqueId(`d${index}`),
     name: str(obj.name).trim() || `Форма ${index + 1}`,
     a,
     b,
     note: str(obj.note).trim(),
+    // Связь с EPS/CAD: в табличной базе этих колонок нет (FEFCO тогда
+    // живёт в названии и примечании), в JSON-базе поля доезжают как есть.
+    ...(fefco ? { fefco } : {}),
+    ...(epsDieId ? { epsDieId } : {}),
   };
 }
 

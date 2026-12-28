@@ -1,23 +1,16 @@
 // =========================================================
 // FILE: src/app/[adminPath]/carton-calc/page.tsx
-// Калькулятор гофрокартона и себестоимости коробок.
-//
-// Отдельная вкладка группы «Инструменты» в админке. Всё считается
-// на клиенте (ядро — src/lib/carton-calc), база марок картона и
-// штанцформ хранится в settings и подтягивается через API.
+// Старый адрес «Калькулятор картона». Раздел объединён в
+// «Штанцы и CAD» (/{adminPath}/cad?tab=calc) — адрес сохранён
+// для закладок и ведёт редиректом во вкладку калькулятора.
 // =========================================================
 
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
 import { canAccessAdminPage } from "@/lib/admin-rbac";
 import { ADMIN_PATH } from "@/lib/admin-path";
-import { CartonCalcClient } from "@/components/admin/CartonCalc/CartonCalcClient";
 
 export const dynamic = "force-dynamic";
-
-export const metadata = {
-  title: "Калькулятор гофрокартона — СибГофроТорг",
-};
 
 export default async function AdminCartonCalcPage({
   params,
@@ -33,5 +26,5 @@ export default async function AdminCartonCalcPage({
     notFound();
   }
 
-  return <CartonCalcClient />;
+  redirect(`/${adminPath}/cad?tab=calc`);
 }

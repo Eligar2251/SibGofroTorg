@@ -255,16 +255,25 @@ test("в заявку попадает примерная цена по подб
 
 // ─── Навигация и права ────────────────────────────────────
 
-test("«Штанцформы коробок» есть в каталоге меню и группе «Инструменты»", () => {
-  const item = ADMIN_NAV_CATALOG.find((i) => i.id === "box-die-registry");
-  assert.ok(item, "пункт box-die-registry должен быть в каталоге");
-  assert.equal(item.suffix, "/box-die-registry");
+test("реестр входит в объединённый раздел «Штанцы и CAD» в группе «Инструменты»", () => {
+  assert.equal(
+    ADMIN_NAV_CATALOG.find((i) => i.id === "box-die-registry"),
+    undefined,
+    "старого пункта box-die-registry в меню больше нет",
+  );
+  const item = ADMIN_NAV_CATALOG.find((i) => i.id === "cad-dies");
+  assert.ok(item, "объединённый пункт cad-dies должен быть в каталоге");
+  assert.equal(item.suffix, "/cad");
   assert.equal(item.icon, "scissors");
-  assert.equal(ADMIN_NAV_DEFAULT_GROUP["box-die-registry"], "g_tools");
+  assert.equal(ADMIN_NAV_DEFAULT_GROUP["cad-dies"], "g_tools");
 
   const preset = presetNavLayout(ALL_NAV_IDS);
   const tools = preset.groups.find((group) => group.id === "g_tools");
-  assert.ok(tools.itemIds.includes("box-die-registry"));
+  assert.ok(tools.itemIds.includes("cad-dies"));
+  for (const oldId of ["carton-calc", "eps-dies", "eps-layout", "box-die-registry"]) {
+    assert.ok(!tools.itemIds.includes(oldId), `старого пункта ${oldId} в пресете нет`);
+    assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === oldId), undefined);
+  }
 });
 
 test("сохранённая раскладка получает новую вкладку в «Инструменты»", () => {
@@ -272,22 +281,29 @@ test("сохранённая раскладка получает новую вк
     version: ADMIN_NAV_LAYOUT_VERSION,
     order: [{ type: "group", id: "g_tools" }],
     groups: [
-      { id: "g_tools", label: "Инструменты", icon: "wrench", itemIds: ["carton-calc"] },
+      // Раскладка сохранена до объединения разделов: в ней прежние пункты.
+      { id: "g_tools", label: "Инструменты", icon: "wrench", itemIds: ["carton-calc", "eps-dies"] },
     ],
     icons: {},
     labels: {},
   };
   const layout = sanitizeNavLayout(stored, ALL_NAV_IDS);
   const tools = layout.groups.find((group) => group.id === "g_tools");
-  assert.ok(tools.itemIds.includes("box-die-registry"));
+  assert.ok(tools.itemIds.includes("cad-dies"), "новая объединённая вкладка добавлена в «Инструменты»");
+  assert.ok(!tools.itemIds.includes("carton-calc"), "старый пункт выпал из раскладки");
 });
 
 test("страница и API доступны owner/admin/manager, но не макулатурщику", () => {
   for (const role of ["owner", "admin", "manager"]) {
     assert.equal(
+      canAccessAdminPage(role, "/secret/cad", "secret"),
+      true,
+      `${role} видит объединённый раздел`
+    );
+    assert.equal(
       canAccessAdminPage(role, "/secret/box-die-registry", "secret"),
       true,
-      `${role} видит страницу`
+      `${role} проходит по старому адресу (редирект)`
     );
     assert.equal(
       canAccessAdminApi(role, "/api/admin/box-die-registry", "PUT"),
@@ -295,6 +311,7 @@ test("страница и API доступны owner/admin/manager, но не м
       `${role} пишет API`
     );
   }
+  assert.equal(canAccessAdminPage("wastepaper", "/secret/cad", "secret"), false);
   assert.equal(
     canAccessAdminPage("wastepaper", "/secret/box-die-registry", "secret"),
     false

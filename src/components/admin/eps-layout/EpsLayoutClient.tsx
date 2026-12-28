@@ -41,6 +41,7 @@ import {
   sendJson,
   type DieProduct,
 } from "../eps-dies/api";
+import { syncDieAssignment } from "../eps-dies/assign";
 import { mm, type Draft } from "../eps-dies/draft";
 import { DieSearch } from "./DieSearch";
 import { FitAdvice, type Advice } from "./FitAdvice";
@@ -237,7 +238,7 @@ export function EpsLayoutClient({
           await readDraft(
             file,
             `new-${nextId.current++}`,
-            old ?? { productIds: product ? [product.id] : [], work: 0 },
+            old ?? { productIds: product ? [product.id] : [], work: 0, fefco: "" },
           ),
         );
       } catch (e) {
@@ -305,6 +306,11 @@ export function EpsLayoutClient({
       const old = draft.saved ? draft.key : separate ? null : (sameFileDie(dies, draft.fileName)?.id ?? null);
       try {
         const die = await saveDie(draft, old);
+        try {
+          await syncDieAssignment(die, products);
+        } catch {
+          // Штанц уже сохранён: реестр/калькулятор догонят при сохранении во вкладке штанцев.
+        }
         setDies((all) => [...all.filter((d) => d.id !== die.id), die].sort(byName));
         // Новая запись получает id базы. Старую копию той же заготовки убираем.
         setSamples((all) =>

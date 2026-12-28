@@ -321,9 +321,12 @@ test("SVG в натуральную величину, биговка по жел
   assert.equal(layoutToSvg([piece("a", 5, 5)], blanks, sheet, false).match(/<path/g).length, 1);
 });
 
-test("вкладка в «Инструментах», макулатурщику закрыта", () => {
-  assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === "eps-layout")?.suffix, "/eps-layout");
-  assert.equal(ADMIN_NAV_DEFAULT_GROUP["eps-layout"], "g_tools");
-  assert.equal(canAccessAdminPage("manager", "/secret/eps-layout", "secret"), true);
+test("раскладка EPS — вкладка объединённого раздела, макулатурщику закрыта", () => {
+  assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === "eps-layout"), undefined);
+  assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === "cad-dies")?.suffix, "/cad");
+  assert.equal(ADMIN_NAV_DEFAULT_GROUP["cad-dies"], "g_tools");
+  assert.equal(canAccessAdminPage("manager", "/secret/cad", "secret"), true);
+  assert.equal(canAccessAdminPage("manager", "/secret/eps-layout", "secret"), true, "старый адрес редиректит в раздел");
+  assert.equal(canAccessAdminPage("wastepaper", "/secret/cad", "secret"), false);
   assert.equal(canAccessAdminPage("wastepaper", "/secret/eps-layout", "secret"), false);
 });

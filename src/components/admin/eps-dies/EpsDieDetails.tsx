@@ -116,6 +116,21 @@ export function EpsDieDetails({
         onChange={(productIds) => onChange({ ...draft, productIds, dirty: true })}
       />
 
+      <label className="admin-field">
+        <span className="admin-label">Номер FEFCO</span>
+        <input
+          className="admin-input"
+          value={draft.fefco}
+          maxLength={24}
+          placeholder="0427"
+          onChange={(e) => onChange({ ...draft, fefco: e.target.value, dirty: true })}
+        />
+      </label>
+      <p className="epd-note">
+        Номер с развёрткой попадёт в реестр штанцформ коробок и покажется на сайте у привязанных
+        товаров, а габарит штанцформы — в калькулятор картона.
+      </p>
+
       {main && (
         <dl className="epd-facts">
           <div>

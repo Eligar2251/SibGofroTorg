@@ -198,19 +198,14 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavCatalogItem[] = [
     icon: "package-open",
   },
   {
-    id: "carton-calc",
-    suffix: "/carton-calc",
-    label: "Калькулятор картона",
-    icon: "calculator",
-  },
-  {
-    id: "box-die-registry",
-    suffix: "/box-die-registry",
-    label: "Штанцформы коробок",
+    // Объединённый раздел: CAD-редактор (cad.zip), штанцы из EPS,
+    // раскладка EPS, калькулятор картона и реестр FEFCO — вкладками
+    // на /cad. Старые адреса редиректят сюда с нужной вкладкой.
+    id: "cad-dies",
+    suffix: "/cad",
+    label: "Штанцы и CAD",
     icon: "scissors",
   },
-  { id: "eps-dies", suffix: "/eps-dies", label: "Штанцы из EPS", icon: "file-text" },
-  { id: "eps-layout", suffix: "/eps-layout", label: "Раскладка из EPS", icon: "scissors" },
   { id: "database", suffix: "/database", label: "База Данных", icon: "database" },
   { id: "settings", suffix: "/settings", label: "Настройки", icon: "settings" },
 ];
@@ -431,11 +426,10 @@ export function sanitizeNavLayout(
  * конце меню, мимо своей группы («Инструменты»).
  */
 export const ADMIN_NAV_DEFAULT_GROUP: Record<string, string> = {
-  "carton-calc": "g_tools",
   "custom-boxes": "g_tools",
-  "box-die-registry": "g_tools",
-  "eps-dies": "g_tools",
-  "eps-layout": "g_tools",
+  // Четыре прежних пункта (калькулятор, штанцы EPS, раскладка EPS,
+  // реестр FEFCO) объединены в один раздел «Штанцы и CAD».
+  "cad-dies": "g_tools",
 };
 
 /** Готовые группы «по смыслу». Пустые для текущей роли не попадают в меню. */
@@ -474,10 +468,7 @@ export function presetNavLayout(allowedItemIds: readonly string[]): AdminNavLayo
         "door-sign",
         "box-finder",
         "custom-boxes",
-        "carton-calc",
-        "box-die-registry",
-        "eps-dies",
-        "eps-layout",
+        "cad-dies",
       ],
     },
     {

@@ -1,9 +1,11 @@
 // =========================================================
 // FILE: tests/carton-calc-nav.test.mjs
-// Проверки меню админки для «Калькулятора картона»:
-//   • пункт есть в каталоге и в группе «Инструменты»;
+// Проверки меню админки для объединённого раздела «Штанцы и CAD»
+// (раньше здесь проверлся отдельный пункт «Калькулятор картона»):
+//   • один пункт cad-dies вместо четырёх прежних, в группе
+//     «Инструменты»;
 //   • новая вкладка попадает в «Инструменты» в сохранённой
-//     раскладке, которой её ещё не было;
+//     раскладке, которой её ещё не было (в т.ч. со старыми id);
 //   • раскладка, где человек сам поставил вкладку в корень или в
 //     другую группу, не переписывается.
 //
@@ -27,31 +29,38 @@ function findCatalogItem(id) {
   return ADMIN_NAV_CATALOG.find((item) => item.id === id);
 }
 
-test("«Калькулятор картона» есть в каталоге меню", () => {
-  const item = findCatalogItem("carton-calc");
-  assert.ok(item, "пункт carton-calc должен быть в каталоге");
+test("объединённый раздел «Штанцы и CAD» есть в каталоге меню", () => {
+  const item = findCatalogItem("cad-dies");
+  assert.ok(item, "пункт cad-dies должен быть в каталоге");
   assert.ok(item.label.length > 0, "у пункта должна быть подпись");
-  assert.equal(item.suffix, "/carton-calc", "адрес пункта");
-  assert.equal(item.icon, "calculator", "иконка пункта");
+  assert.equal(item.suffix, "/cad", "адрес пункта");
+  assert.equal(item.icon, "scissors", "иконка пункта");
+  for (const oldId of ["carton-calc", "eps-dies", "eps-layout", "box-die-registry"]) {
+    assert.equal(findCatalogItem(oldId), undefined, `старого пункта ${oldId} нет`);
+  }
 });
 
-test("в группе по умолчанию для carton-calc указана g_tools", () => {
-  assert.equal(ADMIN_NAV_DEFAULT_GROUP["carton-calc"], "g_tools");
+test("в группе по умолчанию для cad-dies указана g_tools", () => {
+  assert.equal(ADMIN_NAV_DEFAULT_GROUP["cad-dies"], "g_tools");
 });
 
-test("пресет-раскладка кладёт «Калькулятор картона» в «Инструменты»", () => {
+test("пресет-раскладка кладёт «Штанцы и CAD» в «Инструменты» и не дублирует старые пункты", () => {
   const preset = presetNavLayout(ALL_IDS);
   const tools = preset.groups.find((group) => group.id === "g_tools");
   assert.ok(tools, "должна быть группа g_tools");
   assert.equal(tools.label, "Инструменты");
   assert.ok(
-    tools.itemIds.includes("carton-calc"),
-    "«Калькулятор картона» должен быть в группе «Инструменты»",
+    tools.itemIds.includes("cad-dies"),
+    "«Штанцы и CAD» должен быть в группе «Инструменты»",
   );
+  for (const oldId of ["carton-calc", "eps-dies", "eps-layout", "box-die-registry"]) {
+    assert.ok(!tools.itemIds.includes(oldId), `старого пункта ${oldId} в пресете нет`);
+  }
 });
 
 test("новая вкладка добавляется в «Инструменты» к сохранённой раскладке", () => {
-  // Раскладка, сохранённая до появления калькулятора.
+  // Раскладка, сохранённая до объединения разделов: в группе лежат
+  // уже несуществующие пункты eps-dies/carton-calc.
   const stored = {
     version: ADMIN_NAV_LAYOUT_VERSION,
     order: [
@@ -69,7 +78,7 @@ test("новая вкладка добавляется в «Инструмент
         id: "g_tools",
         label: "Инструменты",
         icon: "wrench",
-        itemIds: ["scan", "box-finder"],
+        itemIds: ["scan", "box-finder", "carton-calc", "eps-dies"],
       },
     ],
     icons: {},
@@ -81,13 +90,15 @@ test("новая вкладка добавляется в «Инструмент
   const tools = result.groups.find((group) => group.id === "g_tools");
   assert.ok(tools, "группа «Инструменты» должна остаться");
   assert.ok(
-    tools.itemIds.includes("carton-calc"),
-    "«Калькулятор картона» должен добавиться в «Инструменты»",
+    tools.itemIds.includes("cad-dies"),
+    "объединённый раздел должен добавиться в «Инструменты»",
   );
   assert.ok(
     tools.itemIds.includes("scan") && tools.itemIds.includes("box-finder"),
     "прежние пункты «Инструментов» должны остаться",
   );
+  assert.ok(!tools.itemIds.includes("carton-calc"), "старый пункт выпал из раскладки");
+  assert.ok(!tools.itemIds.includes("eps-dies"), "старый пункт выпал из раскладки");
 });
 
 test("вкладка, поставленная человеком в корень, не переносится в группу", () => {
@@ -95,7 +106,7 @@ test("вкладка, поставленная человеком в корен�
     version: ADMIN_NAV_LAYOUT_VERSION,
     order: [
       { type: "group", id: "g_tools" },
-      { type: "item", id: "carton-calc" },
+      { type: "item", id: "cad-dies" },
     ],
     groups: [
       {
@@ -114,11 +125,11 @@ test("вкладка, поставленная человеком в корен�
   const tools = result.groups.find((group) => group.id === "g_tools");
   assert.ok(tools);
   assert.ok(
-    !tools.itemIds.includes("carton-calc"),
+    !tools.itemIds.includes("cad-dies"),
     "вкладка в корне не должна дублироваться в группе",
   );
   const rootItem = result.order.find(
-    (node) => node.type === "item" && node.id === "carton-calc",
+    (node) => node.type === "item" && node.id === "cad-dies",
   );
   assert.ok(rootItem, "вкладка должна остаться в корне меню");
 });
@@ -135,7 +146,7 @@ test("вкладка, помещённая в другую группу, не п
         id: "g_sales",
         label: "Продажи",
         icon: "shopping-cart",
-        itemIds: ["products", "carton-calc"],
+        itemIds: ["products", "cad-dies"],
       },
       {
         id: "g_tools",
@@ -154,11 +165,11 @@ test("вкладка, помещённая в другую группу, не п
   const sales = result.groups.find((group) => group.id === "g_sales");
   assert.ok(tools && sales);
   assert.ok(
-    !tools.itemIds.includes("carton-calc"),
+    !tools.itemIds.includes("cad-dies"),
     "вкладка не должна переезжать из «Продаж» в «Инструменты»",
   );
   assert.ok(
-    sales.itemIds.includes("carton-calc"),
+    sales.itemIds.includes("cad-dies"),
     "вкладка должна остаться в «Продажах»",
   );
 });
@@ -177,13 +188,13 @@ test("вкладка не попадает в группу, которой не�
   const tools = result.groups.find((group) => group.id === "g_tools");
   if (tools) {
     assert.ok(
-      !tools.itemIds.includes("carton-calc"),
+      !tools.itemIds.includes("cad-dies"),
       "без группы «Инструменты» вкладка не должна появляться в ней",
     );
   }
   // В любом случае пункт должен остаться доступным в меню.
   const inOrder = result.order.some(
-    (node) => node.type === "item" && node.id === "carton-calc",
+    (node) => node.type === "item" && node.id === "cad-dies",
   );
   assert.ok(inOrder, "пункт должен остаться в меню");
 });
