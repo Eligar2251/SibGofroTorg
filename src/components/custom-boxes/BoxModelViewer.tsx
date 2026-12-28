@@ -29,10 +29,14 @@ type Mods = {
 
 type Palette = { inC: [number, number, number]; outC: [number, number, number]; edgeC: [number, number, number] };
 
-/** Бурый картон — прежние цвета CAD; белый — светлые снаружи и внутри. */
+/**
+ * IN — внутренняя сторона картона, OUT — наружная (проверено по
+ * нормалям сложенной модели CAD). Бурый картон — прежние тона CAD;
+ * белый топ-лайнер: снаружи бурый крафт, внутри белый.
+ */
 function paletteFor(light: boolean): Palette {
   return light
-    ? { inC: [0.92, 0.92, 0.9], outC: [0.98, 0.98, 0.97], edgeC: [0.72, 0.72, 0.7] }
+    ? { inC: [0.96, 0.95, 0.93], outC: [0.8, 0.61, 0.38], edgeC: [0.82, 0.72, 0.55] }
     : { inC: [0.93, 0.79, 0.58], outC: [0.8, 0.61, 0.38], edgeC: [0.6, 0.43, 0.25] };
 }
 
@@ -229,15 +233,15 @@ function drawGeneric2D(
   const lidFar = (sx: number): number[] =>
     lidOpen ? [sx * x, -y - Wd * 0.42, z + Wd * 0.82] : [sx * x, y, z];
   const tris3: Tri3[] = [
-    // дно и стены (внутри светлее — OUT-сторона видна сверху)
-    ...quad([-x, -y, 0], [x, -y, 0], [x, y, 0], [-x, y, 0], palette.outC),
-    ...quad([-x, y, 0], [x, y, 0], [x, y, z], [-x, y, z], palette.inC), // передняя
-    ...quad([x, -y, 0], [-x, -y, 0], [-x, -y, z], [x, -y, z], palette.inC), // задняя
-    ...quad([-x, -y, 0], [-x, y, 0], [-x, y, z], [-x, -y, z], palette.inC), // левая
-    ...quad([x, y, 0], [x, -y, 0], [x, -y, z], [x, y, z], palette.inC), // правая
+    // дно — внутренняя сторона (inC, видна сверху), стены и крышка снаружи — outC
+    ...quad([-x, -y, 0], [x, -y, 0], [x, y, 0], [-x, y, 0], palette.inC),
+    ...quad([-x, y, 0], [x, y, 0], [x, y, z], [-x, y, z], palette.outC), // передняя
+    ...quad([x, -y, 0], [-x, -y, 0], [-x, -y, z], [x, -y, z], palette.outC), // задняя
+    ...quad([-x, -y, 0], [-x, y, 0], [-x, y, z], [-x, -y, z], palette.outC), // левая
+    ...quad([x, y, 0], [x, -y, 0], [x, -y, z], [x, y, z], palette.outC), // правая
     // открытая крышка на задней стенке
-    ...quad([-x, -y, z], [x, -y, z], lidFar(1), lidFar(-1), palette.inC),
-    ...quad([x, -y, z], [-x, -y, z], lidFar(-1), lidFar(1), palette.outC),
+    ...quad([-x, -y, z], [x, -y, z], lidFar(1), lidFar(-1), palette.outC),
+    ...quad([x, -y, z], [-x, -y, z], lidFar(-1), lidFar(1), palette.inC),
   ];
   const W = ctx.canvas.width;
   const Hc = ctx.canvas.height;

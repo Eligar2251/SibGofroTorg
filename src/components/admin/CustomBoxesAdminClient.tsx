@@ -42,7 +42,11 @@ import { toSameOriginMediaUrl } from "@/lib/media";
 import {
   isLightCardboardColor,
 } from "@/lib/custom-boxes";
-import { calculateCustomBoxCost } from "@/lib/custom-box-price";
+import {
+  autoCustomBoxCardboardMarkupPct,
+  calculateCustomBoxCost,
+  effectiveCustomBoxPricePerM2Rub,
+} from "@/lib/custom-box-price";
 import { BoxModelViewer, type BoxDieModel } from "@/components/custom-boxes/BoxModelViewer";
 import { drawingToCadEnts } from "@/lib/carton-cad/cad-adapter";
 import { openDie } from "./eps-dies/api";
@@ -209,6 +213,7 @@ export function CustomBoxesAdminClient({
       sheetWidthMm: 1440,
       sheetLengthMm: 1150,
       pricePerM2Rub: 0,
+      sheetPriceRub: 0,
       enabled: true,
     };
     updateConfig((prev) => ({
@@ -584,6 +589,21 @@ export function CustomBoxesAdminClient({
                 }
               />
             </div>
+          </div>
+
+          <div className="cbxa-field">
+            <label>Наценка к себестоимости коробки, % сверху (цена = себестоимость × (1 + %))</label>
+            <input
+              className="cbxa-input"
+              type="number"
+              step="1"
+              min={-90}
+              max={1000}
+              value={config.general.priceMarginPct ?? 60}
+              onChange={(e) =>
+                updateGeneral("priceMarginPct", Number(e.target.value) || 0)
+              }
+            />
           </div>
 
           <div className="cbxa-field">
@@ -1083,22 +1103,47 @@ export function CustomBoxesAdminClient({
                   </div>
                 </div>
 
-                <div className="cbxa-field">
-                  <label>Цена картона, ₽ за м² (для расчёта по листу)</label>
-                  <input
-                    className="cbxa-input"
-                    type="number"
-                    step="0.5"
-                    min={0}
-                    max={1000000}
-                    value={item.pricePerM2Rub ?? 0}
-                    onChange={(e) =>
-                      updateCardboard(item.id, {
-                        pricePerM2Rub: Number(e.target.value) || 0,
-                      })
-                    }
-                  />
+                <div className="cbxa-grid-2">
+                  <div className="cbxa-field">
+                    <label>Цена стандартного листа, ₽ (для расчёта по листу)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      step="1"
+                      min={0}
+                      max={10000000}
+                      value={item.sheetPriceRub ?? 0}
+                      onChange={(e) =>
+                        updateCardboard(item.id, {
+                          sheetPriceRub: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Цена за м² (считается сама: цена листа ÷ площадь)</label>
+                    <input
+                      className="cbxa-input"
+                      value={
+                        effectiveCustomBoxPricePerM2Rub(item) > 0
+                          ? `${effectiveCustomBoxPricePerM2Rub(item).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽/м²`
+                          : "—"
+                      }
+                      readOnly
+                    />
+                  </div>
                 </div>
+                <p style={{ fontSize: 12.5, margin: "2px 0 0", color: "var(--cbxa-muted, #5b6b62)" }}>
+                  Наценка за картон считается автоматически по цене за м²: эта марка дороже самой
+                  дешёвой на{" "}
+                  <strong>
+                    +{autoCustomBoxCardboardMarkupPct(item, config.cardboards).toLocaleString("ru-RU", { maximumFractionDigits: 1 })}%
+                  </strong>
+                  {effectiveCustomBoxPricePerM2Rub(item) > 0
+                    ? ""
+                    : " (задайте цену листа, чтобы наценка считалась)"}
+                  .
+                </p>
 
                 <div className="cbxa-field">
                   <label>Наценка за марку картона, % к цене</label>
@@ -1347,9 +1392,10 @@ export function CustomBoxesAdminClient({
           <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--cbxa-muted, #5b6b62)", marginTop: 0 }}>
             Бета-проверка цены по листу: выберите марку картона и конструкцию, введите размер —
             модель соберётся, развёртка автоматически разложится на стандартный лист марки, и
-            покажется чистая стоимость: материал по цене за м² + работа за штуку (для больших
-            коробок — повышенная), плюс наценки. Когда у марки заданы лист и цена за м², такая же
-            чистая цена автоматически подставляется клиенту на сайте (диапазоном +5 ₽ вверх).
+            покажется себестоимость (материал по цене листа + работа за штуку, для больших
+            коробок — повышенная), авто-наценка за картон по цене за м² и наценка к
+            себестоимости сверху. Когда у марки заданы стандартный лист и его цена, такая же
+            цена автоматически подставляется клиенту на сайте (диапазоном +5 ₽ вверх).
           </p>
           <CostCalculator config={config} />
         </div>
@@ -1432,11 +1478,12 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
   );
   const sizeMarkupRub = isPresetSize ? 0 : (config.general.customSizeMarkupRub ?? 0);
 
+  const pricePerM2 = cardboard ? effectiveCustomBoxPricePerM2Rub(cardboard) : 0;
   const cost =
     cardboard &&
     blank &&
     blank.key === blankKey &&
-    cardboard.pricePerM2Rub > 0 &&
+    pricePerM2 > 0 &&
     cardboard.sheetWidthMm > 0 &&
     cardboard.sheetLengthMm > 0
       ? calculateCustomBoxCost({
@@ -1444,14 +1491,15 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
           blankH: blank.h,
           sheetWidthMm: cardboard.sheetWidthMm,
           sheetLengthMm: cardboard.sheetLengthMm,
-          pricePerM2Rub: cardboard.pricePerM2Rub,
+          pricePerM2Rub: pricePerM2,
           lengthMm: L,
           widthMm: W,
           heightMm: H,
           workFeeRub: config.general.workFeeRub,
           bigWorkFeeRub: config.general.bigWorkFeeRub,
           bigBoxThresholdMm: config.general.bigBoxThresholdMm,
-          markupPct: cardboard.markupPct ?? 0,
+          markupPct: autoCustomBoxCardboardMarkupPct(cardboard, config.cardboards),
+          marginPct: config.general.priceMarginPct ?? 60,
           sizeMarkupRub,
         })
       : null;
@@ -1548,18 +1596,19 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
       </div>
 
       <div style={{ marginTop: 14, fontSize: 14, lineHeight: 1.7 }}>
-        {!(cardboard.pricePerM2Rub > 0) || !(cardboard.sheetWidthMm > 0) || !(cardboard.sheetLengthMm > 0) ? (
+        {!(pricePerM2 > 0) || !(cardboard.sheetWidthMm > 0) || !(cardboard.sheetLengthMm > 0) ? (
           <p style={{ margin: 0 }}>
-            У марки «{cardboard.code}» не заданы стандартный лист или цена за м² — заполните их во
-            вкладке «Типы картона», чтобы включился расчёт по листу.
+            У марки «{cardboard.code}» не заданы стандартный лист или цена листа — заполните их во
+            вкладке «Типы картона», чтобы включился расчёт по листу (цена за м² посчитается сама).
           </p>
         ) : blank && blank.key === blankKey ? (
           cost ? (
             <>
               <div>
                 Развёртка: <strong>{fmt(blank.w)} × {fmt(blank.h)} мм</strong> · лист{" "}
-                <strong>{cardboard.sheetWidthMm} × {cardboard.sheetLengthMm} мм</strong> — помещается{" "}
-                <strong>{cost.perSheet} шт.</strong> (заполнение листа{" "}
+                <strong>{cardboard.sheetWidthMm} × {cardboard.sheetLengthMm} мм</strong>
+                {cardboard.sheetPriceRub > 0 ? <> за <strong>{fmt(cardboard.sheetPriceRub)} ₽</strong> ({fmt(pricePerM2)} ₽/м²)</> : null}
+                {" "}— помещается <strong>{cost.perSheet} шт.</strong> (заполнение листа{" "}
                 {cost.utilization.toFixed(1).replace(".", ",")}%).
               </div>
               <div>
@@ -1569,15 +1618,19 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
               <div>
                 Работа: <strong>{fmt(cost.workRub)} ₽/шт</strong>
                 {cost.isBigBox ? " (большая коробка)" : ""}
-                {cardboard.markupPct ? (
-                  <> · наценка марки +{cardboard.markupPct}%</>
+              </div>
+              <div>
+                Себестоимость: <strong>{fmt(cost.costRub)} ₽/шт</strong>
+                {cost.cardboardMarkupPct ? (
+                  <> · картон дороже базы +{fmt(cost.cardboardMarkupPct)}% (+{fmt(cost.cardboardMarkupRub)} ₽)</>
                 ) : null}
                 {sizeMarkupRub ? (
                   <> · наценка за размер +{fmt(sizeMarkupRub)} ₽</>
                 ) : null}
               </div>
               <div style={{ fontSize: 17 }}>
-                Чистая себестоимость: <strong>{fmt(cost.totalRub)} ₽/шт</strong> — клиенту покажем{" "}
+                Наценка к себестоимости +{cost.marginPct}% (+{fmt(cost.marginRub)} ₽) → цена:{" "}
+                <strong>{fmt(cost.totalRub)} ₽/шт</strong> — клиенту покажем{" "}
                 <strong>
                   {cost.clientMinRub.toLocaleString("ru-RU")}–{cost.clientMaxRub.toLocaleString("ru-RU")} ₽
                 </strong>

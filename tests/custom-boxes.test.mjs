@@ -257,3 +257,29 @@ test("толщина, стандартный лист, цена за м² и р�
   assert.equal(t23.sheetLengthMm, 1150);
   assert.ok(dflt.cardboards.every((c) => c.pricePerM2Rub === 0));
 });
+
+test("цена листа выводится из цены за м² (старые конфиги), наценка к себестоимости по умолчанию 60%", () => {
+  const cleaned = sanitizeCustomBoxesConfig({
+    cardboards: [
+      {
+        id: "c1", code: "Т-23 Е", name: "Бурый", enabled: true,
+        sheetWidthMm: 1440, sheetLengthMm: 1150, pricePerM2Rub: 30,
+      },
+      {
+        id: "c2", code: "Т-24 В", name: "Бурый", enabled: true,
+        sheetWidthMm: 1440, sheetLengthMm: 1150, sheetPriceRub: 80,
+      },
+    ],
+  });
+  // 30 ₽/м² × 1,656 м² = 49,68 ₽ за лист — посчиталось само.
+  assert.equal(cleaned.cardboards[0].sheetPriceRub, 49.68);
+  // Явно заданная цена листа не перезаписывается.
+  assert.equal(cleaned.cardboards[1].sheetPriceRub, 80);
+  assert.equal(cleaned.general.priceMarginPct, 60);
+
+  const clamped = sanitizeCustomBoxesConfig({ general: { priceMarginPct: 5000 } });
+  assert.equal(clamped.general.priceMarginPct, 1000);
+  const dflt = cloneDefaultCustomBoxesConfig();
+  assert.equal(dflt.general.priceMarginPct, 60);
+  assert.ok(dflt.cardboards.every((c) => c.sheetPriceRub === 0));
+});
