@@ -57,6 +57,7 @@ export async function openDie(id: string): Promise<Draft> {
     scale: die.scale,
     productIds: die.summary.productIds,
     work: die.summary.work,
+    fefco: die.summary.fefco ?? "",
     notes: [],
   });
 }
@@ -73,6 +74,7 @@ export async function saveDie(draft: Draft, id: string | null): Promise<EpsDieIn
       drawing: draft.source,
       productIds: draft.productIds,
       work: draft.work,
+      fefco: draft.fefco,
     }),
   );
   return die;
@@ -91,7 +93,7 @@ export function sameFileDie(dies: readonly EpsDieInfo[], fileName: string): EpsD
 export async function readDraft(
   file: File,
   key: string,
-  { productIds, work }: Pick<Draft, "productIds" | "work">,
+  { productIds, work, fefco }: Pick<Draft, "productIds" | "work" | "fefco">,
 ): Promise<Draft> {
   try {
     if (file.size > MAX_FILE_BYTES) throw new EpsReadError("Файл больше 60 МБ");
@@ -106,6 +108,7 @@ export async function readDraft(
       scale: 1,
       productIds,
       work,
+      fefco,
       notes,
     });
   } catch (e) {

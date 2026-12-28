@@ -17,6 +17,10 @@ export interface CartonDie {
   /** Сторона B заготовки, мм. */
   b: number;
   note?: string;
+  /** Номер FEFCO, если штанцформа пришла из CAD/EPS с назначением. */
+  fefco?: string;
+  /** Id штанца в базе EPS (таблица eps_dies), если он оттуда. */
+  epsDieId?: string;
 }
 
 /**

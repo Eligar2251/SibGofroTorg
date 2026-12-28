@@ -1,0 +1,186 @@
+/* =========================================================
+   FILE: src/components/admin/carton-cad/cad-hub.css
+   Объединённый раздел «Штанцы и CAD»: вкладки поверх существующих
+   клиентов (EPS, раскладка, калькулятор, реестр). Цвета — только
+   токены активной темы админки (--adm-*), поэтому раздел следует
+   за тёмными темами сайта; сам CAD внутри iframe всегда тёмный
+   (public/carton-cad/styles.css).
+   ========================================================= */
+
+.cad-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.cad-hub__head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cad-hub__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--adm-ink);
+}
+
+.cad-hub__note {
+  margin: 0;
+  color: var(--adm-ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 880px;
+}
+
+.cad-hub__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cad-hub__tab {
+  border: 1px solid var(--adm-border);
+  background: var(--adm-card);
+  color: var(--adm-ink-soft);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cad-hub__tab:hover {
+  border-color: var(--adm-border-mid);
+  color: var(--adm-ink);
+}
+
+.cad-hub__tab--on {
+  background: var(--adm-ink-deep);
+  border-color: var(--adm-ink-deep);
+  color: var(--adm-on-pine);
+}
+
+.cad-hub__panel {
+  min-width: 0;
+}
+
+.cad-hub__panel[hidden] {
+  display: none;
+}
+
+/* ── CAD-редактор + панель сохранения ── */
+
+.cad-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  align-items: start;
+}
+
+.cad-frame-wrap {
+  border: 1px solid var(--adm-border);
+  border-radius: var(--adm-r);
+  overflow: hidden;
+  background: #0f1115;
+  min-width: 0;
+}
+
+.cad-frame {
+  display: block;
+  width: 100%;
+  height: clamp(620px, calc(100dvh - 230px), 940px);
+  border: 0;
+}
+
+.cad-save {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 12px;
+}
+
+.cad-save__facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.cad-save__facts dt {
+  color: var(--adm-ink-muted);
+  font-size: 12px;
+}
+
+.cad-save__facts dd {
+  margin: 2px 0 0;
+  font-weight: 650;
+  color: var(--adm-ink);
+  overflow-wrap: anywhere;
+}
+
+.cad-save__price {
+  border: 1px solid var(--adm-border);
+  border-radius: var(--adm-r-sm);
+  background: var(--adm-paper);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--adm-ink-soft);
+}
+
+.cad-save__price strong {
+  color: var(--adm-ink);
+}
+
+.cad-save__log {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cad-save__log li {
+  border-radius: var(--adm-r-sm);
+  padding: 8px 10px;
+  border: 1px solid var(--adm-border);
+  background: var(--adm-paper);
+  color: var(--adm-ink-soft);
+}
+
+.cad-save__log li[data-kind="ok"] {
+  border-color: var(--adm-pine-line);
+  color: var(--adm-ink);
+}
+
+.cad-save__log li[data-kind="err"] {
+  border-color: var(--adm-rust-line);
+  color: var(--adm-rust);
+}
+
+.cad-save__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .cad-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .cad-save {
+    position: static;
+  }
+
+  .cad-frame {
+    height: clamp(560px, 72dvh, 760px);
+  }
+}

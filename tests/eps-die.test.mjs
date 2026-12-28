@@ -197,13 +197,16 @@ test("проверка чертежа: чужие данные в путь не 
   assert.deepEqual(flattenLine("M0 0L10 0L10 5Z"), [0, 0, 10, 0, 10, 5, 0, 0]);
 });
 
-test("вкладка в «Инструментах», доступ как у остальных штанцформ", () => {
-  assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === "eps-dies")?.suffix, "/eps-dies");
-  assert.equal(ADMIN_NAV_DEFAULT_GROUP["eps-dies"], "g_tools");
+test("штанцы EPS — вкладка объединённого раздела в «Инструментах»", () => {
+  assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === "eps-dies"), undefined);
+  assert.equal(ADMIN_NAV_CATALOG.find((i) => i.id === "cad-dies")?.suffix, "/cad");
+  assert.equal(ADMIN_NAV_DEFAULT_GROUP["cad-dies"], "g_tools");
   for (const role of ["owner", "admin", "manager"]) {
-    assert.equal(canAccessAdminPage(role, "/secret/eps-dies", "secret"), true);
+    assert.equal(canAccessAdminPage(role, "/secret/cad", "secret"), true);
+    assert.equal(canAccessAdminPage(role, "/secret/eps-dies", "secret"), true, "старый адрес редиректит в раздел");
     assert.equal(canAccessAdminApi(role, "/api/admin/eps-dies", "POST"), true);
   }
+  assert.equal(canAccessAdminPage("wastepaper", "/secret/cad", "secret"), false);
   assert.equal(canAccessAdminPage("wastepaper", "/secret/eps-dies", "secret"), false);
   assert.equal(canAccessAdminApi("wastepaper", "/api/admin/eps-dies", "POST"), false);
 });

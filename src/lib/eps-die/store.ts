@@ -39,6 +39,8 @@ export interface EpsDieSummary {
   productIds: string[];
   /** Работа за одну коробку, ₽. */
   work: number;
+  /** Номер FEFCO конструкции, пусто — не задан. */
+  fefco: string;
 }
 
 export interface EpsDieInfo {
@@ -95,6 +97,11 @@ function productIdsOf(raw: unknown): string[] {
   return [...new Set(ids)].slice(0, MAX_PRODUCTS);
 }
 
+/** Номер FEFCO: короткий текст как есть («0427», «FEFCO 0427»). */
+function fefcoOf(raw: unknown): string {
+  return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 24) : "";
+}
+
 /** Цена работы: неотрицательное число, до копеек. */
 function workOf(raw: unknown): number {
   const value = Math.round((Number(raw) || 0) * 100) / 100;
@@ -102,7 +109,7 @@ function workOf(raw: unknown): number {
 }
 
 /** То, что человек указал сам, а не прочитано из чертежа. */
-type Extra = Pick<EpsDieSummary, "productIds" | "work">;
+type Extra = Pick<EpsDieSummary, "productIds" | "work" | "fefco">;
 
 function toInfo(row: Row): EpsDieInfo {
   return {
@@ -119,6 +126,7 @@ function toInfo(row: Row): EpsDieInfo {
       perf: Number(row.summary?.perf) || 0,
       productIds: productIdsOf(row.summary?.productIds),
       work: workOf(row.summary?.work),
+      fefco: fefcoOf(row.summary?.fefco),
     },
     createdBy: row.created_by || null,
     createdAt: row.created_at,
@@ -154,6 +162,8 @@ export interface EpsDieInput {
   productIds?: unknown;
   /** Не прислали — цена работы остаётся прежней. */
   work?: unknown;
+  /** Не прислали — номер FEFCO остаётся прежним. Пустая строка — снять. */
+  fefco?: unknown;
 }
 
 function toColumns(input: EpsDieInput, extra: Extra) {
@@ -199,6 +209,7 @@ export async function createEpsDie(
     ...toColumns(input, {
       productIds: productIdsOf(input.productIds),
       work: workOf(input.work),
+      fefco: fefcoOf(input.fefco),
     }),
     created_by: createdBy,
     created_at: now,
@@ -210,13 +221,18 @@ export async function createEpsDie(
 }
 
 export async function updateEpsDie(id: string, input: EpsDieInput): Promise<EpsDieInfo> {
-  const extra: Extra = { productIds: productIdsOf(input.productIds), work: workOf(input.work) };
-  if (input.productIds === undefined || input.work === undefined) {
+  const extra: Extra = {
+    productIds: productIdsOf(input.productIds),
+    work: workOf(input.work),
+    fefco: fefcoOf(input.fefco),
+  };
+  if (input.productIds === undefined || input.work === undefined || input.fefco === undefined) {
     const old = await getAdminDb().from(TABLE).select("summary").eq("id", id).maybeSingle();
     check(old.error);
     const summary = (old.data as Pick<Row, "summary"> | null)?.summary;
     if (input.productIds === undefined) extra.productIds = productIdsOf(summary?.productIds);
     if (input.work === undefined) extra.work = workOf(summary?.work);
+    if (input.fefco === undefined) extra.fefco = fefcoOf(summary?.fefco);
   }
   const { data, error } = await getAdminDb()
     .from(TABLE)

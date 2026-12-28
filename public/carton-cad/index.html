@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CartonLab — CAD для картонной упаковки</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-mode="draft">
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b>CartonLab</b></div>
+    <nav class="tabs" aria-label="Режим">
+      <button data-mode="draft">Чертёж</button>
+      <button data-mode="3d">3D-модель</button>
+      <button data-mode="sheet">Лист</button>
+    </nav>
+    <div class="files">
+      <label class="btn">Импорт EPS<input id="eps" type="file" accept=".eps,.ai,application/postscript"></label>
+      <label class="btn">Открыть<input id="open" type="file" accept=".json,application/json"></label>
+      <button class="btn" data-act="save">Сохранить</button>
+      <button class="btn red" data-act="svg">SVG</button>
+      <button class="btn red" data-act="dxf">DXF</button>
+    </div>
+  </header>
+  <main class="app">
+    <aside class="side" id="left"></aside>
+    <section class="work">
+      <div class="bar" id="bar"></div>
+      <div class="stage">
+        <div class="pane p2d"><canvas id="cad" tabindex="0" aria-label="Поле чертежа"></canvas></div>
+        <div class="pane psh"><canvas id="sheet" tabindex="0" aria-label="Лист с раскладкой"></canvas></div>
+        <div class="pane p3d">
+          <canvas id="v3" aria-label="3D-модель, свёрнутая из чертежа"></canvas>
+          <div class="info3" id="info3"></div>
+          <div class="ctl3">
+            <label>Сборка <output id="oT">100%</output><input id="T" type="range" min="0" max="100" value="100"></label>
+            <label>Крышка <output id="oO">50°</output><input id="O" type="range" min="0" max="120" value="50"></label>
+            <button class="btn" data-act="play" id="play">Показать сборку</button>
+            <button class="btn" data-act="fit3">Вписать</button>
+            <label class="chk"><input id="lines" type="checkbox" checked>Рез и биговка цветом</label>
+          </div>
+        </div>
+      </div>
+      <div class="status"><span id="hint"></span><span id="coord"></span></div>
+    </section>
+    <aside class="side" id="right"></aside>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

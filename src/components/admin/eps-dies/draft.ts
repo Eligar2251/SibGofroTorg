@@ -27,6 +27,8 @@ export interface Draft {
   productIds: string[];
   /** Работа за одну коробку, ₽. */
   work: number;
+  /** Номер FEFCO конструкции, пусто — не задан. */
+  fefco: string;
   /** Линии в настоящих размерах, мм. */
   drawing: DieDrawing;
   geometry: DieGeometry;

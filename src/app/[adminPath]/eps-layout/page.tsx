@@ -1,23 +1,17 @@
 // =========================================================
 // FILE: src/app/[adminPath]/eps-layout/page.tsx
-// Админ-страница «Раскладка из EPS»: заготовки из файлов EPS и из базы,
-// привязка к товарам, размещение на листе. ?product=id открывает сразу
-// заготовки этого товара.
+// Старый адрес «Раскладка из EPS». Раздел объединён в «Штанцы и CAD»
+// (/{adminPath}/cad?tab=layout) — адрес сохранён для ссылок из
+// карточек товаров (?product=id), ведёт редиректом во вкладку
+// раскладки с тем же товаром.
 // =========================================================
 
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
 import { canAccessAdminPage } from "@/lib/admin-rbac";
 import { ADMIN_PATH } from "@/lib/admin-path";
-import { getCartonCalcDatabase } from "@/lib/carton-calc-db";
-import { getDieProducts } from "@/lib/eps-die/products";
-import { EpsLayoutClient } from "@/components/admin/eps-layout/EpsLayoutClient";
 
 export const dynamic = "force-dynamic";
-
-export const metadata = {
-  title: "Раскладка из EPS — Админка СибГофроТорг",
-};
 
 export default async function AdminEpsLayoutPage({
   params,
@@ -33,18 +27,9 @@ export default async function AdminEpsLayoutPage({
   if (!session) notFound();
   if (!canAccessAdminPage(session.role, `/${adminPath}/eps-layout`, adminPath)) notFound();
 
-  const [products, { formats }, { product }] = await Promise.all([
-    getDieProducts(),
-    getCartonCalcDatabase(),
-    searchParams,
-  ]);
+  const { product } = await searchParams;
   const productId = typeof product === "string" ? product : "";
-  return (
-    <EpsLayoutClient
-      key={productId}
-      products={products}
-      initialFormats={formats}
-      productId={productId}
-    />
+  redirect(
+    `/${adminPath}/cad?tab=layout${productId ? `&product=${encodeURIComponent(productId)}` : ""}`,
   );
 }
