@@ -54,7 +54,19 @@ const ROLE_STYLE: Record<Exclude<LineRole, "skip">, Omit<DieStyle, "role"> & { r
 };
 
 /** Сущности CAD → чертёж базы сайта. Вспомогательные линии и метки пропускаются. */
-export function cadEntsToDrawing(ents: readonly CadEnt[]): DieDrawing {
+/** Ключ отрезка для метаданных сгибов: концы без порядка, до тысячных. */
+function segKey(x1: number, y1: number, x2: number, y2: number): string {
+  const a = [round3(x1), round3(y1)];
+  const b = [round3(x2), round3(y2)];
+  const [p, q] =
+    a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]) ? [a, b] : [b, a];
+  return `${p[0]},${p[1]}|${q[0]},${q[1]}`;
+}
+
+export function cadEntsToDrawing(
+  ents: readonly CadEnt[],
+  opts?: { viewOpen?: number },
+): DieDrawing {
   const styles: DieStyle[] = [];
   const styleIndex = new Map<LineRole, number>();
   const lines: DieDrawing["lines"] = [];
@@ -66,12 +78,29 @@ export function cadEntsToDrawing(ents: readonly CadEnt[]): DieDrawing {
     if (p.length >= 4) return `M${num(p[0])} ${num(p[1])}L${num(p[2])} ${num(p[3])}`;
     return "";
   };
+  const creaseMeta: NonNullable<DieDrawing["creaseMeta"]> = [];
   for (const e of ents) {
     if (e.k === "m" || e.t === "guide") continue;
     const role: LineRole = e.t === "cut" || e.t === "crease" || e.t === "perf" ? e.t : "skip";
     if (role === "skip") continue;
     const d = entPath(e);
     if (!d) continue;
+    // Ручные углы/очередь/крышку биговки пишем рядом с чертежом —
+    // без этого сохранение в базу их теряло.
+    if (role === "crease" && e.k === "l" && e.p.length >= 4) {
+      const angle = typeof e.angle === "number" && Number.isFinite(e.angle) ? e.angle : undefined;
+      const stage = typeof e.stage === "number" && Number.isFinite(e.stage) ? e.stage : undefined;
+      const lid = typeof e.lid === "boolean" ? e.lid : undefined;
+      if (angle !== undefined || stage !== undefined || lid !== undefined) {
+        creaseMeta.push({
+          x1: round3(e.p[0]), y1: round3(e.p[1]),
+          x2: round3(e.p[2]), y2: round3(e.p[3]),
+          ...(angle !== undefined ? { angle } : {}),
+          ...(stage !== undefined ? { stage } : {}),
+          ...(lid !== undefined ? { lid } : {}),
+        });
+      }
+    }
     let s = styleIndex.get(role);
     if (s === undefined) {
       s = styles.length;
@@ -80,12 +109,26 @@ export function cadEntsToDrawing(ents: readonly CadEnt[]): DieDrawing {
     }
     lines.push({ s, d });
   }
-  return { version: 1, styles, lines };
+  const viewOpen =
+    opts?.viewOpen !== undefined && Number.isFinite(opts.viewOpen)
+      ? Math.min(120, Math.max(0, opts.viewOpen))
+      : undefined;
+  return {
+    version: 1,
+    styles,
+    lines,
+    ...(creaseMeta.length ? { creaseMeta } : {}),
+    ...(viewOpen !== undefined ? { viewOpen } : {}),
+  };
 }
 
 /** Чертёж базы сайта → сущности CAD (для «открыть в CAD»). */
 export function drawingToCadEnts(drawing: DieDrawing): CadEnt[] {
   const ents: CadEnt[] = [];
+  const metaBySeg = new Map<string, NonNullable<DieDrawing["creaseMeta"]>[number]>();
+  for (const m of drawing.creaseMeta ?? []) {
+    metaBySeg.set(segKey(m.x1, m.y1, m.x2, m.y2), m);
+  }
   drawing.lines.forEach((line, li) => {
     const role = roleOf(drawing, line);
     if (role === "skip") return;
@@ -98,7 +141,16 @@ export function drawingToCadEnts(drawing: DieDrawing): CadEnt[] {
     let seq = 0;
     const seg = (k: "l" | "c", p: number[]) => {
       if (k === "c" || Math.hypot(p[2] - p[0], p[3] - p[1]) > 1e-4) {
-        ents.push({ id: `cad-${li}-${seq++}`, k, t, p });
+        const ent: CadEnt = { id: `cad-${li}-${seq++}`, k, t, p };
+        if (t === "crease" && k === "l") {
+          const m = metaBySeg.get(segKey(p[0], p[1], p[2], p[3]));
+          if (m) {
+            if (m.angle !== undefined) ent.angle = m.angle;
+            if (m.stage !== undefined) ent.stage = m.stage;
+            if (m.lid !== undefined) ent.lid = m.lid;
+          }
+        }
+        ents.push(ent);
       }
     };
     for (const m of String(line.d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {

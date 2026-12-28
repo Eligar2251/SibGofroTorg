@@ -88,7 +88,12 @@ export function trayPrepare(ents, an) {
   const g = single(an);
   if (!g) return null;
   const M = new Map();
-  const set = (q, stage, o = {}) => q && q.cs.forEach(c => M.set(c.id, { angle: 90, stage, lid: false, slide: 0, ...o }));
+  const set = (q, stage, o = {}) => q && q.cs.forEach(c => M.set(c.id, {
+    angle: typeof c.angle === 'number' ? c.angle : 90,
+    stage: typeof c.stage === 'number' ? c.stage : stage,
+    lid: typeof c.lid === 'boolean' ? c.lid : false,
+    slide: 0, ...o
+  }));
   const P = [g.K, g.F];
   (g.A ? g.S : P).forEach(q => set(q, 1));
   // Уголок прижимается к соседней стенке, чтобы второй слой не проходил сквозь него
