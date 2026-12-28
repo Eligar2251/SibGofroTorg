@@ -1075,6 +1075,42 @@
   background: #f4f6f5;
 }
 
+.cbx-model {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(160deg, #141a18 0%, #1d2a24 100%);
+}
+.cbx-model__gl,
+.cbx-model__flat {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cbx-model__gl {
+  touch-action: none;
+  Linden: grab;
+}
+.cbx-model__badge {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  background: rgba(16, 24, 20, 0.72);
+  color: #eaf5ee;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 4px 9px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.cbx-summary__price-note {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+  opacity: 0.85;
+}
 .cbx-summary__preview img {
   width: 100%;
   height: 100%;

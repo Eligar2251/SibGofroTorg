@@ -31,8 +31,20 @@ export type CustomBoxPriceEstimate =
       max: number;
       /** Сколько ближайших коробок прайса вошло в оценку. */
       matchCount: number;
+      /** Применённая наценка за марку картона, %. */
+      markupPct?: number;
+      /** Применённая наценка за размер, ₽/шт. */
+      deltaRub?: number;
     }
   | { kind: "after-quote" };
+
+/** Настройки наценок из админки самосборных: марка картона (%) и размер (₽/шт). */
+export interface CustomBoxPriceAdjustments {
+  /** Наценка за марку картона, % к ориентиру цены. */
+  markupPct?: number;
+  /** Наценка за размер коробки, ₽/шт сверху. */
+  deltaRub?: number;
+}
 
 /**
  * Цена строится по БЛИЖАЙШЕМУ размеру коробки с сайта — точное
@@ -85,7 +97,8 @@ export function estimateCustomBoxPrice(
   lengthMm: number,
   widthMm: number,
   heightMm: number,
-  boxes: readonly CatalogBoxPriceInput[]
+  boxes: readonly CatalogBoxPriceInput[],
+  adjustments?: CustomBoxPriceAdjustments
 ): CustomBoxPriceEstimate {
   const customer = sortedDims(lengthMm, widthMm, heightMm);
   if (!customer) return { kind: "after-quote" };
@@ -132,13 +145,25 @@ export function estimateCustomBoxPrice(
     sum += match.price * adjustment;
   }
   const anchor = sum / matches.length;
-  const center = Math.round(anchor);
+  // Наценки из админки: за марку картона (процент) и за размер (рубли сверху).
+  const markupPct =
+    adjustments?.markupPct && Number.isFinite(adjustments.markupPct)
+      ? Math.min(1000, Math.max(-90, adjustments.markupPct))
+      : 0;
+  const deltaRub =
+    adjustments?.deltaRub && Number.isFinite(adjustments.deltaRub)
+      ? Math.min(100_000, Math.max(-100_000, adjustments.deltaRub))
+      : 0;
+  const adjusted = Math.max(1, anchor * (1 + markupPct / 100) + deltaRub);
+  const center = Math.round(adjusted);
 
   return {
     kind: "range",
     min: Math.max(1, center - RANGE_HALF),
     max: center + RANGE_HALF,
     matchCount: matches.length,
+    ...(markupPct ? { markupPct } : {}),
+    ...(deltaRub ? { deltaRub } : {}),
   };
 }
 

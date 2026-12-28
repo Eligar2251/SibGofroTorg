@@ -22,6 +22,8 @@ export interface CustomBoxSizeOption {
   widthMm: number;
   heightMm: number;
   description: string;
+  /** Наценка за этот размер, ₽/шт (0 — без наценки). Настраивается в админке. */
+  markupRub: number;
   enabled: boolean;
 }
 
@@ -34,6 +36,8 @@ export interface CustomBoxCardboardOption {
   color: string;
   badge: string;
   description: string;
+  /** Наценка за марку картона, % к цене (0 — без наценки). Настраивается в админке. */
+  markupPct: number;
   enabled: boolean;
 }
 
@@ -46,6 +50,13 @@ export interface CustomBoxFefcoOption {
   assemblyNote: string;
   imageUrl: string;
   imagePublicId: string;
+  /**
+   * Привязанный штанц из базы CAD/EPS (id записи eps_dies): его развёртка
+   * используется для 3D/2D-модели этой конструкции на сайте.
+   * Пусто — модель строится по встроенному шаблону CAD (если есть) или
+   * показывается общая 2D-схема открытой коробки.
+   */
+  dieId: string;
   enabled: boolean;
 }
 
@@ -63,6 +74,8 @@ export interface CustomBoxGeneralConfig {
   sampleCheckboxLabel: string;
   allowCustomSize: boolean;
   customSizeHint: string;
+  /** Наценка за свой (не пресетный) размер, ₽/шт. Настраивается в админке. */
+  customSizeMarkupRub: number;
   contactNote: string;
 }
 
@@ -94,6 +107,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       "Понимаю и согласен(на): производство партии запускается только после изготовления и согласования образца",
     allowCustomSize: true,
     customSizeHint: "Укажите внутренние размеры коробки: длина × ширина × высота (мм)",
+    customSizeMarkupRub: 0,
     contactNote:
       "Менеджер свяжется с вами, уточнит детали заказа, посчитает точную стоимость и согласует изготовление пилотного образца.",
   },
@@ -105,6 +119,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       widthMm: 150,
       heightMm: 80,
       description: "Косметика, свечи, аксессуары, небольшие наборы",
+      markupRub: 0,
       enabled: true,
     },
     {
@@ -114,6 +129,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       widthMm: 180,
       heightMm: 100,
       description: "Заказы маркетплейсов, гаджеты, уходовая продукция",
+      markupRub: 0,
       enabled: true,
     },
     {
@@ -123,6 +139,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       widthMm: 220,
       heightMm: 100,
       description: "Подарочные боксы, текстиль, одежда, полиграфия",
+      markupRub: 0,
       enabled: true,
     },
     {
@@ -132,6 +149,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       widthMm: 320,
       heightMm: 45,
       description: "Плоские заказы, пицца, пироги, альбомы",
+      markupRub: 0,
       enabled: true,
     },
     {
@@ -141,6 +159,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       widthMm: 250,
       heightMm: 120,
       description: "Обувь, бытовая техника, крупные наборы",
+      markupRub: 0,
       enabled: true,
     },
     {
@@ -150,6 +169,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       widthMm: 300,
       heightMm: 150,
       description: "Объёмные отправления и комплектация партий",
+      markupRub: 0,
       enabled: true,
     },
   ],
@@ -164,6 +184,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       badge: "Популярный",
       description:
         "Тонкий и аккуратный профиль для подарочной упаковки, косметики, электроники и маркетплейсов.",
+      markupPct: 0,
       enabled: true,
     },
     {
@@ -176,6 +197,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       badge: "Презентация",
       description:
         "Белый внешний лайнер — чисто выглядит на полке и подходит под фирменную печать или наклейку.",
+      markupPct: 0,
       enabled: true,
     },
     {
@@ -188,6 +210,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       badge: "Оптимальный",
       description:
         "Повышенная жёсткость и защита углов при доставке. Хорош для средних и тяжёлых вложений.",
+      markupPct: 0,
       enabled: true,
     },
     {
@@ -200,6 +223,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       badge: "",
       description:
         "Надёжная транспортная защита в сочетании с аккуратным светлым внешним видом.",
+      markupPct: 0,
       enabled: true,
     },
     {
@@ -212,6 +236,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       badge: "Усиленный",
       description:
         "Максимальная амортизация среди трёхслойных марок — для хрупких и тяжёлых товаров.",
+      markupPct: 0,
       enabled: true,
     },
   ],
@@ -226,6 +251,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       assemblyNote: "Сборка без клея и скотча за ~10 сек",
       imageUrl: "/images/fefco/fefco-0427.jpg",
       imagePublicId: "",
+      dieId: "",
       enabled: true,
     },
     {
@@ -238,6 +264,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       assemblyNote: "Повышенная жёсткость бортов",
       imageUrl: "/images/fefco/fefco-0421.jpg",
       imagePublicId: "",
+      dieId: "",
       enabled: true,
     },
     {
@@ -250,6 +277,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       assemblyNote: "Минимум места в плоском виде",
       imageUrl: "/images/fefco/fefco-0426.jpg",
       imagePublicId: "",
+      dieId: "",
       enabled: true,
     },
     {
@@ -262,6 +290,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       assemblyNote: "Плотная фиксация крышки",
       imageUrl: "/images/fefco/fefco-0471.jpg",
       imagePublicId: "",
+      dieId: "",
       enabled: true,
     },
   ],
@@ -270,6 +299,13 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
 function clipText(value: unknown, max: number, fallback = ""): string {
   const s = typeof value === "string" ? value.replace(/\r\n/g, "\n").trim() : "";
   return (s || fallback).slice(0, max);
+}
+
+/** Денежная поправка (наценка): число с копейками в заданных границах. */
+function moneyNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const n = Math.round((Number(value) || 0) * 100) / 100;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
 }
 
 function positiveInt(value: unknown, fallback: number, min = 1, max = 100_000): number {
@@ -332,6 +368,7 @@ function sanitizeGeneral(raw: unknown): CustomBoxGeneralConfig {
     sampleCheckboxLabel: clipText(obj.sampleCheckboxLabel, 260, d.sampleCheckboxLabel),
     allowCustomSize: typeof obj.allowCustomSize === "boolean" ? obj.allowCustomSize : d.allowCustomSize,
     customSizeHint: clipText(obj.customSizeHint, 220, d.customSizeHint),
+    customSizeMarkupRub: moneyNumber(obj.customSizeMarkupRub, d.customSizeMarkupRub, -100_000, 100_000),
     contactNote: clipText(obj.contactNote, 360, d.contactNote),
   };
 }
@@ -368,6 +405,7 @@ function sanitizeSizes(raw: unknown): CustomBoxSizeOption[] {
       widthMm,
       heightMm,
       description: clipText(obj.description, 180, ""),
+      markupRub: moneyNumber(obj.markupRub, 0, -100_000, 100_000),
       enabled: obj.enabled !== false,
     });
   }
@@ -393,6 +431,7 @@ function sanitizeCardboards(raw: unknown): CustomBoxCardboardOption[] {
       color: clipText(obj.color, 40, ""),
       badge: clipText(obj.badge, 32, ""),
       description: clipText(obj.description, 260, ""),
+      markupPct: moneyNumber(obj.markupPct, 0, -90, 1000),
       enabled: obj.enabled !== false,
     });
   }
@@ -418,6 +457,7 @@ function sanitizeFefcoTypes(raw: unknown): CustomBoxFefcoOption[] {
       assemblyNote: clipText(obj.assemblyNote, 120, ""),
       imageUrl: sanitizeCustomBoxImageUrl(obj.imageUrl),
       imagePublicId: clipText(obj.imagePublicId, 240, ""),
+      dieId: clipText(obj.dieId, 120, "").replace(/\s+/g, ""),
       enabled: obj.enabled !== false,
     });
   }
@@ -471,6 +511,12 @@ export interface CustomBoxOrderDraft {
   leadTimeQtyBase: number;
   leadTimeNormalDays: number;
   leadTimeBusyDays: number;
+  /** Наценка за марку картона, % (если учитывалась в примерной цене). */
+  cardboardMarkupPct?: number;
+  /** Наценка за размер, ₽/шт (если учитывалась в примерной цене). */
+  sizeMarkupRub?: number;
+  /** Привязанный к FEFCO штанц из CAD (название) — для производства. */
+  dieName?: string;
   /**
    * Примерная цена по подбору (диапазон по похожим коробкам прайса),
    * например «от 30 до 45 ₽/шт». Пусто — не считалась.
@@ -502,6 +548,13 @@ export function buildCustomBoxOrderPayload(draft: CustomBoxOrderDraft): {
     ...(draft.estimatedPriceText
       ? [`Примерная цена по подбору: ${draft.estimatedPriceText}`]
       : []),
+    ...(draft.cardboardMarkupPct
+      ? [`Наценка за марку картона: +${draft.cardboardMarkupPct}%`]
+      : []),
+    ...(draft.sizeMarkupRub
+      ? [`Наценка за размер: +${draft.sizeMarkupRub} ₽/шт`]
+      : []),
+    ...(draft.dieName ? [`Штанц из CAD по FEFCO: ${draft.dieName}`] : []),
     "Цена: рассчитывается по заявке",
     `Сроки: ${draft.leadTimeQtyBase} шт. — до ${draft.leadTimeNormalDays} дн. (при большой загрузке до ${draft.leadTimeBusyDays} дн.)`,
     `Согласование образца: ${draft.sampleAcknowledged ? "подтверждено клиентом (запуск только после утверждения образца)" : "не подтверждено"}`,
