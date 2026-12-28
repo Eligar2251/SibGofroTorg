@@ -76,7 +76,8 @@
     "test:pc-working-live": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/pc-working-live.test.mjs tests/pc-working-auto.test.mjs tests/pc-local-archives.test.mjs",
     "test:pc-working-live-http": "node --experimental-strip-types --import ./tests/ts-register.mjs --test --test-concurrency=1 tests/pc-working-live-http.test.mjs tests/pc-npm-dev-http.test.mjs",
     "test:pc-reconcile-primitives": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/pc-change-root.test.mjs tests/pc-merge-apply-sql.test.mjs tests/full-migration-install.test.mjs",
-    "test:admin-backup-display": "node --experimental-strip-types --test tests/admin-backup-display.test.mjs"
+    "test:admin-backup-display": "node --experimental-strip-types --test tests/admin-backup-display.test.mjs",
+    "test:sale-discount": "node --experimental-strip-types --import ./tests/ts-register.mjs --test tests/sale-discount.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.8",

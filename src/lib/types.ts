@@ -58,6 +58,8 @@ export interface FirestoreProduct {
   discountType?: "percent" | "fixed" | null | undefined;
   discountValue?: number | null | undefined;
   discountBadge?: string | null | undefined;
+  /** Округление цены со скидкой: 0.5 — до полтинника, 1 — до рубля. */
+  discountRounding?: number | null | undefined;
   /** Свой тип размеров товара (иначе — тип категории). */
   dimensionProfileId?: string | null | undefined;
   /** Размеры по профилю: [{key,label,value,unit}] — у каждого поля своя единица. */
@@ -68,6 +70,9 @@ export interface FirestoreProduct {
   featuredOrder?: number | null | undefined;
   /** Товар участвует в секции «Распродажа остатков» на главной. */
   isSale?: boolean | null | undefined;
+  /** Даты акции распродажи (YYYY-MM-DD). Скидка действует только в периоде. */
+  saleStart?: string | null | undefined;
+  saleEnd?: string | null | undefined;
   imageUrl?: string | null | undefined;
   images?: { url: string; publicId: string }[];
   viewCount?: number;
@@ -162,20 +167,89 @@ export interface PopupCampaign {
   updatedAt?: any;
 }
 
+/** Округление цены до заданного шага (0.5 ₽ или 1 ₽) — для массовых скидок. */
+export function roundDiscountedPrice(value: number, rounding?: number | null): number {
+  const step = rounding === 0.5 ? 0.5 : rounding === 1 ? 1 : 0;
+  if (!step) return value;
+  return Math.round(value / step) * step;
+}
+
+/** Ключ даты YYYY-MM-DD в локальной таймзоне (не UTC — иначе «сегодня» уезжает). */
+export function saleDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+const SALE_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Активна ли скидка по датам акции: без дат — бессрочно, иначе только
+ * в периоде [saleStart, saleEnd] (ключи YYYY-MM-DD сравниваются строкой).
+ */
+export function isDiscountPeriodActive(
+  p: { saleStart?: string | null; saleEnd?: string | null },
+  now: Date = new Date()
+): boolean {
+  const today = saleDateKey(now);
+  if (p.saleStart && SALE_DATE_KEY_RE.test(p.saleStart) && today < p.saleStart) return false;
+  if (p.saleEnd && SALE_DATE_KEY_RE.test(p.saleEnd) && today > p.saleEnd) return false;
+  return true;
+}
+
+/** «1 декабря» (+ год, если не текущий) — для подписи периода акции. */
+export function formatSaleDate(key: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(key);
+  if (!m) return key;
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const withYear = Number(m[1]) !== new Date().getFullYear();
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "long",
+    ...(withYear ? { year: "numeric" as const } : {}),
+    timeZone: "UTC",
+  }).format(date);
+}
+
+/** Подпись периода распродажи по товарам секции: самая ранняя дата начала и самая поздняя конца. */
+export function salePeriodLabel(
+  products: readonly { saleStart?: string | null; saleEnd?: string | null }[]
+): string | null {
+  const valid = (v?: string | null): v is string => Boolean(v && SALE_DATE_KEY_RE.test(v));
+  const starts = products.map((p) => p.saleStart).filter(valid).sort();
+  const ends = products.map((p) => p.saleEnd).filter(valid).sort();
+  const start = starts[0];
+  const end = ends[ends.length - 1];
+  if (start && end) return `с ${formatSaleDate(start)} по ${formatSaleDate(end)}`;
+  if (end) return `до ${formatSaleDate(end)}`;
+  if (start) return `с ${formatSaleDate(start)}`;
+  return null;
+}
+
 export function getProductEffectivePrice(product: {
   price: number | null;
   discountType?: "percent" | "fixed" | null;
   discountValue?: number | null;
+  discountRounding?: number | null;
+  saleStart?: string | null;
+  saleEnd?: string | null;
 }): number | null {
   if (product.price == null) return null;
   if (!product.discountType || product.discountValue == null) return product.price;
-  if (product.discountType === "percent") {
-    return Math.max(0, Math.round(product.price * (1 - product.discountValue / 100)));
+  // Даты акции: вне периода скидка не действует — цена как без скидки.
+  if (!isDiscountPeriodActive(product)) return product.price;
+  const raw =
+    product.discountType === "percent"
+      ? product.price * (1 - product.discountValue / 100)
+      : product.discountType === "fixed"
+        ? product.price - product.discountValue
+        : product.price;
+  if (product.discountRounding) {
+    return Math.max(0, roundDiscountedPrice(raw, product.discountRounding));
   }
-  if (product.discountType === "fixed") {
-    return Math.max(0, product.price - product.discountValue);
-  }
-  return product.price;
+  // Без явного округления — прежнее поведение: процент округляем до рубля.
+  return Math.max(0, product.discountType === "percent" ? Math.round(raw) : raw);
 }
 
 export interface OrderItem {

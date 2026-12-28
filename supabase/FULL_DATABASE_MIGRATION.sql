@@ -1746,6 +1746,15 @@ CREATE INDEX IF NOT EXISTS idx_products_sale ON products(is_sale) WHERE is_sale 
 
 
 -- =====================================================================
+-- МИГРАЦИЯ: migration_product_sale_meta.sql
+-- =====================================================================
+-- Массовые скидки: округление цены (0.5/1 ₽) и даты акции распродажи.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS discount_rounding NUMERIC(3,1);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS sale_start DATE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS sale_end DATE;
+
+
+-- =====================================================================
 -- МИГРАЦИЯ: migration_product_volume_and_label_colors.sql
 -- =====================================================================
 -- Автоматический объём коробок и индивидуальные цвета товарных меток.

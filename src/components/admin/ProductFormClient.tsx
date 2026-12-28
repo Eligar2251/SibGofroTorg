@@ -113,6 +113,9 @@ interface ProductData {
   discountType?: "percent" | "fixed" | null;
   discountValue?: number | null;
   discountBadge?: string | null;
+  discountRounding?: number | null;
+  saleStart?: string | null;
+  saleEnd?: string | null;
   isVisible?: boolean | null;
   isFeatured?: boolean | null;
   isSale?: boolean | null;
@@ -478,6 +481,11 @@ export function ProductFormClient({
         ? Number(data.get("discountValue"))
         : null,
       discountBadge: data.get("discountBadge") || null,
+      discountRounding: data.get("discountRounding")
+        ? Number(data.get("discountRounding"))
+        : null,
+      saleStart: data.get("saleStart") || null,
+      saleEnd: data.get("saleEnd") || null,
       isFeatured,
       isSale: data.get("isSale") === "on",
       images,
@@ -1110,6 +1118,43 @@ export function ProductFormClient({
                 placeholder="Напр. -15% или Скидка"
                 className="admin-input"
               />
+            </div>
+          </div>
+
+          <div className="admin-grid-3" style={{ marginTop: 12 }}>
+            <div className="admin-field">
+              <label className="admin-label">Округление цены со скидкой</label>
+              <select
+                name="discountRounding"
+                defaultValue={product?.discountRounding ? String(product.discountRounding) : ""}
+                className="admin-select"
+              >
+                <option value="">Как обычно (процент — до рубля)</option>
+                <option value="0.5">До 0,5 ₽</option>
+                <option value="1">До 1 ₽</option>
+              </select>
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">Распродажа: начало акции</label>
+              <input
+                name="saleStart"
+                type="date"
+                defaultValue={product?.saleStart || ""}
+                className="admin-input"
+              />
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">Распродажа: конец акции</label>
+              <input
+                name="saleEnd"
+                type="date"
+                defaultValue={product?.saleEnd || ""}
+                className="admin-input"
+              />
+              <span className="admin-hint">
+                Пусто — бессрочно. Даты работают вместе с флагом «Распродажа
+                остатков»: секция на главной показывает товары только в периоде.
+              </span>
             </div>
           </div>
         </div>

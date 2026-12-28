@@ -8674,6 +8674,18 @@ body.cookie-banner-visible .cart-popup {
 .sale-head__all {
   flex: 0 0 auto;
 }
+.sale-head__period {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 700;
+}
 
 .sale-grid {
   display: grid;
@@ -8764,6 +8776,15 @@ body.cookie-banner-visible .cart-popup {
   font-weight: 500;
   color: var(--ink-faint);
   text-decoration: line-through;
+}
+.sale-card__discount {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: #b42318;
+  background: #fee2e2;
+  border-radius: 999px;
+  padding: 2px 7px;
 }
 .sale-card__price-muted {
   font-size: 12px;
