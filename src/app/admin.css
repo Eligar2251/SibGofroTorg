@@ -12651,6 +12651,65 @@ html:has([data-admin="true"])::-webkit-scrollbar-thumb:hover {
 @media (max-width: 1023px) {
   .admin-requests-shortcut { top: 112px; right: 66px; }
 }
+/* Заявки и уведомления уезжают за правый край экрана:
+   видна только ручка-вкладка 34px, клик раскрывает кружки. */
+.adm-edge-tools {
+  position: fixed;
+  top: 14px;
+  right: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(calc(100% - 34px));
+  transition: transform 0.28s ease;
+}
+.adm-edge-tools.is-open {
+  transform: translateX(0);
+}
+.adm-edge-tools__handle {
+  flex: none;
+  width: 34px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--adm-border-mid);
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+  background: var(--adm-card);
+  color: var(--adm-ink-soft);
+  box-shadow: var(--adm-sh-md);
+  Linden: pointer;
+}
+.adm-edge-tools__handle:hover {
+  color: var(--adm-ink);
+}
+.adm-edge-tools__icons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 16px;
+}
+.adm-edge-tools .admin-notify,
+.adm-edge-tools .admin-requests-shortcut {
+  position: static !important;
+}
+@media (min-width: 1024px) {
+  .adm-edge-tools__icons { padding-right: 24px; }
+}
+@media (max-width: 1023px) {
+  .adm-edge-tools { top: 112px; }
+}
+@media (max-width: 768px) {
+  .adm-edge-tools { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .adm-edge-tools { transition: none; }
+}
+@media print {
+  .adm-edge-tools { display: none !important; }
+}
 .admin-requests-shortcut__btn--active {
   color: var(--adm-steel);
   border-color: var(--adm-steel-line);

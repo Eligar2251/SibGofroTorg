@@ -155,11 +155,11 @@ function render() { // отложено, чтобы Tab успел переве�
   setTimeout(() => {
     queued = false;
     if (pressed) { waiting = true; return; }
-    const a = document.activeElement, key = a?.dataset?.key, dirty = key && a.tagName === 'INPUT' && a.type !== 'checkbox' && a.value !== a.defaultValue ? a.value : null, open = document.querySelector('[data-d=ref]')?.open;
+    const a = document.activeElement, key = a?.dataset?.key, dirty = key && a.tagName === 'INPUT' && a.type !== 'checkbox' && a.value !== a.defaultValue ? a.value : null, openDs = new Set([...document.querySelectorAll('details[data-d]')].filter(d => d.open).map(d => d.dataset.d));
     document.body.dataset.mode = mode; document.body.classList.toggle('split', split);
     document.querySelectorAll('.tabs button').forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-pressed', b.dataset.mode === mode); });
     $('left').innerHTML = leftHtml(); $('right').innerHTML = rightHtml(); $('bar').innerHTML = barHtml();
-    if (open) document.querySelector('[data-d=ref]').open = true;
+    openDs.forEach(k => { const el = document.querySelector(`details[data-d="${k}"]`); if (el) el.open = true; });
     $('hint').textContent = mode === 'draft' ? HINTS[draft.tool] : mode === 'sheet' ? 'Тяни заготовку мышью. Правая кнопка или пробел — сдвиг поля, колесо — масштаб.' : 'Модель свёрнута по биговкам текущего чертежа.';
     if (key) { const n = document.querySelector(`[data-key="${key}"]`); if (n) { if (dirty !== null) n.value = dirty; n.focus({ preventScroll: true }); if (n.tagName === 'INPUT' && n.type !== 'checkbox' && dirty === null) n.select(); } }
   }, 0);
@@ -540,6 +540,7 @@ function siteSectionHtml() {
   let h = `<section><h2>Сайт СибГофроТорг</h2>`;
   if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
   if (!site.loaded) return h + `<p>Загружаю штанцы и листы с сайта…</p></section>`;
+  h += `<details data-d="siteDies"><summary>Штанцы с сайта (${site.dies.length})</summary><div class="siteblock">`;
   const fefcos = [...new Set(site.dies.map(d => String(d.summary?.fefco || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
   if (fefcos.length) {
     h += `<p style="margin:0 0 8px">FEFCO существующих коробок из EPS — нажми, чтобы открыть развёртку:</p><div class="sitefefco">` + fefcos.map(f => act('siteFefco', `FEFCO ${esc(f)} · ${site.dies.filter(d => String(d.summary?.fefco || '').trim() === f).length}`, '', `data-id="${esc(f)}"`)).join('') + `</div>`;
@@ -553,18 +554,22 @@ function siteSectionHtml() {
   h += found.slice(0, 25).map(d => `<div class="item"><button data-act="siteOpen" data-id="${d.id}">${esc(d.name)}<small>${fmt(d.w)} × ${fmt(d.h)} мм${d.summary?.fefco ? ` · FEFCO ${esc(d.summary.fefco)}` : ''}${d.summary?.productIds?.length ? ` · товаров: ${d.summary.productIds.length}` : ''}</small></button><button data-act="sitePlace" data-id="${d.id}" title="Открыть и положить на лист">На лист</button></div>`).join('');
   h += `</div>`;
   if (!found.length) h += `<p>Штанцев не найдено — сохрани текущий чертёж на сайт кнопкой ниже.</p>`;
+  h += `</div></details>`;
   const f = siteFormat();
+  h += `<details data-d="siteSheets"><summary>Картон и листы (${site.formats.length})${f ? ' — ' + esc(f.name) : ''}</summary><div class="siteblock">`;
   h += `<label class="f" style="margin-top:10px">Лист картона<select data-key="siteFormat">`;
   h += site.formats.map(x => `<option value="${x.id}" ${x.id === site.formatId ? 'selected' : ''}>${esc(x.name)}${x.boardName ? ' · ' + esc(x.boardName) : ''} — ${fmt(x.w)}×${fmt(x.l)}${x.price ? ', ' + fmt(x.price) + ' ₽' : ', цена не задана'}</option>`).join('') || '<option value="">Листов в базе нет</option>';
   h += `</select></label>`;
   if (f && f.price > 0 && f.w > 0 && f.l > 0) h += `<p>${fmt(f.price / ((f.w * f.l) / 1e6))} ₽/м²</p>`;
+  h += `</div></details>`;
   h += `<div class="grid" style="margin-top:10px"><label class="f">FEFCO для сохранения<input type="text" data-key="siteFefco" maxlength="24" value="${esc(site.fefco || cur()?.siteFefco || cur()?.P?.style || '')}" placeholder="0427"></label>${field('Работа за коробку, ₽', 'siteWork', site.work)}</div>`;
   if (site.products.length) {
+    h += `<details data-d="siteProducts"><summary>Товары для развёртки${site.productIds.size ? ` (${site.productIds.size} выбрано)` : ''}</summary><div class="siteblock">`;
     const pq = site.prodQuery.toLowerCase();
     const prods = site.products.filter(p => !pq || p.name.toLowerCase().includes(pq)).slice(0, 8);
     h += `<label class="f" style="margin-top:10px">Товары для этой развёртки<input type="text" data-key="siteProdQuery" value="${esc(site.prodQuery)}" placeholder="найти товар"></label><div class="siteprods">`;
     h += prods.map(p => `<label><input type="checkbox" data-site-prod="${p.id}" ${site.productIds.has(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('') || '<p>Товары не найдены</p>';
-    h += `</div>`;
+    h += `</div></div></details>`;
   }
   h += `<div class="row">${act('siteSave', 'Сохранить на сайт')}</div><p>Текущий чертёж уйдёт в базу штанцев; с товарами — ещё и в реестр FEFCO и калькулятор картона.</p></section>`;
   return h;

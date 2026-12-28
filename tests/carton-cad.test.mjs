@@ -237,7 +237,29 @@ test("раздел «Штанцы и CAD» — только сам CAD, всё �
     "/api/admin/box-die-registry",
     "/api/admin/products",
     "Сохранить на сайт",
+    'data-d="siteDies"',
+    'data-d="siteSheets"',
+    'data-d="siteProducts"',
   ]) {
     assert.ok(app.includes(marker), `в CAD нет: ${marker}`);
   }
+});
+
+test("шапка админки: без надписи «живые данные», заявки и уведомления уезжают за край экрана", () => {
+  for (const rel of [
+    "src/components/admin/AdminShell.tsx",
+    "src/components/admin/mobile/MobileAdminShell.tsx",
+  ]) {
+    const src = read(rel);
+    assert.ok(!src.includes("RealtimeStatusIndicator"), `${rel}: индикатор убран`);
+    assert.ok(!src.includes("живые данные"), `${rel}: надписи «живые данные» нет`);
+    assert.ok(src.includes("AdminEdgeTools"), `${rel}: кружки в уезжающей панели`);
+  }
+  assert.ok(
+    !existsSync(join(ROOT, "src/components/admin/RealtimeStatusIndicator.tsx")),
+    "компонент индикатора удалён",
+  );
+  const css = read("src/app/admin.css");
+  assert.ok(css.includes(".adm-edge-tools"), "стили уезжающей панели на месте");
+  assert.ok(css.includes("translateX(calc(100% - 34px))"), "панель уезжает за экран, видна ручка");
 });

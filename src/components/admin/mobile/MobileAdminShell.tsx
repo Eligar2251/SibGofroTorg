@@ -32,7 +32,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { useIsPhone } from "@/hooks/use-is-mobile";
 import type { AdminRole } from "@/lib/admin-rbac";
-import { RealtimeStatusIndicator } from "@/components/admin/RealtimeStatusIndicator";
+import { AdminEdgeTools } from "@/components/admin/AdminEdgeTools";
 import { AdminNotifications } from "@/components/admin/AdminNotifications";
 import { AdminRequestAlerts } from "@/components/admin/AdminRequestAlerts";
 import { MobileTabBar, type MobileNavItem } from "./MobileTabBar";
@@ -101,19 +101,15 @@ export function MobileAdminShell({
         </div>
       </header>
 
-      {/* Индикатор realtime-канала: маленькая точка под шапкой
-          (позиционируется своими стилями, как и раньше). */}
-      {role && <RealtimeStatusIndicator />}
-
       {/* Два кружка шапки: новые заявки · уведомления.
           Каждый — самодостаточный fixed-компонент; легаси-слой ставит
           их в правый край шапки по переменным ниже. Макулатурщику и
           юристу они не положены — как и раньше. */}
       {role && role !== "lawyer" && role !== "wastepaper" && (
-        <div className={styles.circles}>
+        <AdminEdgeTools>
           <AdminRequestAlerts adminPath={adminPath} />
           <AdminNotifications adminPath={adminPath} />
-        </div>
+        </AdminEdgeTools>
       )}
 
       {/* admin-main сохранён нарочно: страницы (склад, аренда, …)
