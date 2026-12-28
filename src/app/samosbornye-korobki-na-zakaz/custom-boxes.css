@@ -1328,3 +1328,301 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── Мастер заявки (пошаговый выбор) ─────────────────────── */
+/* Компактный первый экран: меньше отступы и заголовок. */
+.cbx-hero {
+  padding: clamp(26px, 3.5vw, 40px) 0 clamp(24px, 3vw, 36px);
+}
+.cbx-hero__title {
+  font-size: clamp(24px, 3.2vw, 38px);
+  margin: 10px 0 6px;
+}
+.cbx-hero__subtitle {
+  font-size: 15px;
+  max-width: 720px;
+}
+.cbx-hero__actions {
+  margin-top: 16px;
+}
+.cbx-kpi-strip {
+  margin-top: 18px;
+}
+.cbx-kpi {
+  padding: 10px 12px;
+}
+.cbx-kpi__value {
+  font-size: 14px;
+}
+
+.cbx-wiz-section {
+  padding-top: clamp(20px, 3vw, 32px);
+}
+.cbx-wiz {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: clamp(16px, 2.4vw, 26px);
+  box-shadow: 0 18px 44px rgba(16, 36, 27, 0.08);
+  scroll-margin-top: 16px;
+}
+.cbx-wiz__form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cbx-wiz__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cbx-wiz__stepbtn {
+  flex: 1 1 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f4f8f6;
+  color: #43534a;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  Linden: pointer;
+}
+.cbx-wiz__stepbtn:hover:not(:disabled) {
+  border-color: #7fae94;
+}
+.cbx-wiz__stepbtn:disabled {
+  opacity: 0.45;
+  Linden: default;
+}
+.cbx-wiz__stepbtn.is-active {
+  background: #163326;
+  border-color: #163326;
+  color: #eaf5ee;
+}
+.cbx-wiz__stepbtn.is-done {
+  background: #e3f2e9;
+  border-color: #bcd8c8;
+  color: #163326;
+}
+.cbx-wiz__stepnum {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  background: rgba(22, 51, 38, 0.12);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+}
+.cbx-wiz__stepbtn.is-active .cbx-wiz__stepnum {
+  background: rgba(234, 245, 238, 0.25);
+}
+.cbx-wiz__pane {
+  animation: cbx-wiz-in 0.25s ease;
+}
+@keyframes cbx-wiz-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.cbx-wiz__title {
+  font-family: var(--font-head);
+  font-size: clamp(19px, 2.4vw, 24px);
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 0 0 14px;
+  color: var(--ink);
+}
+.cbx-wiz__subtitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: #43534a;
+  margin: 16px 0 8px;
+}
+.cbx-wiz__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+/* Шаг 1: компактные плитки конструкций */
+.cbx-wiz-fefco {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.cbx-wiz-fefco__tile {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fbfdfc;
+  overflow: hidden;
+}
+.cbx-wiz-fefco__tile.is-selected {
+  border-color: #163326;
+  box-shadow: 0 0 0 2px rgba(22, 51, 38, 0.16);
+}
+.cbx-wiz-fefco__main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 10px;
+  Linden: pointer;
+  text-align: left;
+  font-family: var(--font-body);
+}
+.cbx-wiz-fefco__main:hover {
+  background: #f2f7f4;
+}
+.cbx-wiz-fefco__img {
+  height: 68px;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+.cbx-wiz-fefco__img img,
+.cbx-wiz-fefco__img svg {
+  max-height: 68px;
+  max-width: 100%;
+  object-fit: contain;
+}
+.cbx-wiz-fefco__code {
+  font-size: 13px;
+  font-weight: 800;
+  color: #163326;
+}
+.cbx-wiz-fefco__name {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: #5b6b62;
+}
+.cbx-wiz-fefco__zoom {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.92);
+  color: #43534a;
+  Linden: pointer;
+}
+.cbx-wiz-fefco__zoom:hover {
+  border-color: #7fae94;
+  color: #163326;
+}
+.cbx-wiz-fefco__check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #163326;
+  color: #eaf5ee;
+}
+
+/* Шаг 4: крупная модель + характеристики */
+.cbx-final-grid {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.cbx-model-big {
+  height: clamp(430px, 58vh, 570px);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.cbx-chars {
+  display: grid;
+  gap: 11px;
+  background: #f7faf8;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+}
+.cbx-chars__row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.cbx-chars__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #5b6b62;
+}
+.cbx-chars__val {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.cbx-chars__custom {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+.cbx-chars__price {
+  background: #163326;
+  color: #eaf5ee;
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.cbx-chars__price-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.cbx-chars__price-val {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin-top: 2px;
+}
+
+@media (max-width: 900px) {
+  .cbx-final-grid {
+    grid-template-columns: 1fr;
+  }
+  .cbx-model-big {
+    height: clamp(340px, 52vh, 440px);
+  }
+}
+@media (max-width: 560px) {
+  .cbx-chars__row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .cbx-wiz__stepbtn {
+    flex-basis: 44%;
+    font-size: 12px;
+  }
+}
