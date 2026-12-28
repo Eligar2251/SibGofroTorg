@@ -330,24 +330,7 @@ export function CustomBoxesLanding({
     );
   }, [selectedDims, sheetCost, boxPriceCatalog, cardboardMarkupPct, sizeMarkupRub]);
 
-  /** Строка расшифровки под примерной ценой. */
-  const markupNote = useMemo(() => {
-    if (sheetCost && currentCardboard) {
-      const pricePerM2 = effectiveCustomBoxPricePerM2Rub(currentCardboard);
-      const parts = [
-        `материал ${pricePerM2.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽/м² (лист ${currentCardboard.sheetWidthMm}×${currentCardboard.sheetLengthMm}${currentCardboard.sheetPriceRub > 0 ? ` за ${currentCardboard.sheetPriceRub.toLocaleString("ru-RU")} ₽` : ""}, на нём ${sheetCost.perSheet} шт.)`,
-        `работа ${sheetCost.workRub.toLocaleString("ru-RU")} ₽`,
-      ];
-      if (sheetCost.cardboardMarkupPct) parts.push(`картон дороже базы +${sheetCost.cardboardMarkupPct}%`);
-      parts.push(`себестоимость ${sheetCost.costRub.toLocaleString("ru-RU")} ₽ +${sheetCost.marginPct}%`);
-      if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
-      return `Чистая цена по листу: ${parts.join(", ")}`;
-    }
-    const parts: string[] = [];
-    if (cardboardMarkupPct) parts.push(`марка картона +${cardboardMarkupPct}%`);
-    if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
-    return parts.length ? `Учтены наценки: ${parts.join(", ")}` : "";
-  }, [sheetCost, currentCardboard, cardboardMarkupPct, sizeMarkupRub]);
+
 
 
   const priceEstimateLabel = useMemo(() => {
@@ -858,10 +841,6 @@ export function CustomBoxesLanding({
               <span className="cbx-section-kicker">Онлайн-запрос</span>
               <h2 className="cbx-section-title">Заявка на изготовление</h2>
             </div>
-            <p className="cbx-section-desc">
-              {general.priceNote}. Заполните параметры — менеджер подготовит
-              расчёт и согласует образец.
-            </p>
           </div>
 
           <div className="cbx-order-layout">
@@ -1060,9 +1039,6 @@ export function CustomBoxesLanding({
                             />
                           </div>
                         </div>
-                        {general.customSizeHint && (
-                          <span className="cbx-hint">{general.customSizeHint}</span>
-                        )}
                       </>
                     )}
 
@@ -1078,12 +1054,6 @@ export function CustomBoxesLanding({
                         <strong className="cbx-price-estimate__val">
                           {priceEstimateLabel}
                         </strong>
-                        <span className="cbx-price-estimate__hint">
-                          {priceEstimate.kind === "range"
-                            ? "Подобрана по похожим коробкам нашего прайса с размерами. Точную цену по тиражу посчитает менеджер после заявки."
-                            : "Такой размер не похож на типовые коробки нашего прайса — цену посчитаем индивидуально после заявки."}
-                          {priceEstimate.kind === "range" && markupNote ? ` ${markupNote}.` : ""}
-                        </span>
                       </div>
                     )}
                   </div>
@@ -1151,11 +1121,6 @@ export function CustomBoxesLanding({
                         })}
                       </div>
                     </div>
-                    <span className="cbx-hint">
-                      {general.leadTimeQtyBase.toLocaleString("ru-RU")} шт.
-                      производится до {general.leadTimeNormalDays} дн. (при большой
-                      загрузке — до {general.leadTimeBusyDays} дн.).
-                    </span>
                   </div>
 
                   {/* 5. Контакты */}
@@ -1306,9 +1271,6 @@ export function CustomBoxesLanding({
                     )}
                   </button>
 
-                  {general.contactNote && (
-                    <p className="cbx-hint">{general.contactNote}</p>
-                  )}
                 </form>
               )}
             </div>
@@ -1397,9 +1359,6 @@ export function CustomBoxesLanding({
                 <div className="cbx-summary__price-val">
                   {priceEstimateLabel || general.priceNote}
                 </div>
-                {markupNote && priceEstimate?.kind === "range" && (
-                  <div className="cbx-summary__price-note">{markupNote}</div>
-                )}
               </div>
 
               <p className="cbx-summary__note">
