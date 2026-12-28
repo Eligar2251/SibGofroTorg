@@ -189,8 +189,13 @@ export interface CustomBoxCostInput {
   bigWorkFeeRub: number;
   /** Большая коробка: наибольшая сторона не меньше порога, мм. */
   bigBoxThresholdMm: number;
-  /** Наценка за марку картона, %. */
+  /**
+   * Наценка за марку картона, % к себестоимости (авто — по цене за м²
+   * относительно самой дешёвой марки, см. autoCustomBoxCardboardMarkupPct).
+   */
   markupPct?: number;
+  /** Наценка к себестоимости сверху, % (по умолчанию 60). */
+  marginPct?: number;
   /** Наценка за размер, ₽/шт. */
   sizeMarkupRub?: number;
   gapMm?: number;
@@ -212,7 +217,17 @@ export interface CustomBoxCostResult {
   /** Применённая работа за коробку, ₽. */
   workRub: number;
   isBigBox: boolean;
-  /** Сумма наценок (марка % + размер ₽) одной коробки, ₽. */
+  /** Себестоимость коробки: материал + работа, ₽. */
+  costRub: number;
+  /** Применённая наценка за марку картона, %. */
+  cardboardMarkupPct: number;
+  /** Наценка за марку картона в рублях, ₽. */
+  cardboardMarkupRub: number;
+  /** Применённая наценка к себестоимости сверху, %. */
+  marginPct: number;
+  /** Наценка к себестоимости в рублях, ₽. */
+  marginRub: number;
+  /** Сумма всех наценок одной коробки, ₽. */
   markupRub: number;
   /** Чистая итоговая цена, ₽/шт. */
   totalRub: number;
@@ -251,8 +266,10 @@ export function calculateCustomBoxCost(input: CustomBoxCostInput): CustomBoxCost
   const workRub = isBigBox ? input.bigWorkFeeRub : input.workFeeRub;
   const subtotal = materialRub + workRub;
   const pct = Math.min(1000, Math.max(-90, input.markupPct || 0));
+  const marginPct = Math.min(1000, Math.max(-90, input.marginPct ?? 60));
   const withPct = subtotal * (1 + pct / 100);
-  const totalRub = Math.max(0, withPct + (input.sizeMarkupRub || 0));
+  const withMargin = withPct * (1 + marginPct / 100);
+  const totalRub = Math.max(0, withMargin + (input.sizeMarkupRub || 0));
   const clientMinRub = Math.ceil(totalRub);
   return {
     blankW,
@@ -265,11 +282,70 @@ export function calculateCustomBoxCost(input: CustomBoxCostInput): CustomBoxCost
     materialRub: round2(materialRub),
     workRub: round2(workRub),
     isBigBox,
+    costRub: round2(subtotal),
+    cardboardMarkupPct: pct,
+    cardboardMarkupRub: round2(withPct - subtotal),
+    marginPct,
+    marginRub: round2(withMargin - withPct),
     markupRub: round2(totalRub - subtotal),
     totalRub: round2(totalRub),
     clientMinRub,
     clientMaxRub: clientMinRub + 5,
   };
+}
+
+/** Минимум картона для расчётов цены по листу (структурная копия полей марки). */
+export interface CustomBoxCardboardPricing {
+  sheetWidthMm: number;
+  sheetLengthMm: number;
+  /** Цена стандартного листа целиком, ₽ (основной ввод в админке). */
+  sheetPriceRub?: number;
+  /** Цена за м² напрямую (старые конфиги), ₽. */
+  pricePerM2Rub: number;
+  enabled?: boolean;
+}
+
+/**
+ * Действующая цена за м² этой марки: если задана цена стандартного
+ * листа — делится на площадь листа (цена за м² считается сама),
+ * иначе берётся напрямую заданная цена за м².
+ */
+export function effectiveCustomBoxPricePerM2Rub(cb: CustomBoxCardboardPricing): number {
+  const sheetPrice = Number(cb.sheetPriceRub) || 0;
+  const w = Number(cb.sheetWidthMm) || 0;
+  const l = Number(cb.sheetLengthMm) || 0;
+  if (sheetPrice > 0 && w > 0 && l > 0) {
+    return sheetPrice / ((w * l) / 1_000_000);
+  }
+  return Number(cb.pricePerM2Rub) || 0;
+}
+
+/** Базовая цена за м² — самая дешёвая включённая марка с заданной ценой. */
+export function baseCustomBoxPricePerM2Rub(
+  cardboards: readonly CustomBoxCardboardPricing[]
+): number {
+  let base = 0;
+  for (const cb of cardboards) {
+    if (cb.enabled === false) continue;
+    const price = effectiveCustomBoxPricePerM2Rub(cb);
+    if (price > 0 && (base === 0 || price < base)) base = price;
+  }
+  return base;
+}
+
+/**
+ * Автоматическая наценка за марку картона: насколько цена за м² этой
+ * марки дороже самой дешёвой марки, в %. Если картон не дороже базы —
+ * наценки нет.
+ */
+export function autoCustomBoxCardboardMarkupPct(
+  cb: CustomBoxCardboardPricing,
+  cardboards: readonly CustomBoxCardboardPricing[]
+): number {
+  const own = effectiveCustomBoxPricePerM2Rub(cb);
+  const base = baseCustomBoxPricePerM2Rub(cardboards);
+  if (!(own > 0) || !(base > 0) || own <= base) return 0;
+  return Math.round(((own / base - 1) * 100) * 10) / 10;
 }
 
 /** «от 30 до 45 ₽» / «30 ₽». Для after-quote возвращает пустую строку. */

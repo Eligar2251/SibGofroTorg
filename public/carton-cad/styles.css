@@ -98,3 +98,11 @@ canvas:focus-visible { outline: none; }
 .siteblock{margin-top:8px}
 details[data-d="siteDies"],details[data-d="siteSheets"],details[data-d="siteProducts"]{margin-top:10px}
 details[data-d="siteDies"] summary,details[data-d="siteSheets"] summary,details[data-d="siteProducts"] summary{color:var(--ink)}
+
+.sitedies { display: grid; gap: 5px; margin-bottom: 12px; }
+.sitedie { border: 1px solid var(--line); border-radius: 6px; }
+.sitedie > summary { display: block; padding: 7px 9px; Linden: pointer; min-width: 0; overflow-wrap: anywhere; }
+.sitedie > summary:hover { background: #232833; }
+.sitedie > summary small { display: block; color: var(--mut); font-weight: 400; }
+.sitedie__body { border-top: 1px solid var(--line); padding: 8px 9px; display: grid; gap: 7px; }
+.sitedie__meta { margin: 0; color: var(--mut); font-size: 12px; overflow-wrap: anywhere; }

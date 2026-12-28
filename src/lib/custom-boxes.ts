@@ -45,6 +45,12 @@ export interface CustomBoxCardboardOption {
   sheetLengthMm: number;
   /** Цена материала за м² листа этой марки, ₽ (0 — расчёт стоимости не включён). */
   pricePerM2Rub: number;
+  /**
+   * Цена стандартного листа этой марки целиком, ₽ (0 — не задана).
+   * Основной способ ввода в админке: цена за м² считается сама —
+   * цена листа делится на площадь стандартного листа.
+   */
+  sheetPriceRub: number;
   enabled: boolean;
 }
 
@@ -92,6 +98,8 @@ export interface CustomBoxGeneralConfig {
    * коробки не меньше этого значения — работа считается по большой ставке.
    */
   bigBoxThresholdMm: number;
+  /** Наценка к себестоимости коробки, % (по умолчанию +60% сверху). */
+  priceMarginPct: number;
   contactNote: string;
 }
 
@@ -127,6 +135,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
     workFeeRub: 2,
     bigWorkFeeRub: 10,
     bigBoxThresholdMm: 400,
+    priceMarginPct: 60,
     contactNote:
       "Менеджер свяжется с вами, уточнит детали заказа, посчитает точную стоимость и согласует изготовление пилотного образца.",
   },
@@ -208,6 +217,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       sheetWidthMm: 1440,
       sheetLengthMm: 1150,
       pricePerM2Rub: 0,
+      sheetPriceRub: 0,
       enabled: true,
     },
     {
@@ -225,6 +235,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       sheetWidthMm: 1440,
       sheetLengthMm: 1150,
       pricePerM2Rub: 0,
+      sheetPriceRub: 0,
       enabled: true,
     },
     {
@@ -242,6 +253,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       sheetWidthMm: 0,
       sheetLengthMm: 0,
       pricePerM2Rub: 0,
+      sheetPriceRub: 0,
       enabled: true,
     },
     {
@@ -259,6 +271,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       sheetWidthMm: 0,
       sheetLengthMm: 0,
       pricePerM2Rub: 0,
+      sheetPriceRub: 0,
       enabled: true,
     },
     {
@@ -276,6 +289,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       sheetWidthMm: 0,
       sheetLengthMm: 0,
       pricePerM2Rub: 0,
+      sheetPriceRub: 0,
       enabled: true,
     },
   ],
@@ -408,9 +422,21 @@ function sanitizeGeneral(raw: unknown): CustomBoxGeneralConfig {
     allowCustomSize: typeof obj.allowCustomSize === "boolean" ? obj.allowCustomSize : d.allowCustomSize,
     customSizeHint: clipText(obj.customSizeHint, 220, d.customSizeHint),
     customSizeMarkupRub: moneyNumber(obj.customSizeMarkupRub, d.customSizeMarkupRub, -100_000, 100_000),
-    workFeeRub: moneyNumber(obj.workFeeRub, d.workFeeRub, 0, 100_000),
-    bigWorkFeeRub: moneyNumber(obj.bigWorkFeeRub, d.bigWorkFeeRub, 0, 100_000),
+    // Отсутствующее поле (старые конфиги из базы) — дефолт, а не 0:
+    // moneyNumber для undefined даёт 0, поэтому проверяем явно.
+    workFeeRub:
+      obj.workFeeRub === undefined || obj.workFeeRub === null || obj.workFeeRub === ""
+        ? d.workFeeRub
+        : moneyNumber(obj.workFeeRub, d.workFeeRub, 0, 100_000),
+    bigWorkFeeRub:
+      obj.bigWorkFeeRub === undefined || obj.bigWorkFeeRub === null || obj.bigWorkFeeRub === ""
+        ? d.bigWorkFeeRub
+        : moneyNumber(obj.bigWorkFeeRub, d.bigWorkFeeRub, 0, 100_000),
     bigBoxThresholdMm: positiveInt(obj.bigBoxThresholdMm, d.bigBoxThresholdMm, 10, 10_000),
+    priceMarginPct:
+      obj.priceMarginPct === undefined || obj.priceMarginPct === null || obj.priceMarginPct === ""
+        ? d.priceMarginPct
+        : moneyNumber(obj.priceMarginPct, d.priceMarginPct, -90, 1000),
     contactNote: clipText(obj.contactNote, 360, d.contactNote),
   };
 }
@@ -464,6 +490,15 @@ function sanitizeCardboards(raw: unknown): CustomBoxCardboardOption[] {
     const code = clipText(obj.code, 40, "");
     const name = clipText(obj.name, 100, "");
     if (!code && !name) continue;
+    const sheetWidthMm = positiveInt(obj.sheetWidthMm, 0, 0, 5000);
+    const sheetLengthMm = positiveInt(obj.sheetLengthMm, 0, 0, 5000);
+    const pricePerM2Rub = moneyNumber(obj.pricePerM2Rub, 0, 0, 1_000_000);
+    // Цена листа — основной ввод; если задана только цена за м²
+    // (старые конфиги), цену листа выводим из неё и площади листа.
+    let sheetPriceRub = moneyNumber(obj.sheetPriceRub, 0, 0, 10_000_000);
+    if (!(sheetPriceRub > 0) && pricePerM2Rub > 0 && sheetWidthMm > 0 && sheetLengthMm > 0) {
+      sheetPriceRub = Math.round(pricePerM2Rub * ((sheetWidthMm * sheetLengthMm) / 1_000_000) * 100) / 100;
+    }
     items.push({
       id: cleanId(obj.id, "cb", i),
       code: code || name.slice(0, 40),
@@ -475,9 +510,10 @@ function sanitizeCardboards(raw: unknown): CustomBoxCardboardOption[] {
       description: clipText(obj.description, 260, ""),
       markupPct: moneyNumber(obj.markupPct, 0, -90, 1000),
       thicknessMm: moneyNumber(obj.thicknessMm, 0, 0, 30),
-      sheetWidthMm: positiveInt(obj.sheetWidthMm, 0, 0, 5000),
-      sheetLengthMm: positiveInt(obj.sheetLengthMm, 0, 0, 5000),
-      pricePerM2Rub: moneyNumber(obj.pricePerM2Rub, 0, 0, 1_000_000),
+      sheetWidthMm,
+      sheetLengthMm,
+      pricePerM2Rub,
+      sheetPriceRub,
       enabled: obj.enabled !== false,
     });
   }

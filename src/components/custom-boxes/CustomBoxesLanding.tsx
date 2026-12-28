@@ -31,7 +31,9 @@ import {
   type CustomBoxesConfig,
 } from "@/lib/custom-boxes";
 import {
+  autoCustomBoxCardboardMarkupPct,
   calculateCustomBoxCost,
+  effectiveCustomBoxPricePerM2Rub,
   estimateCustomBoxPrice,
   formatCustomBoxPriceRange,
   type CatalogBoxPriceInput,
@@ -264,24 +266,28 @@ export function CustomBoxesLanding({
   const sheetCost: CustomBoxCostResult | null = useMemo(() => {
     const cb = currentCardboard;
     if (!selectedDims || !cb) return null;
-    if (!(cb.pricePerM2Rub > 0) || !(cb.sheetWidthMm > 0) || !(cb.sheetLengthMm > 0)) return null;
+    // Цена за м² считается сама от цены листа; наценка за картон —
+    // автоматически по цене м² этой марки против самой дешёвой.
+    const pricePerM2 = effectiveCustomBoxPricePerM2Rub(cb);
+    if (!(pricePerM2 > 0) || !(cb.sheetWidthMm > 0) || !(cb.sheetLengthMm > 0)) return null;
     if (!modelBlank || modelBlank.key !== modelDimsKey) return null;
     return calculateCustomBoxCost({
       blankW: modelBlank.w,
       blankH: modelBlank.h,
       sheetWidthMm: cb.sheetWidthMm,
       sheetLengthMm: cb.sheetLengthMm,
-      pricePerM2Rub: cb.pricePerM2Rub,
+      pricePerM2Rub: pricePerM2,
       lengthMm: selectedDims.l,
       widthMm: selectedDims.w,
       heightMm: selectedDims.h,
       workFeeRub: general.workFeeRub,
       bigWorkFeeRub: general.bigWorkFeeRub,
       bigBoxThresholdMm: general.bigBoxThresholdMm,
-      markupPct: cardboardMarkupPct,
+      markupPct: autoCustomBoxCardboardMarkupPct(cb, config.cardboards),
+      marginPct: general.priceMarginPct ?? 60,
       sizeMarkupRub,
     });
-  }, [selectedDims, currentCardboard, modelBlank, modelDimsKey, general.workFeeRub, general.bigWorkFeeRub, general.bigBoxThresholdMm, cardboardMarkupPct, sizeMarkupRub]);
+  }, [selectedDims, currentCardboard, config.cardboards, modelBlank, modelDimsKey, general.workFeeRub, general.bigWorkFeeRub, general.bigBoxThresholdMm, general.priceMarginPct, sizeMarkupRub]);
 
   const priceEstimate: CustomBoxPriceEstimate | null = useMemo(() => {
     if (!selectedDims) return null;
@@ -291,7 +297,7 @@ export function CustomBoxesLanding({
         min: sheetCost.clientMinRub,
         max: sheetCost.clientMaxRub,
         matchCount: sheetCost.perSheet,
-        ...(cardboardMarkupPct ? { markupPct: cardboardMarkupPct } : {}),
+        ...(sheetCost.cardboardMarkupPct ? { markupPct: sheetCost.cardboardMarkupPct } : {}),
         ...(sizeMarkupRub ? { deltaRub: sizeMarkupRub } : {}),
       };
     }
@@ -307,11 +313,13 @@ export function CustomBoxesLanding({
   /** Строка расшифровки под примерной ценой. */
   const markupNote = useMemo(() => {
     if (sheetCost && currentCardboard) {
+      const pricePerM2 = effectiveCustomBoxPricePerM2Rub(currentCardboard);
       const parts = [
-        `материал ${currentCardboard.pricePerM2Rub.toLocaleString("ru-RU")} ₽/м² (лист ${currentCardboard.sheetWidthMm}×${currentCardboard.sheetLengthMm}, на нём ${sheetCost.perSheet} шт.)`,
+        `материал ${pricePerM2.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽/м² (лист ${currentCardboard.sheetWidthMm}×${currentCardboard.sheetLengthMm}${currentCardboard.sheetPriceRub > 0 ? ` за ${currentCardboard.sheetPriceRub.toLocaleString("ru-RU")} ₽` : ""}, на нём ${sheetCost.perSheet} шт.)`,
         `работа ${sheetCost.workRub.toLocaleString("ru-RU")} ₽`,
       ];
-      if (cardboardMarkupPct) parts.push(`марка картона +${cardboardMarkupPct}%`);
+      if (sheetCost.cardboardMarkupPct) parts.push(`картон дороже базы +${sheetCost.cardboardMarkupPct}%`);
+      parts.push(`себестоимость ${sheetCost.costRub.toLocaleString("ru-RU")} ₽ +${sheetCost.marginPct}%`);
       if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
       return `Чистая цена по листу: ${parts.join(", ")}`;
     }

@@ -22,7 +22,10 @@ import {
   sanitizeBoxDieRegistry,
 } from "../src/lib/box-die-registry.ts";
 import {
+  autoCustomBoxCardboardMarkupPct,
+  baseCustomBoxPricePerM2Rub,
   calculateCustomBoxCost,
+  effectiveCustomBoxPricePerM2Rub,
   estimateCustomBoxPrice,
   formatCustomBoxPriceRange,
 } from "../src/lib/custom-box-price.ts";
@@ -407,28 +410,60 @@ test("calculateCustomBoxCost: материал по листу + работа, �
   assert.equal(cost.materialRub, 12.42);
   assert.equal(cost.workRub, 2);
   assert.equal(cost.isBigBox, false);
-  assert.equal(cost.totalRub, 14.42);
-  assert.equal(cost.clientMinRub, 15);
-  assert.equal(cost.clientMaxRub, 20);
+  // Себестоимость = материал + работа; цена = себестоимость + 60% сверху.
+  assert.equal(cost.costRub, 14.42);
+  assert.equal(cost.marginPct, 60);
+  assert.equal(cost.marginRub, 8.65);
+  assert.equal(cost.totalRub, 23.07);
+  assert.equal(cost.clientMinRub, 24);
+  assert.equal(cost.clientMaxRub, 29);
 
   // Большая коробка: порог по наибольшей стороне — работает ставка 10 ₽.
   const big = calculateCustomBoxCost({ ...base, lengthMm: 400 });
   assert.ok(big);
   assert.equal(big.isBigBox, true);
   assert.equal(big.workRub, 10);
-  assert.equal(big.totalRub, 22.42);
+  assert.equal(big.costRub, 22.42);
+  assert.equal(big.totalRub, 35.87);
 
   // Наценки марки (%) и размера (₽) применяются поверх материала и работы.
   const marked = calculateCustomBoxCost({ ...base, markupPct: 10, sizeMarkupRub: 3 });
   assert.ok(marked);
-  assert.equal(marked.totalRub, 18.86);
-  assert.equal(marked.markupRub, 4.44);
-  assert.equal(marked.clientMinRub, 19);
-  assert.equal(marked.clientMaxRub, 24);
+  // (14,42 × 1,1 + наценка за размер) × 1,6: сначала марка, потом 60% сверху.
+  assert.equal(marked.cardboardMarkupRub, 1.44);
+  assert.equal(marked.totalRub, 28.38);
+  assert.equal(marked.markupRub, 13.96);
+  assert.equal(marked.clientMinRub, 29);
+  assert.equal(marked.clientMaxRub, 34);
+
+  // Наценку к себестоимости можно переопределить (0 — чистая себестоимость).
+  const clean = calculateCustomBoxCost({ ...base, marginPct: 0 });
+  assert.ok(clean);
+  assert.equal(clean.totalRub, 14.42);
 
   // Не помещается на лист / нет цены за м² / битые габариты — null.
   assert.equal(calculateCustomBoxCost({ ...base, blankW: 1500, blankH: 1200 }), null);
   assert.equal(calculateCustomBoxCost({ ...base, pricePerM2Rub: 0 }), null);
   assert.equal(calculateCustomBoxCost({ ...base, blankW: 0 }), null);
   assert.equal(calculateCustomBoxCost({ ...base, sheetWidthMm: 0 }), null);
+});
+
+test("цена за м² считается от цены листа, наценка за картон — авто по м²", () => {
+  const base = { sheetWidthMm: 1440, sheetLengthMm: 1150, sheetPriceRub: 49.68, pricePerM2Rub: 0 };
+  const pricier = { sheetWidthMm: 1440, sheetLengthMm: 1150, sheetPriceRub: 74.52, pricePerM2Rub: 0 };
+  const legacy = { sheetWidthMm: 1440, sheetLengthMm: 1150, pricePerM2Rub: 30 };
+  // 49,68 ₽ за лист 1,656 м² — ровно 30 ₽/м².
+  assert.equal(effectiveCustomBoxPricePerM2Rub(base), 30);
+  assert.equal(effectiveCustomBoxPricePerM2Rub(legacy), 30);
+  assert.equal(effectiveCustomBoxPricePerM2Rub({ sheetWidthMm: 0, sheetLengthMm: 0, pricePerM2Rub: 0 }), 0);
+
+  const all = [base, pricier];
+  assert.equal(baseCustomBoxPricePerM2Rub(all), 30);
+  assert.equal(autoCustomBoxCardboardMarkupPct(base, all), 0);
+  assert.equal(autoCustomBoxCardboardMarkupPct(pricier, all), 50);
+
+  // Отключённая дешёвая марка базу не задаёт.
+  const disabledCheap = { ...base, sheetPriceRub: 24.84, enabled: false };
+  assert.equal(baseCustomBoxPricePerM2Rub([disabledCheap, pricier]), 45);
+  assert.equal(autoCustomBoxCardboardMarkupPct(pricier, [disabledCheap, pricier]), 0);
 });

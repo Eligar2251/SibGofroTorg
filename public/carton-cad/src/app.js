@@ -272,7 +272,6 @@ const ACT = {
   type: id => draft.apply(e => e.k === 'm' ? e : { ...e, t: id }),
   siteReload: () => loadSiteData(true),
   siteOpen: id => siteOpenDie(id, false).catch(e => say(e.message)),
-  siteFefco: f => { const die = site.dies.find(d => String(d.summary?.fefco || '').trim() === f); if (!die) { say('Штанцев с FEFCO ' + f + ' в базе нет'); return; } siteOpenDie(die.id, false).catch(e => say(e.message)); },
   sitePlace: id => siteOpenDie(id, true).catch(e => say(e.message)),
   siteSave: () => siteSave().catch(e => say('Сохранение на сайт не удалось: ' + e.message))
 };
@@ -527,17 +526,21 @@ function siteSectionHtml() {
   if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
   if (!site.loaded) return h + `<p>Загружаю штанцы и листы с сайта…</p></section>`;
   h += `<details data-d="siteDies"><summary>Штанцы с сайта (${site.dies.length})</summary><div class="siteblock">`;
-  const fefcos = [...new Set(site.dies.map(d => String(d.summary?.fefco || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
-  if (fefcos.length) {
-    h += `<p style="margin:0 0 8px">FEFCO существующих коробок из EPS — нажми, чтобы открыть развёртку:</p><div class="sitefefco">` + fefcos.map(f => act('siteFefco', `FEFCO ${esc(f)} · ${site.dies.filter(d => String(d.summary?.fefco || '').trim() === f).length}`, '', `data-id="${esc(f)}"`)).join('') + `</div>`;
-  }
   const q = site.query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = site.dies.filter(d => {
     const text = `${d.name} ${d.summary?.fefco || ''} ${d.w}×${d.h} ${(d.summary?.productIds || []).map(pid => site.products.find(p => p.id === pid)?.name || '').join(' ')}`.toLowerCase();
     return q.every(w => text.includes(w));
-  });
-  h += `<label class="f">Найти штанц с сайта<input type="text" data-key="siteQuery" value="${esc(site.query)}" placeholder="название, FEFCO, размер"></label><div class="list" style="margin-top:8px">`;
-  h += found.slice(0, 25).map(d => `<div class="item"><button data-act="siteOpen" data-id="${d.id}">${esc(d.name)}<small>${fmt(d.w)} × ${fmt(d.h)} мм${d.summary?.fefco ? ` · FEFCO ${esc(d.summary.fefco)}` : ''}${d.summary?.productIds?.length ? ` · товаров: ${d.summary.productIds.length}` : ''}</small></button><button data-act="sitePlace" data-id="${d.id}" title="Открыть и положить на лист">На лист</button></div>`).join('');
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru', { numeric: true }));
+  h += `<label class="f">Найти штанц с сайта<input type="text" data-key="siteQuery" value="${esc(site.query)}" placeholder="название, FEFCO, размер"></label><div class="sitedies" style="margin-top:8px">`;
+  h += found.map(d => {
+    const prodNames = (d.summary?.productIds || []).map(pid => site.products.find(p => p.id === pid)?.name).filter(Boolean);
+    const meta = [
+      d.fileName ? `файл: ${d.fileName}` : '',
+      prodNames.length ? `товаров: ${prodNames.length}${prodNames.length <= 3 ? ' (' + prodNames.join(', ') + ')' : ''}` : '',
+      d.summary?.work ? `работа: ${fmt(d.summary.work)} ₽` : ''
+    ].filter(Boolean).join(' · ');
+    return `<details class="sitedie" data-d="sitedie:${esc(d.id)}"><summary><span class="sitedie__name">${esc(d.name)}</span><small>${fmt(d.w)} × ${fmt(d.h)} мм${d.summary?.fefco ? ` · FEFCO ${esc(d.summary.fefco)}` : ''}${prodNames.length ? ` · товаров: ${prodNames.length}` : ''}</small></summary><div class="sitedie__body"><div class="row">${act('siteOpen', 'Открыть', '', `data-id="${esc(d.id)}"`)}${act('sitePlace', 'На лист', '', `data-id="${esc(d.id)}"`)}</div>${meta ? `<p class="sitedie__meta">${esc(meta)}</p>` : ''}</div></details>`;
+  }).join('');
   h += `</div>`;
   if (!found.length) h += `<p>Штанцев не найдено — сохрани текущий чертёж на сайт кнопкой ниже.</p>`;
   h += `</div></details>`;
