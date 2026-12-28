@@ -6,7 +6,7 @@
 // «Изготовление самосборных коробов на заказ».
 // =========================================================
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -167,12 +167,27 @@ export function CustomBoxesLanding({
   // 4 Модель, характеристики, цена и заявка.
   const [step, setStep] = useState(1);
   const [maxStep, setMaxStep] = useState(1);
-  // Окно мастера фиксировано (см. custom-boxes.css): страницу при смене
-  // шага НЕ прокручиваем — тело окна перемонтируется по ключу шага и
-  // само оказывается у начала. Ничего не прыгает и не перестраивается.
+  const wizardRef = useRef<HTMLDivElement | null>(null);
+
+  // Мастер — гибкая секция страницы (без фиксированного окна и внутренней
+  // прокрутки): высота подстраивается под шаг, ничего не обрезается.
+  // При смене шага камера плавно уходит к началу секции, поэтому каждый
+  // шаг открывается с заголовка и целиком в кадре, а положение секции
+  // не прыгает между шагами.
+  function scrollWizardToTop() {
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    wizardRef.current?.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  }
+
   function goStep(n: number) {
     setStep(n);
     setMaxStep((m) => Math.max(m, n));
+    scrollWizardToTop();
   }
 
   const currentFefco =
@@ -566,7 +581,7 @@ export function CustomBoxesLanding({
       <div className="cbx-container">
         {/* ── МАСТЕР ЗАЯВКИ ─────────────────────────────────── */}
         <section id="cbx-order-form" className="cbx-section cbx-wiz-section">
-          <div className="cbx-wiz">
+          <div className="cbx-wiz" ref={wizardRef}>
             {formState === "success" && submittedInfo ? (
               <div className="cbx-success" role="status" aria-live="polite">
                 <CheckCircle2 size={36} color="#16a34a" />
@@ -643,8 +658,8 @@ export function CustomBoxesLanding({
                   })}
                 </div>
 
-                {/* Тело фиксированного окна: прокручивается внутри себя,
-                    ключ шага сбрасывает скролл к началу панели */}
+                {/* Ключ шага перемонтирует панель: анимация появления
+                    и каждый шаг — с заголовка, целиком в кадре */}
                 <div className="cbx-wiz__body" key={step}>
                 {step === 1 && (
                   <div className="cbx-wiz__pane">

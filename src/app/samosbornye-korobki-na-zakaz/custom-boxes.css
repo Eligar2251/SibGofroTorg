@@ -1626,62 +1626,15 @@
   }
 }
 
-/* ── ФИКСИРОВАННОЕ ОКНО МАСТЕРА ──────────────────────────────
-   Высота окна не зависит от шага: шапка с шагами закреплена сверху,
-   тело прокручивается внутри окна, кнопки «Назад/Далее» прижаты
-   к низу видимой области. Клики больше не меняют высоту страницы
-   и не прокручивают её — окно и всё вокруг стоят неподвижно. */
+/* ── ГИБКАЯ СЕКЦИЯ МАСТЕРА ───────────────────────────────────
+   Мастер — обычная секция страницы: высота подстраивается под шаг,
+   ничего не обрезается и не прокручивается внутри окна. При смене
+   шага goStep плавно ведёт камеру к началу секции (scroll-margin
+   учитывает липкую шапку), поэтому каждый шаг — целиком в кадре,
+   а положение секции не прыгает между шагами. */
 .cbx-wiz {
-  height: clamp(620px, calc(100vh - 28px), 860px);
-  height: clamp(620px, calc(100svh - 28px), 860px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.cbx-wiz__form {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.cbx-wiz__steps {
-  flex: 0 0 auto;
-}
-.cbx-wiz__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  /* Полоса прокрутки зарезервирована всегда — ширина контента
-     не прыгает между шагами со скроллом и без него */
-  scrollbar-gutter: stable;
-  padding-right: 6px;
-}
-.cbx-wiz__body::-webkit-scrollbar {
-  width: 10px;
-}
-.cbx-wiz__body::-webkit-scrollbar-thumb {
-  background: #bfd3c5;
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-.cbx-wiz__body::-webkit-scrollbar-track {
-  background: transparent;
-}
-.cbx-wiz__pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-}
-/* Навигация — внизу видимой области окна, если контент короче окна */
-.cbx-wiz__nav {
-  margin-top: auto;
-  padding-top: 18px;
-}
-/* Экран успеха живёт внутри того же фиксированного окна */
-.cbx-wiz .cbx-success {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+  /* Липкая шапка сайта: topbar 36px + header 68px + небольшой запас */
+  scroll-margin-top: 116px;
 }
 /* Аккуратный ритм контактного блока финального шага */
 .cbx-wiz__pane > .cbx-fields-2 + .cbx-fields-2,
@@ -1699,24 +1652,12 @@
 .cbx-chars__price-val {
   min-height: calc(21px * 1.2 * 2);
 }
-/* 3D-модель крупная, но влезает в фиксированное окно */
+/* 3D-модель крупная; высота — от вьюпорта, секция вокруг остаётся гибкой */
 .cbx-model-big {
-  height: clamp(380px, 52svh, 540px);
+  height: clamp(400px, 56vh, 560px);
 }
 @media (max-width: 900px) {
-  .cbx-wiz {
-    height: clamp(600px, calc(100vh - 20px), 820px);
-    height: clamp(600px, calc(100svh - 20px), 820px);
-  }
   .cbx-model-big {
-    height: clamp(320px, 44svh, 420px);
-  }
-}
-@media (max-width: 560px) {
-  .cbx-wiz {
-    height: calc(100vh - 12px);
-    height: calc(100svh - 12px);
-    border-radius: 16px;
-    padding: 14px 12px;
+    height: clamp(340px, 52vh, 440px);
   }
 }
