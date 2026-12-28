@@ -2,7 +2,7 @@
 // Крышка цельная или из двух половин. Поддерживаются одинаковые коробки в ряд.
 import { analyze } from './fold.js';
 import { tray, trayPrepare, trayDetect, trayResize } from './tray.js';
-import { uid, rnd, clamp } from './geom.js';
+import { inRing, uid, rnd, clamp } from './geom.js';
 
 const hor = c => Math.abs(c.p[2] - c.p[0]) > Math.abs(c.p[3] - c.p[1]);
 const area = p => p.order.reduce((s, f) => s + f.net, 0);
@@ -147,7 +147,7 @@ export function wrapResize(ents, R, dim, value) {
   const g = list[0], { i, j } = g, delta = value - R[dim];
   const dL = dim === 'L' ? delta : 0, dW = dim === 'W' ? delta : 0, dH = dim === 'H' ? delta : 0;
 
-  // Растягивается середина панели, края с замками остаются прежними
+  // Растягивается середина панели; край у замка не тянется (замковая зона — ниже)
   const zone = (p, q, add, ip = 6, iq = 6) => {
     const n = Math.abs(q - p), s = Math.sign(q - p);
     const u = p + s * Math.min(ip, n * 0.25), v = q - s * Math.min(iq, n * (iq > 6 ? 0.6 : 0.25));
@@ -159,6 +159,34 @@ export function wrapResize(ents, R, dim, value) {
   const center = [zK, zF, zB], side = [zK, zF, zone(g.rs, g.re, dH)];
   if (g.T) center.push(zone(g.kt, g.te, lid));
   if (g.T2) center.push(zone(g.ft, g.t2e, lid));
+
+  // Язычки крышек тоже немного растут вместе с коробкой — иначе
+  // на увеличенной коробке язычок остаётся узким. Рост ограничиваем
+  // длиной самого участка: не двоим его и не схлопываем при уменьшении.
+  const grow = (p, q, add) => {
+    const len = Math.abs(q - p);
+    if (!(len >= 4) || !Number.isFinite(add) || !add) return null;
+    return zone(p, q, clamp(add, -(len - 2), len), 0, 0);
+  };
+  const far2 = (f, s) => s > 0 ? box(f).hi[i] : box(f).lo[i];
+  const tongueFar = (lidG, own, s) => {
+    if (!lidG) return null;
+    const hd = hor(lidG.cs[0]);
+    let best = null;
+    for (const q of nb(lidG.f).filter(q => q.f !== own.f && q.h === hd)) {
+      const v = far2(q.f, s);
+      if (best == null || (s > 0 ? v > best : v < best)) best = v;
+    }
+    return best;
+  };
+  if (g.T2) {
+    const tf = tongueFar(g.T2, g.F, -g.dir), z = tf == null ? null : grow(g.t2e, tf, lid * 0.5);
+    if (z) center.push(z);
+  }
+  if (g.T) {
+    const tf = tongueFar(g.T, g.K, g.dir), z = tf == null ? null : grow(g.te, tf, lid * 0.5);
+    if (z) center.push(z);
+  }
   if (g.low != null) {
     // Клапан двойного дна ложится вдоль L: растёт вместе с L, но не заходит на соседний
     const old = Math.abs(g.lowE - g.low), l0 = g.s1 - g.s0, l1 = l0 + dL;
@@ -200,6 +228,41 @@ export function wrapResize(ents, R, dim, value) {
     }
     return { ...e, p: p.map(v => rnd(v, 4)) };
   });
+  // Замок спереди немного растёт с высотой стенки. Двигаем только точки
+  // самих замковых панелей: координатная зона здесь задела бы и крышку
+  // (у замка и крышки общая биговка и пересекающиеся диапазоны по оси).
+  // Принадлежность точки замку определяем по исходным координатам,
+  // а масштаб применяем вокруг биговки после основного ресайза.
+  if (g.locks.length && dH) {
+    const len0 = Math.abs(far2(g.locks[0].f, -g.dir) - g.lock);
+    if (len0 >= 4) {
+      const add = clamp(dH * 0.5, -(len0 - 2), len0), k = (len0 + add) / len0;
+      const hingePost = mc(g.lock);
+      const rings = g.locks.map(q => q.f.rings[0].pts);
+      const onRing = (x, y) => rings.some(ring => {
+        if (inRing(ring, x, -y)) return true;
+        for (let n = 0; n < ring.length; n++) {
+          const a = ring[n], b = ring[(n + 1) % ring.length];
+          const vx = b[0] - a[0], vy = b[1] - a[1], wx = x - a[0], wy = -y - a[1];
+          const L2 = vx * vx + vy * vy;
+          if (L2 < 1e-9) continue;
+          const t = clamp((wx * vx + wy * vy) / L2, 0, 1);
+          if (Math.hypot(wx - t * vx, wy - t * vy) < 0.05) return true;
+        }
+        return false;
+      });
+      out.forEach((e, n) => {
+        if (e.k === 'm') return;
+        const src = info[n].e.p;
+        for (let m = 0; m < e.p.length; m += 2) {
+          if (!onRing(src[m], src[m + 1])) continue;
+          if (i === 1) e.p[m + 1] = rnd(hingePost + (e.p[m + 1] - hingePost) * k, 4);
+          else e.p[m] = rnd(hingePost + (e.p[m] - hingePost) * k, 4);
+        }
+      });
+    }
+  }
+
   const low = R.low ?? (g.low == null ? undefined : Math.abs(g.lowE - g.low) / (g.s1 - g.s0));
   return { ents: out, R: { ...R, [dim]: value, low } };
 }
