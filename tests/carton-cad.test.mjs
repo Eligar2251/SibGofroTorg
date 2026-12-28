@@ -79,8 +79,9 @@ test("габарит CAD не учитывает вспомогательные 
 test("чертёж базы открывается обратно в CAD сущностями", () => {
   const drawing = cadEntsToDrawing(SQUARE_ENTS);
   const ents = drawingToCadEnts(drawing);
-  assert.ok(ents.length >= 12, "кривая развернута в отрезки");
-  assert.ok(ents.every((e) => e.k === "l" && (e.t === "cut" || e.t === "crease")));
+  assert.ok(ents.length >= 6, "сегменты перенесены");
+  assert.ok(ents.some((e) => e.k === "c"), "кривая Безье сохранена кривой, а не ломаной");
+  assert.ok(ents.every((e) => (e.k === "l" || e.k === "c") && (e.t === "cut" || e.t === "crease")));
   const box = cadSolidBox(ents);
   assert.deepEqual([Math.round(box.w), Math.round(box.h)], [400, 300]);
 });
@@ -202,28 +203,35 @@ test("мост postMessage: сайт берёт и загружает чертё
   }
 });
 
-test("старые адреса разделов редиректят в CAD (вкладок больше нет)", () => {
-  for (const rel of [
-    "src/app/[adminPath]/eps-dies/page.tsx",
-    "src/app/[adminPath]/eps-layout/page.tsx",
-    "src/app/[adminPath]/carton-calc/page.tsx",
-    "src/app/[adminPath]/box-die-registry/page.tsx",
-  ]) {
+test("старые адреса разделов редиректят в раздел CAD", () => {
+  const cases = [
+    ["src/app/[adminPath]/eps-dies/page.tsx", "tab=dies"],
+    ["src/app/[adminPath]/eps-layout/page.tsx", "mode=sheet"],
+    ["src/app/[adminPath]/carton-calc/page.tsx", "mode=sheet"],
+    ["src/app/[adminPath]/box-die-registry/page.tsx", "/cad"],
+  ];
+  for (const [rel, marker] of cases) {
     const src = read(rel);
     assert.ok(src.includes("redirect("), `${rel}: нужен redirect`);
     assert.ok(src.includes("/cad"), `${rel}: редирект в /cad`);
-    assert.ok(!src.includes("tab="), `${rel}: без вкладок`);
+    assert.ok(src.includes(marker), `${rel}: ждём ${marker}`);
   }
+  assert.ok(!read("src/app/[adminPath]/box-die-registry/page.tsx").includes("tab="), "реестр — просто в CAD");
   const layout = read("src/app/[adminPath]/eps-layout/page.tsx");
   assert.match(layout, /product=/, "раскладка прокидывает ?product=");
   assert.match(layout, /mode=sheet/, "раскладка открывает CAD в режиме листа");
 });
 
-test("раздел «Штанцы и CAD» — только сам CAD, всё внутри редактора", () => {
+test("раздел «Штанцы и CAD»: вкладки CAD и Штанцы (база EPS)", () => {
   const page = read("src/app/[adminPath]/cad/page.tsx");
-  assert.match(page, /<CartonCadPanel \/>/, "страница рендерит только CAD");
-  assert.ok(!page.includes("CadHubClient"), "хаба с вкладками больше нет");
-  assert.ok(!existsSync(join(ROOT, "src/components/admin/carton-cad/CadHubClient.tsx")), "CadHubClient удалён");
+  assert.match(page, /<CadHubClient/, "страница рендерит хаб вкладок");
+  const hub = read("src/components/admin/carton-cad/CadHubClient.tsx");
+  assert.ok(hub.includes("CartonCadPanel"), "вкладка CAD на месте");
+  assert.ok(hub.includes("EpsDiesClient"), "вкладка «Штанцы» — существующий менеджер EPS");
+  assert.ok(existsSync(join(ROOT, "src/components/admin/carton-cad/CadHubClient.tsx")), "CadHubClient существует");
+  const details = read("src/components/admin/eps-dies/EpsDieDetails.tsx");
+  assert.ok(details.includes("Открыть в CAD"), "из карточки штанца можно открыть CAD");
+  assert.ok(details.includes("На лист в CAD"), "можно сразу положить на лист");
   const panel = read("src/components/admin/carton-cad/CartonCadPanel.tsx");
   assert.match(panel, /\/carton-cad\/index\.html/, "CAD встраивается iframe");
   // Штанцы, листы, товары, цены и сохранение — внутри самого CAD:

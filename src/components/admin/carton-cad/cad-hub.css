@@ -15,6 +15,42 @@
   min-width: 0;
 }
 
+.cad-hub__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cad-hub__tab {
+  border: 1px solid var(--adm-border);
+  background: var(--adm-card);
+  color: var(--adm-ink-soft);
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  Linden: pointer;
+}
+
+.cad-hub__tab:hover {
+  border-color: var(--adm-border-mid);
+  color: var(--adm-ink);
+}
+
+.cad-hub__tab--on {
+  background: var(--adm-ink-deep);
+  border-color: var(--adm-ink-deep);
+  color: var(--adm-on-pine);
+}
+
+.cad-hub__panel {
+  min-width: 0;
+}
+
+.cad-hub__panel[hidden] {
+  display: none;
+}
+
 .cad-hub__head {
   display: flex;
   align-items: center;

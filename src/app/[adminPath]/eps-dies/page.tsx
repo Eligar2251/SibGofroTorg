@@ -34,5 +34,5 @@ export default async function AdminEpsDiesPage({
     if (typeof v === "string" && v) out.set(k, v);
   }
   const s = out.toString();
-  redirect(`/${adminPath}/cad${s ? `?${s}` : ""}`);
+  redirect(`/${adminPath}/cad?tab=dies${s ? `&${s}` : ""}`);
 }

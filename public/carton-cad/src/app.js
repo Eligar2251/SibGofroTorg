@@ -370,38 +370,36 @@ function siteApplyFormat(id) {
   commit({ sheet: { ...S.sheet, w: f.w, h: f.l } });
   sheet.v.fit({ x: 0, y: 0, ...S.sheet });
 }
-// Путь чертежа базы (M/L/C/Z, мм в размерах файла) → ломаная CAD.
-function flatPath(d) {
-  const out = []; let x = 0, y = 0;
-  for (const [, cmd, text] of String(d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
-    const n = text.trim() ? text.trim().split(/\s+/).map(Number) : [];
-    if (cmd === 'Z') { if (out[0] !== x || out[1] !== y) out.push(out[0], out[1]); }
-    else if (cmd === 'C') {
-      const [x1, y1, x2, y2, x3, y3] = n;
-      for (let i = 1; i <= 16; i++) {
-        const t = i / 16, u = 1 - t;
-        out.push(u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
-                 u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
-      }
-      x = x3; y = y3;
-    } else { [x, y] = n; out.push(x, y); }
-  }
-  return out;
-}
+// Путь чертежа базы (M/L/C/Z) → сущности CAD — так же, как parseEps при
+// прямом импорте EPS: кривые остаются кривыми Безье, команды Z замыкают
+// подпуть, отдельные подпути НЕ соединяются отрезком между собой.
 function drawingToEnts(drawing, scale = 1) {
   const ents = [];
   (drawing.lines || []).forEach((line, li) => {
     const role = drawing.styles?.[line.s]?.role || 'skip';
     if (role === 'skip') return;
     const t = role === 'crease' ? 'crease' : 'cut';
-    const pts = flatPath(line.d).map(v => v * scale);
-    for (let i = 0; i + 3 < pts.length; i += 2) {
-      const p = [pts[i], pts[i + 1], pts[i + 2], pts[i + 3]];
-      if (Math.hypot(p[2] - p[0], p[3] - p[1]) < 1e-9) continue;
-      ents.push({ id: uid(), k: 'l', t, p });
+    let cur = null, start = null, seq = 0;
+    const seg = (k, q) => { if (k === 'c' || Math.hypot(q[2] - q[0], q[3] - q[1]) > 1e-4) ents.push({ id: uid(), k, t, p: q.map(v => v * scale) }); };
+    for (const m of String(line.d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
+      const cmd = m[1], n = m[2].trim() ? m[2].trim().split(/\s+/).map(Number) : [];
+      if (cmd === 'M') { cur = start = [n[0], n[1]]; }
+      else if (cmd === 'L' && cur && n.length >= 2) { seg('l', [...cur, n[0], n[1]]); cur = [n[0], n[1]]; }
+      else if (cmd === 'C' && cur && n.length >= 6) { seg('c', [...cur, ...n.slice(0, 6)]); cur = [n[4], n[5]]; }
+      else if (cmd === 'Z' && cur && start) { seg('l', [...cur, ...start]); cur = start; }
+      seq++;
     }
   });
-  return ents;
+  if (!ents.length) return ents;
+  const b = solidBox(ents);
+  return (!b.empty && (b.x || b.y)) ? ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [x - b.x, y - b.y]) })) : ents;
+}
+// Как importEps при прямом импорте файла: prepare() ставит дно и углы
+// сгибов, detect() определяет размеры L×W×H по биговкам.
+function sitePrepareEnts(ents) {
+  const q = prepare(ents, data(ents).an), fin = q ? q.ents : ents, d = q?.d || 3;
+  const R = detect(fin, data(fin).an, d);
+  return { ents: fin, d, R: R.err ? null : R };
 }
 // Сущности CAD → чертёж базы сайта (guide и метки не переносятся).
 function entsToDrawing(ents) {
@@ -410,30 +408,17 @@ function entsToDrawing(ents) {
     cut: { color: '#e23b3b', spot: '', width: 0.25, dash: [], fill: false, role: 'cut' },
     crease: { color: '#2674d9', spot: '', width: 0.25, dash: [3, 1.8], fill: false, role: 'crease' },
   };
-  const styleOf = role => {
+  for (const e of ents) {
+    if (e.k === 'm' || e.t === 'guide') continue;
+    const role = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
+    if (!role) continue;
+    const q = e.p;
+    if (e.k !== 'c' && Math.hypot(q[2] - q[0], q[3] - q[1]) < 1e-9) continue;
     let si = idx[role];
     if (si === undefined) { si = styles.length; idx[role] = si; styles.push({ ...roleStyle[role] }); }
-    return si;
-  };
-  // Пути пишем строго в формате базы: M x yL x yC ... — без пробела перед
-  // командами (серверный parseDieDrawing иначе отклоняет чертёж целиком).
-  // Соседние сегменты одной роли склеиваются в ломаные по общей точке.
-  for (const role of ['cut', 'crease']) {
-    let d = '', end = null, si = null;
-    const flush = () => { if (d) lines.push({ s: si, d }); d = ''; end = null; };
-    for (const e of ents) {
-      if (e.k === 'm' || e.t === 'guide') continue;
-      const r = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
-      if (r !== role) continue;
-      const q = e.p;
-      if (e.k !== 'c' && Math.hypot(q[2] - q[0], q[3] - q[1]) < 1e-9) continue;
-      const segEnd = e.k === 'c' ? [q[6], q[7]] : [q[2], q[3]];
-      const joined = end && Math.hypot(q[0] - end[0], q[1] - end[1]) < 0.01;
-      if (!joined) { flush(); si = styleOf(role); d = `M${rnd(q[0])} ${rnd(q[1])}`; }
-      d += e.k === 'c' ? `C${q.slice(2, 8).map(rnd).join(' ')}` : `L${rnd(q[2])} ${rnd(q[3])}`;
-      end = segEnd;
-    }
-    flush();
+    // Формат базы: без пробела перед L/C, иначе серверный parseDieDrawing
+    // отклоняет чертёж целиком.
+    lines.push({ s: si, d: e.k === 'c' ? `M${rnd(q[0])} ${rnd(q[1])}C${q.slice(2, 8).map(rnd).join(' ')}` : `M${rnd(q[0])} ${rnd(q[1])}L${rnd(q[2])} ${rnd(q[3])}` });
   }
   return { version: 1, styles, lines };
 }
@@ -462,13 +447,14 @@ async function siteOpenDie(id, toSheet) {
   if (!site.loaded) await loadSiteData();
   const body = await siteFetch(`/api/admin/eps-dies/${id}`);
   const die = body.die;
-  const ents = drawingToEnts(die.drawing, Number(die.scale) || 1);
-  if (!ents.length) throw new Error('У этого штанца нет линий реза и биговки');
+  const rawEnts = drawingToEnts(die.drawing, Number(die.scale) || 1);
+  if (!rawEnts.length) throw new Error('У этого штанца нет линий реза и биговки');
+  const prep = sitePrepareEnts(rawEnts), ents = prep.ents;
   let design = S.designs.find(d => d.siteDieId === die.id);
   if (!design) {
-    design = { id: uid(), name: die.name.slice(0, 60), ents, d: 3, P: null, R: null, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
+    design = { id: uid(), name: die.name.slice(0, 60), ents, d: prep.d, P: null, R: prep.R, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
     addDesign(design);
-  } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
+  } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, d: prep.d, R: prep.R, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
   site.fefco = die.summary?.fefco || '';
   site.work = die.summary?.work ? String(die.summary.work) : '';
   site.productIds = new Set(die.summary?.productIds || []);

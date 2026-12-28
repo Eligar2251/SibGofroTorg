@@ -6,7 +6,7 @@
 "use client";
 
 import { useState } from "react";
-import { Save, Trash2 } from "lucide-react";
+import { PencilRuler, Save, Trash2 } from "lucide-react";
 import { LINE_ROLES, roleOf, type LineRole } from "@/lib/eps-die/die";
 import { flattenLine, polylineLength } from "@/lib/eps-die/die-geometry";
 import {
@@ -100,6 +100,30 @@ export function EpsDieDetails({
             )}
           </>
         )}
+        {draft.saved && (
+          <>
+            <button
+              type="button"
+              className="admin-btn admin-btn--outline"
+              disabled={busy}
+              onClick={() => {
+                window.location.assign(`${window.location.pathname}?die=${draft.key}`);
+              }}
+            >
+              <PencilRuler size={16} /> Открыть в CAD
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn--outline"
+              disabled={busy}
+              onClick={() => {
+                window.location.assign(`${window.location.pathname}?die=${draft.key}&mode=sheet`);
+              }}
+            >
+              На лист в CAD
+            </button>
+          </>
+        )}
         <button type="button" className="admin-btn admin-btn--outline" disabled={busy} onClick={onRemove}>
           <Trash2 size={16} /> {draft.saved ? "Удалить" : "Убрать"}
         </button>
@@ -113,6 +137,7 @@ export function EpsDieDetails({
       <DieProducts
         products={products}
         selected={draft.productIds}
+        sizeHint={main ? { w: main.w, h: main.h } : undefined}
         onChange={(productIds) => onChange({ ...draft, productIds, dirty: true })}
       />
 
