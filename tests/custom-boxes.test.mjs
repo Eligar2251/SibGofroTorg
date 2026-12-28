@@ -218,3 +218,42 @@ test("наценки и привязка штанца проходят сани�
   assert.match(payload.comment, /Наценка за размер: \+12 ₽\/шт/);
   assert.match(payload.comment, /Штанц из CAD по FEFCO: Коробка 200×150/);
 });
+
+test("толщина, стандартный лист, цена за м² и работа проходят санитайзер с клампами", () => {
+  const cleaned = sanitizeCustomBoxesConfig({
+    general: { workFeeRub: 2.5, bigWorkFeeRub: 10, bigBoxThresholdMm: 450 },
+    cardboards: [
+      {
+        id: "c1", code: "Т-23 Е", name: "Бурый", enabled: true,
+        thicknessMm: 1.5, sheetWidthMm: 1440, sheetLengthMm: 1150, pricePerM2Rub: 32.5,
+      },
+      {
+        id: "c2", code: "Т-24 В", name: "Бурый", enabled: true,
+        thicknessMm: -3, sheetWidthMm: 999999, sheetLengthMm: "мусор", pricePerM2Rub: -10,
+      },
+    ],
+  });
+  assert.equal(cleaned.general.workFeeRub, 2.5);
+  assert.equal(cleaned.general.bigWorkFeeRub, 10);
+  assert.equal(cleaned.general.bigBoxThresholdMm, 450);
+  assert.equal(cleaned.cardboards[0].thicknessMm, 1.5);
+  assert.equal(cleaned.cardboards[0].sheetWidthMm, 1440);
+  assert.equal(cleaned.cardboards[0].sheetLengthMm, 1150);
+  assert.equal(cleaned.cardboards[0].pricePerM2Rub, 32.5);
+  // Отрицательные значения режутся в 0, мусор — в 0, огромные габариты клампятся.
+  assert.equal(cleaned.cardboards[1].thicknessMm, 0);
+  assert.equal(cleaned.cardboards[1].pricePerM2Rub, 0);
+  assert.equal(cleaned.cardboards[1].sheetLengthMm, 0);
+  assert.ok(cleaned.cardboards[1].sheetWidthMm <= 100000);
+
+  // Дефолты: работа 2 ₽, большая 10 ₽, порог 400 мм; у Т-23 Е лист 1440×1150.
+  const dflt = cloneDefaultCustomBoxesConfig();
+  assert.equal(dflt.general.workFeeRub, 2);
+  assert.equal(dflt.general.bigWorkFeeRub, 10);
+  assert.equal(dflt.general.bigBoxThresholdMm, 400);
+  const t23 = dflt.cardboards.find((c) => /Т-23 Е/.test(c.code) && c.thicknessMm > 0);
+  assert.ok(t23, "у дефолтов есть марка Т-23 Е с толщиной");
+  assert.equal(t23.sheetWidthMm, 1440);
+  assert.equal(t23.sheetLengthMm, 1150);
+  assert.ok(dflt.cardboards.every((c) => c.pricePerM2Rub === 0));
+});

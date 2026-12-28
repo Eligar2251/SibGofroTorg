@@ -6,7 +6,7 @@
 // «Изготовление самосборных коробов на заказ».
 // =========================================================
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -31,9 +31,11 @@ import {
   type CustomBoxesConfig,
 } from "@/lib/custom-boxes";
 import {
+  calculateCustomBoxCost,
   estimateCustomBoxPrice,
   formatCustomBoxPriceRange,
   type CatalogBoxPriceInput,
+  type CustomBoxCostResult,
   type CustomBoxPriceEstimate,
 } from "@/lib/custom-box-price";
 import { toSameOriginMediaUrl } from "@/lib/media";
@@ -220,27 +222,17 @@ export function CustomBoxesLanding({
     ? general.customSizeMarkupRub ?? 0
     : currentSizePreset?.markupRub ?? 0;
 
-  const priceEstimate: CustomBoxPriceEstimate | null = useMemo(() => {
-    if (!selectedDims) return null;
-    return estimateCustomBoxPrice(
-      selectedDims.l,
-      selectedDims.w,
-      selectedDims.h,
-      boxPriceCatalog,
-      { markupPct: cardboardMarkupPct, deltaRub: sizeMarkupRub },
-    );
-  }, [selectedDims, boxPriceCatalog, cardboardMarkupPct, sizeMarkupRub]);
+  const currentDieModel = currentFefco ? (fefcoDieModels[currentFefco.id] ?? null) : null;
+  const modelDims = selectedDims ?? {
+    l: currentSizePreset?.lengthMm ?? 320,
+    w: currentSizePreset?.widthMm ?? 240,
+    h: currentSizePreset?.heightMm ?? 120,
+  };
 
-  /** Строка расшифровки наценок под примерной ценой. */
-  const markupNote = useMemo(() => {
-    const parts: string[] = [];
-    if (cardboardMarkupPct) parts.push(`марка картона +${cardboardMarkupPct}%`);
-    if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
-    return parts.length ? `Учтены наценки: ${parts.join(", ")}` : "";
-  }, [cardboardMarkupPct, sizeMarkupRub]);
-
-  /** Толщина картона для модели по профилю гофра. */
+  /** Толщина картона для модели: из настроек марки в админке, иначе по профилю гофра. */
   const modelThicknessMm = useMemo(() => {
+    const configured = currentCardboard?.thicknessMm;
+    if (configured && configured > 0) return configured;
     const f = String(currentCardboard?.flute || "").toUpperCase();
     if (f.includes("E")) return 1.5;
     if (f.includes("C")) return 4;
@@ -248,12 +240,87 @@ export function CustomBoxesLanding({
     return 3;
   }, [currentCardboard]);
 
-  const currentDieModel = currentFefco ? (fefcoDieModels[currentFefco.id] ?? null) : null;
-  const modelDims = selectedDims ?? {
-    l: currentSizePreset?.lengthMm ?? 320,
-    w: currentSizePreset?.widthMm ?? 240,
-    h: currentSizePreset?.heightMm ?? 120,
-  };
+  /** Белый картон — модель снаружи светлая. */
+  const lightCardboard = useMemo(() => {
+    if (!currentCardboard) return false;
+    return (
+      isLightCardboardColor(currentCardboard.color || "") ||
+      /бел/i.test(`${currentCardboard.name || ""} ${currentCardboard.code || ""} ${currentCardboard.color || ""}`)
+    );
+  }, [currentCardboard]);
+
+  /** Габарит развёртки, который модель построила под текущие размеры (для цены по листу). */
+  const [modelBlank, setModelBlank] = useState<{ key: string; w: number; h: number } | null>(null);
+  const modelDimsKey = `${currentFefco?.id ?? ""}|${currentCardboard?.id ?? ""}|${modelThicknessMm}|${modelDims.l}x${modelDims.w}x${modelDims.h}`;
+  useEffect(() => {
+    setModelBlank(null);
+  }, [modelDimsKey]);
+
+  /**
+   * Чистая стоимость по листу (цена за м² марки + работа + наценки),
+   * когда в админке заданы лист и цена м². Развёртка для расчёта —
+   * та, что построила модель под выбранные размеры.
+   */
+  const sheetCost: CustomBoxCostResult | null = useMemo(() => {
+    const cb = currentCardboard;
+    if (!selectedDims || !cb) return null;
+    if (!(cb.pricePerM2Rub > 0) || !(cb.sheetWidthMm > 0) || !(cb.sheetLengthMm > 0)) return null;
+    if (!modelBlank || modelBlank.key !== modelDimsKey) return null;
+    return calculateCustomBoxCost({
+      blankW: modelBlank.w,
+      blankH: modelBlank.h,
+      sheetWidthMm: cb.sheetWidthMm,
+      sheetLengthMm: cb.sheetLengthMm,
+      pricePerM2Rub: cb.pricePerM2Rub,
+      lengthMm: selectedDims.l,
+      widthMm: selectedDims.w,
+      heightMm: selectedDims.h,
+      workFeeRub: general.workFeeRub,
+      bigWorkFeeRub: general.bigWorkFeeRub,
+      bigBoxThresholdMm: general.bigBoxThresholdMm,
+      markupPct: cardboardMarkupPct,
+      sizeMarkupRub,
+    });
+  }, [selectedDims, currentCardboard, modelBlank, modelDimsKey, general.workFeeRub, general.bigWorkFeeRub, general.bigBoxThresholdMm, cardboardMarkupPct, sizeMarkupRub]);
+
+  const priceEstimate: CustomBoxPriceEstimate | null = useMemo(() => {
+    if (!selectedDims) return null;
+    if (sheetCost) {
+      return {
+        kind: "range",
+        min: sheetCost.clientMinRub,
+        max: sheetCost.clientMaxRub,
+        matchCount: sheetCost.perSheet,
+        ...(cardboardMarkupPct ? { markupPct: cardboardMarkupPct } : {}),
+        ...(sizeMarkupRub ? { deltaRub: sizeMarkupRub } : {}),
+      };
+    }
+    return estimateCustomBoxPrice(
+      selectedDims.l,
+      selectedDims.w,
+      selectedDims.h,
+      boxPriceCatalog,
+      { markupPct: cardboardMarkupPct, deltaRub: sizeMarkupRub },
+    );
+  }, [selectedDims, sheetCost, boxPriceCatalog, cardboardMarkupPct, sizeMarkupRub]);
+
+  /** Строка расшифровки под примерной ценой. */
+  const markupNote = useMemo(() => {
+    if (sheetCost && currentCardboard) {
+      const parts = [
+        `материал ${currentCardboard.pricePerM2Rub.toLocaleString("ru-RU")} ₽/м² (лист ${currentCardboard.sheetWidthMm}×${currentCardboard.sheetLengthMm}, на нём ${sheetCost.perSheet} шт.)`,
+        `работа ${sheetCost.workRub.toLocaleString("ru-RU")} ₽`,
+      ];
+      if (cardboardMarkupPct) parts.push(`марка картона +${cardboardMarkupPct}%`);
+      if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
+      return `Чистая цена по листу: ${parts.join(", ")}`;
+    }
+    const parts: string[] = [];
+    if (cardboardMarkupPct) parts.push(`марка картона +${cardboardMarkupPct}%`);
+    if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
+    return parts.length ? `Учтены наценки: ${parts.join(", ")}` : "";
+  }, [sheetCost, currentCardboard, cardboardMarkupPct, sizeMarkupRub]);
+
 
   const priceEstimateLabel = useMemo(() => {
     if (!priceEstimate) return "";
@@ -1227,6 +1294,8 @@ export function CustomBoxesLanding({
                     W={modelDims.w}
                     H={modelDims.h}
                     thicknessMm={modelThicknessMm}
+                    lightCardboard={lightCardboard}
+                    onBlank={(w, h) => setModelBlank({ key: modelDimsKey, w, h })}
                   />
                 </div>
               )}

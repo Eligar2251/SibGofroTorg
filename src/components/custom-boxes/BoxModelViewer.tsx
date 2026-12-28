@@ -16,6 +16,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CadEnt } from "@/lib/carton-cad/cad-adapter";
+import "./box-model.css";
 
 type Mods = {
   templates: any;
@@ -23,7 +24,17 @@ type Mods = {
   view3d: any;
   resize: any;
   wrap: any;
+  geom: any;
 };
+
+type Palette = { inC: [number, number, number]; outC: [number, number, number]; edgeC: [number, number, number] };
+
+/** Бурый картон — прежние цвета CAD; белый — светлые снаружи и внутри. */
+function paletteFor(light: boolean): Palette {
+  return light
+    ? { inC: [0.92, 0.92, 0.9], outC: [0.98, 0.98, 0.97], edgeC: [0.72, 0.72, 0.7] }
+    : { inC: [0.93, 0.79, 0.58], outC: [0.8, 0.61, 0.38], edgeC: [0.6, 0.43, 0.25] };
+}
 
 let modsPromise: Promise<Mods> | null = null;
 function loadMods(): Promise<Mods> {
@@ -36,12 +47,14 @@ function loadMods(): Promise<Mods> {
       imp("/carton-cad/src/view3d.js"),
       imp("/carton-cad/src/resize.js"),
       imp("/carton-cad/src/wrap.js"),
-    ]).then(([templates, fold, view3d, resize, wrap]) => ({
+      imp("/carton-cad/src/geom.js"),
+    ]).then(([templates, fold, view3d, resize, wrap, geom]) => ({
       templates,
       fold,
       view3d,
       resize,
       wrap,
+      geom,
     }));
   }
   return modsPromise;
@@ -136,8 +149,7 @@ function drawTris2D(
   return items;
 }
 
-const IN_C: [number, number, number] = [0.93, 0.79, 0.58];
-const OUT_C: [number, number, number] = [0.8, 0.61, 0.38];
+/** Цвета граней берутся из палитры выбранного картона (см. props). */
 
 /** Собранная модель в 2D: те же треугольники, что рисует WebGL-вьюер CAD. */
 function drawFolded2D(
@@ -145,9 +157,11 @@ function drawFolded2D(
   mods: Mods,
   an: any,
   thickness: number,
+  palette: Palette,
+  lidOpen: boolean,
 ) {
   const { pose, bounds, tris, app } = mods.fold;
-  pose(an, { T: 1, open: 62, d: thickness });
+  pose(an, { T: 1, open: lidOpen ? 62 : 0, d: thickness });
   const b = bounds(an, thickness);
   const center: [number, number, number] = b.lo.map((v: number, i: number) => (v + b.hi[i]) / 2) as any;
   const tris3: Tri3[] = [];
@@ -156,8 +170,8 @@ function drawFolded2D(
     for (const f of part.order) {
       const m = f.M;
       for (const [a, p, q] of tris(f)) {
-        tris3.push({ p: [app(m, a[0], a[1], 0), app(m, p[0], p[1], 0), app(m, q[0], q[1], 0)], c: IN_C });
-        tris3.push({ p: [app(m, a[0], a[1], -thickness), app(m, q[0], q[1], -thickness), app(m, p[0], p[1], -thickness)], c: OUT_C });
+        tris3.push({ p: [app(m, a[0], a[1], 0), app(m, p[0], p[1], 0), app(m, q[0], q[1], 0)], c: palette.inC });
+        tris3.push({ p: [app(m, a[0], a[1], -thickness), app(m, q[0], q[1], -thickness), app(m, p[0], p[1], -thickness)], c: palette.outC });
       }
       for (const r of f.rings) {
         r.pts.forEach((pt: number[], i: number) => {
@@ -184,12 +198,13 @@ function drawFolded2D(
   spans.sort((x, y) => proj(x.a).depth - proj(y.a).depth);
   ctx.lineWidth = Math.max(1, W / 600);
   for (const s of spans) {
+    if (!s.crease) continue;
     const A = proj(s.a);
     const B = proj(s.p);
     ctx.beginPath();
     ctx.moveTo(A.x, A.y);
     ctx.lineTo(B.x, B.y);
-    ctx.strokeStyle = s.crease ? "rgba(38,116,217,0.55)" : "rgba(150,52,52,0.6)";
+    ctx.strokeStyle = "rgba(38,116,217,0.35)";
     ctx.stroke();
   }
   return true;
@@ -201,6 +216,8 @@ function drawGeneric2D(
   L: number,
   Wd: number,
   H: number,
+  palette: Palette,
+  lidOpen: boolean,
 ) {
   const x = L / 2;
   const y = Wd / 2;
@@ -209,21 +226,18 @@ function drawGeneric2D(
     { p: [a, b, c] as any, c: col },
     { p: [a, c, d] as any, c: col },
   ];
-  const lidFar = (sx: number): number[] => [
-    sx * x,
-    -y - Wd * 0.42,
-    z + Wd * 0.82,
-  ];
+  const lidFar = (sx: number): number[] =>
+    lidOpen ? [sx * x, -y - Wd * 0.42, z + Wd * 0.82] : [sx * x, y, z];
   const tris3: Tri3[] = [
     // дно и стены (внутри светлее — OUT-сторона видна сверху)
-    ...quad([-x, -y, 0], [x, -y, 0], [x, y, 0], [-x, y, 0], OUT_C),
-    ...quad([-x, y, 0], [x, y, 0], [x, y, z], [-x, y, z], IN_C), // передняя
-    ...quad([x, -y, 0], [-x, -y, 0], [-x, -y, z], [x, -y, z], IN_C), // задняя
-    ...quad([-x, -y, 0], [-x, y, 0], [-x, y, z], [-x, -y, z], IN_C), // левая
-    ...quad([x, y, 0], [x, -y, 0], [x, -y, z], [x, y, z], IN_C), // правая
+    ...quad([-x, -y, 0], [x, -y, 0], [x, y, 0], [-x, y, 0], palette.outC),
+    ...quad([-x, y, 0], [x, y, 0], [x, y, z], [-x, y, z], palette.inC), // передняя
+    ...quad([x, -y, 0], [-x, -y, 0], [-x, -y, z], [x, -y, z], palette.inC), // задняя
+    ...quad([-x, -y, 0], [-x, y, 0], [-x, y, z], [-x, -y, z], palette.inC), // левая
+    ...quad([x, y, 0], [x, -y, 0], [x, -y, z], [x, y, z], palette.inC), // правая
     // открытая крышка на задней стенке
-    ...quad([-x, -y, z], [x, -y, z], lidFar(1), lidFar(-1), IN_C),
-    ...quad([x, -y, z], [-x, -y, z], lidFar(-1), lidFar(1), OUT_C),
+    ...quad([-x, -y, z], [x, -y, z], lidFar(1), lidFar(-1), palette.inC),
+    ...quad([x, -y, z], [-x, -y, z], lidFar(-1), lidFar(1), palette.outC),
   ];
   const W = ctx.canvas.width;
   const Hc = ctx.canvas.height;
@@ -240,6 +254,8 @@ export function BoxModelViewer({
   W,
   H,
   thicknessMm,
+  lightCardboard = false,
+  onBlank,
 }: {
   code: string;
   dieModel?: BoxDieModel | null;
@@ -247,12 +263,22 @@ export function BoxModelViewer({
   W: number;
   H: number;
   thicknessMm: number;
+  /** Белый картон: внешняя сторона светлая (по цвету/марке из админки). */
+  lightCardboard?: boolean;
+  /** Габарит развёртки после пересборки под размеры клиента (для расчёта листа). */
+  onBlank?: (w: number, h: number) => void;
 }) {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const flatCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<any>(null);
   const glFailedRef = useRef(false);
   const [mode, setMode] = useState<ViewerMode>("loading");
+  const [lidOpen, setLidOpen] = useState(true);
+  const onBlankRef = useRef(onBlank);
+  useEffect(() => {
+    onBlankRef.current = onBlank;
+  }, [onBlank]);
+  const palette = paletteFor(lightCardboard);
 
   // Геометрия: сначала развёртка, потом сборка — как при импорте EPS в CAD.
   const buildAn = async (mods: Mods) => {
@@ -293,7 +319,8 @@ export function BoxModelViewer({
     if (!ents?.length) return null;
     const an = fold.analyze(ents);
     if (!an?.parts?.length) return null;
-    return an;
+    const bb = mods.geom?.solidBox ? mods.geom.solidBox(ents) : null;
+    return { an, blankW: bb && !bb.empty ? bb.w : 0, blankH: bb && !bb.empty ? bb.h : 0 };
   };
 
   // WebGL-вьюер создаём один раз на canvas.
@@ -335,26 +362,38 @@ export function BoxModelViewer({
       } catch {
         const ctx = sizeFlat();
         if (ctx && !cancelled) {
-          drawGeneric2D(ctx, L || 320, W || 240, H || 120);
+          drawGeneric2D(ctx, L || 320, W || 240, H || 120, palette, lidOpen);
           setMode("generic");
         }
         return;
       }
       if (cancelled) return;
-      const an = await buildAn(mods).catch(() => null);
+      const built = await buildAn(mods).catch(() => null);
       if (cancelled) return;
-      if (!an) {
+      if (!built) {
         const ctx = sizeFlat();
         if (ctx) {
-          drawGeneric2D(ctx, L || 320, W || 240, H || 120);
+          drawGeneric2D(ctx, L || 320, W || 240, H || 120, palette, lidOpen);
           setMode("generic");
         }
         return;
       }
+      if (built.blankW > 0 && built.blankH > 0) {
+        onBlankRef.current?.(built.blankW, built.blankH);
+      }
+      const an = built.an;
       const v3 = viewerRef.current;
       if (v3 && v3.gl && !glFailedRef.current) {
         try {
-          const b = v3.show(an, { T: 1, open: 55, d: thicknessMm, lines: true });
+          const b = v3.show(an, {
+            T: 1,
+            open: lidOpen ? 55 : 0,
+            d: thicknessMm,
+            lines: false,
+            inCol: palette.inC,
+            outCol: palette.outC,
+            edgeCol: palette.edgeC,
+          });
           v3.fit(b);
           setMode("3d");
           return;
@@ -363,12 +402,12 @@ export function BoxModelViewer({
         }
       }
       const ctx = sizeFlat();
-      if (ctx && drawFolded2D(ctx, mods, an, thicknessMm)) {
+      if (ctx && drawFolded2D(ctx, mods, an, thicknessMm, palette, lidOpen)) {
         setMode("2d");
       } else {
         const ctx2 = sizeFlat();
         if (ctx2) {
-          drawGeneric2D(ctx2, L || 320, W || 240, H || 120);
+          drawGeneric2D(ctx2, L || 320, W || 240, H || 120, palette, lidOpen);
           setMode("generic");
         }
       }
@@ -377,12 +416,30 @@ export function BoxModelViewer({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, dieModel, L, W, H, thicknessMm]);
+  }, [code, dieModel, L, W, H, thicknessMm, lidOpen, lightCardboard]);
 
   return (
     <div className="cbx-model" aria-label={`Модель коробки FEFCO ${code}`}>
       <canvas ref={glCanvasRef} className="cbx-model__gl" style={{ display: mode === "3d" ? "block" : "none" }} />
       <canvas ref={flatCanvasRef} className="cbx-model__flat" style={{ display: mode === "3d" ? "none" : "block" }} />
+      <div className="cbx-model__lid" role="group" aria-label="Крышка коробки">
+        <button
+          type="button"
+          aria-pressed={!lidOpen}
+          className={!lidOpen ? "is-active" : ""}
+          onClick={() => setLidOpen(false)}
+        >
+          Закрытая крышка
+        </button>
+        <button
+          type="button"
+          aria-pressed={lidOpen}
+          className={lidOpen ? "is-active" : ""}
+          onClick={() => setLidOpen(true)}
+        >
+          Открытая крышка
+        </button>
+      </div>
       {mode !== "loading" && (
         <span className="cbx-model__badge">
           {mode === "3d" ? "3D · вращайте мышью" : mode === "2d" ? "2D · по развёртке" : "2D-схема"}

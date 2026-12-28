@@ -7,7 +7,7 @@
 // картинками примеров, типы картона и пресеты размеров.
 // =========================================================
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -27,6 +27,7 @@ import {
   Upload,
   X,
   AlertCircle,
+  Calculator,
 } from "lucide-react";
 import {
   cloneDefaultCustomBoxesConfig,
@@ -38,13 +39,20 @@ import {
   type CustomBoxesConfig,
 } from "@/lib/custom-boxes";
 import { toSameOriginMediaUrl } from "@/lib/media";
+import {
+  isLightCardboardColor,
+} from "@/lib/custom-boxes";
+import { calculateCustomBoxCost } from "@/lib/custom-box-price";
+import { BoxModelViewer, type BoxDieModel } from "@/components/custom-boxes/BoxModelViewer";
+import { drawingToCadEnts } from "@/lib/carton-cad/cad-adapter";
+import { openDie } from "./eps-dies/api";
 import { FefcoFallbackDiagram } from "@/components/custom-boxes/FefcoFallbackDiagram";
 import { listDies } from "./eps-dies/api";
 import type { EpsDieInfo } from "@/lib/eps-die/store";
 import { ImageCropModal } from "@/components/admin/ImageCropModal";
 import "./custom-boxes-admin.css";
 
-type EditorTab = "general" | "fefco" | "cardboards" | "sizes";
+type EditorTab = "general" | "fefco" | "cardboards" | "sizes" | "cost";
 
 function moveItem<T>(list: T[], index: number, delta: -1 | 1): T[] {
   const next = [...list];
@@ -197,6 +205,10 @@ export function CustomBoxesAdminClient({
       badge: "",
       description: "",
       markupPct: 0,
+      thicknessMm: 1.5,
+      sheetWidthMm: 1440,
+      sheetLengthMm: 1150,
+      pricePerM2Rub: 0,
       enabled: true,
     };
     updateConfig((prev) => ({
@@ -413,6 +425,16 @@ export function CustomBoxesAdminClient({
           <Ruler size={15} /> Размеры коробов
           <span className="cbxa-tab__count">{config.sizes.length}</span>
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "cost"}
+          className={`cbxa-tab${tab === "cost" ? " is-active" : ""}`}
+          onClick={() => setTab("cost")}
+        >
+          <Calculator size={15} /> Расчёт себестоимости
+          <span className="cbxa-tab__count">β</span>
+        </button>
       </div>
 
       {/* ── TAB: ОСНОВНЫЕ УСЛОВИЯ ──────────────────────────── */}
@@ -513,6 +535,54 @@ export function CustomBoxesAdminClient({
                   }
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="cbxa-grid-3">
+            <div className="cbxa-field">
+              <label>Работа за обычную коробку, ₽/шт</label>
+              <input
+                className="cbxa-input"
+                type="number"
+                step="0.5"
+                min={0}
+                max={100000}
+                value={config.general.workFeeRub ?? 2}
+                onChange={(e) =>
+                  updateGeneral("workFeeRub", Math.max(0, Number(e.target.value) || 0))
+                }
+              />
+            </div>
+            <div className="cbxa-field">
+              <label>Работа за большую коробку, ₽/шт</label>
+              <input
+                className="cbxa-input"
+                type="number"
+                step="0.5"
+                min={0}
+                max={100000}
+                value={config.general.bigWorkFeeRub ?? 10}
+                onChange={(e) =>
+                  updateGeneral("bigWorkFeeRub", Math.max(0, Number(e.target.value) || 0))
+                }
+              />
+            </div>
+            <div className="cbxa-field">
+              <label>Большой считается размер от, мм (по любой стороне)</label>
+              <input
+                className="cbxa-input"
+                type="number"
+                step="1"
+                min={0}
+                max={100000}
+                value={config.general.bigBoxThresholdMm ?? 400}
+                onChange={(e) =>
+                  updateGeneral(
+                    "bigBoxThresholdMm",
+                    Math.max(0, Number(e.target.value) || 0)
+                  )
+                }
+              />
             </div>
           </div>
 
@@ -962,6 +1032,74 @@ export function CustomBoxesAdminClient({
                   </div>
                 </div>
 
+                <div className="cbxa-grid-3">
+                  <div className="cbxa-field">
+                    <label>Толщина картона, мм (для 3D-модели)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      max={50}
+                      value={item.thicknessMm ?? 0}
+                      onChange={(e) =>
+                        updateCardboard(item.id, {
+                          thicknessMm: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Ширина листа, мм (стандарт)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      step="1"
+                      min={0}
+                      max={100000}
+                      value={item.sheetWidthMm ?? 0}
+                      onChange={(e) =>
+                        updateCardboard(item.id, {
+                          sheetWidthMm: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="cbxa-field">
+                    <label>Длина листа, мм (стандарт)</label>
+                    <input
+                      className="cbxa-input"
+                      type="number"
+                      step="1"
+                      min={0}
+                      max={100000}
+                      value={item.sheetLengthMm ?? 0}
+                      onChange={(e) =>
+                        updateCardboard(item.id, {
+                          sheetLengthMm: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="cbxa-field">
+                  <label>Цена картона, ₽ за м² (для расчёта по листу)</label>
+                  <input
+                    className="cbxa-input"
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    max={1000000}
+                    value={item.pricePerM2Rub ?? 0}
+                    onChange={(e) =>
+                      updateCardboard(item.id, {
+                        pricePerM2Rub: Number(e.target.value) || 0,
+                      })
+                    }
+                  />
+                </div>
+
                 <div className="cbxa-field">
                   <label>Наценка за марку картона, % к цене</label>
                   <input
@@ -1200,6 +1338,23 @@ export function CustomBoxesAdminClient({
         </div>
       )}
 
+      {/* ── TAB: РАСЧЁТ СЕБЕСТОИМОСТИ (β) ─────────────────── */}
+      {tab === "cost" && (
+        <div className="cbxa-panel">
+          <div className="cbxa-panel__head">
+            <h2 className="cbxa-panel__title">Расчёт себестоимости коробки (β)</h2>
+          </div>
+          <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--cbxa-muted, #5b6b62)", marginTop: 0 }}>
+            Бета-проверка цены по листу: выберите марку картона и конструкцию, введите размер —
+            модель соберётся, развёртка автоматически разложится на стандартный лист марки, и
+            покажется чистая стоимость: материал по цене за м² + работа за штуку (для больших
+            коробок — повышенная), плюс наценки. Когда у марки заданы лист и цена за м², такая же
+            чистая цена автоматически подставляется клиенту на сайте (диапазоном +5 ₽ вверх).
+          </p>
+          <CostCalculator config={config} />
+        </div>
+      )}
+
       {cropTarget && (
         <ImageCropModal
           file={cropTarget.file}
@@ -1212,6 +1367,233 @@ export function CustomBoxesAdminClient({
           }}
         />
       )}
+    </div>
+  );
+}
+
+
+/** Бета-калькулятор себестоимости: размер → 3D-модель → раскладка на лист → цена. */
+function CostCalculator({ config }: { config: CustomBoxesConfig }) {
+  const cardboards = config.cardboards.filter((c) => c.enabled);
+  const fefcos = config.fefcoTypes.filter((f) => f.enabled);
+  const [cardboardId, setCardboardId] = useState("");
+  const [fefcoId, setFefcoId] = useState("");
+  const [dims, setDims] = useState({ l: "320", w: "240", h: "120" });
+  const [blank, setBlank] = useState<{ key: string; w: number; h: number } | null>(null);
+  const [dieModel, setDieModel] = useState<BoxDieModel | null>(null);
+
+  const cardboard = cardboards.find((c) => c.id === cardboardId) ?? cardboards[0] ?? null;
+  const fefco = fefcos.find((f) => f.id === fefcoId) ?? fefcos[0] ?? null;
+  const L = Math.max(0, Number(dims.l) || 0);
+  const W = Math.max(0, Number(dims.w) || 0);
+  const H = Math.max(0, Number(dims.h) || 0);
+  const thickness =
+    cardboard && cardboard.thicknessMm > 0
+      ? cardboard.thicknessMm
+      : String(cardboard?.flute || "").toUpperCase().includes("E")
+        ? 1.5
+        : String(cardboard?.flute || "").toUpperCase().includes("C")
+          ? 4
+          : 3;
+  const lightCardboard = cardboard
+    ? isLightCardboardColor(cardboard.color || "") ||
+      /бел/i.test(`${cardboard.name || ""} ${cardboard.code || ""} ${cardboard.color || ""}`)
+    : false;
+
+  const blankKey = `${fefco?.id ?? ""}|${cardboard?.id ?? ""}|${L}x${W}x${H}|${thickness}`;
+
+  // Привязанные штанцы конструкции — как на сайте, модель строится по ним.
+  useEffect(() => {
+    let cancelled = false;
+    setDieModel(null);
+    if (!fefco?.dieId) return;
+    openDie(fefco.dieId)
+      .then((draft) => {
+        if (cancelled) return;
+        const ents = drawingToCadEnts(draft.source);
+        if (ents.length) {
+          setDieModel({ name: draft.name || fefco.dieId || "", ents });
+        }
+      })
+      .catch(() => {
+        /* штанцы не открылись — модель соберётся по шаблону FEFCO */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fefco?.dieId]);
+
+  useEffect(() => {
+    setBlank(null);
+  }, [blankKey]);
+
+  const isPresetSize = config.sizes.some(
+    (s) => s.enabled && s.lengthMm === L && s.widthMm === W && s.heightMm === H,
+  );
+  const sizeMarkupRub = isPresetSize ? 0 : (config.general.customSizeMarkupRub ?? 0);
+
+  const cost =
+    cardboard &&
+    blank &&
+    blank.key === blankKey &&
+    cardboard.pricePerM2Rub > 0 &&
+    cardboard.sheetWidthMm > 0 &&
+    cardboard.sheetLengthMm > 0
+      ? calculateCustomBoxCost({
+          blankW: blank.w,
+          blankH: blank.h,
+          sheetWidthMm: cardboard.sheetWidthMm,
+          sheetLengthMm: cardboard.sheetLengthMm,
+          pricePerM2Rub: cardboard.pricePerM2Rub,
+          lengthMm: L,
+          widthMm: W,
+          heightMm: H,
+          workFeeRub: config.general.workFeeRub,
+          bigWorkFeeRub: config.general.bigWorkFeeRub,
+          bigBoxThresholdMm: config.general.bigBoxThresholdMm,
+          markupPct: cardboard.markupPct ?? 0,
+          sizeMarkupRub,
+        })
+      : null;
+
+  const fmt = (n: number) =>
+    n.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+
+  if (!cardboard || !fefco) {
+    return <p>Нет включённых марок картона или конструкций FEFCO.</p>;
+  }
+
+  return (
+    <div>
+      <div className="cbxa-grid-3">
+        <div className="cbxa-field">
+          <label>Марка картона</label>
+          <select
+            className="cbxa-input"
+            value={cardboard.id}
+            onChange={(e) => setCardboardId(e.target.value)}
+          >
+            {cardboards.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.code || "Марка"} — {c.name || "Без названия"}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="cbxa-field">
+          <label>Конструкция FEFCO</label>
+          <select
+            className="cbxa-input"
+            value={fefco.id}
+            onChange={(e) => setFefcoId(e.target.value)}
+          >
+            {fefcos.map((f) => (
+              <option key={f.id} value={f.id}>
+                FEFCO {f.code || "—"} — {f.name || "Без названия"}
+                {f.dieId ? " (свои штанцы)" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="cbxa-field">
+          <label>Толщина картона, мм</label>
+          <input className="cbxa-input" value={thickness} readOnly />
+        </div>
+      </div>
+
+      <div className="cbxa-grid-3">
+        <div className="cbxa-field">
+          <label>Длина L, мм</label>
+          <input
+            className="cbxa-input"
+            type="number"
+            min={0}
+            value={dims.l}
+            onChange={(e) => setDims((d) => ({ ...d, l: e.target.value }))}
+          />
+        </div>
+        <div className="cbxa-field">
+          <label>Ширина W, мм</label>
+          <input
+            className="cbxa-input"
+            type="number"
+            min={0}
+            value={dims.w}
+            onChange={(e) => setDims((d) => ({ ...d, w: e.target.value }))}
+          />
+        </div>
+        <div className="cbxa-field">
+          <label>Высота H, мм</label>
+          <input
+            className="cbxa-input"
+            type="number"
+            min={0}
+            value={dims.h}
+            onChange={(e) => setDims((d) => ({ ...d, h: e.target.value }))}
+          />
+        </div>
+      </div>
+
+      <div style={{ height: 360, borderRadius: 12, overflow: "hidden", marginTop: 8 }}>
+        <BoxModelViewer
+          code={fefco.code}
+          dieModel={dieModel}
+          L={L}
+          W={W}
+          H={H}
+          thicknessMm={thickness}
+          lightCardboard={lightCardboard}
+          onBlank={(w, h) => setBlank({ key: blankKey, w, h })}
+        />
+      </div>
+
+      <div style={{ marginTop: 14, fontSize: 14, lineHeight: 1.7 }}>
+        {!(cardboard.pricePerM2Rub > 0) || !(cardboard.sheetWidthMm > 0) || !(cardboard.sheetLengthMm > 0) ? (
+          <p style={{ margin: 0 }}>
+            У марки «{cardboard.code}» не заданы стандартный лист или цена за м² — заполните их во
+            вкладке «Типы картона», чтобы включился расчёт по листу.
+          </p>
+        ) : blank && blank.key === blankKey ? (
+          cost ? (
+            <>
+              <div>
+                Развёртка: <strong>{fmt(blank.w)} × {fmt(blank.h)} мм</strong> · лист{" "}
+                <strong>{cardboard.sheetWidthMm} × {cardboard.sheetLengthMm} мм</strong> — помещается{" "}
+                <strong>{cost.perSheet} шт.</strong> (заполнение листа{" "}
+                {cost.utilization.toFixed(1).replace(".", ",")}%).
+              </div>
+              <div>
+                Материал: {fmt(cost.sheetPriceRub)} ₽/лист ÷ {cost.perSheet} ={" "}
+                <strong>{fmt(cost.materialRub)} ₽/шт</strong>
+              </div>
+              <div>
+                Работа: <strong>{fmt(cost.workRub)} ₽/шт</strong>
+                {cost.isBigBox ? " (большая коробка)" : ""}
+                {cardboard.markupPct ? (
+                  <> · наценка марки +{cardboard.markupPct}%</>
+                ) : null}
+                {sizeMarkupRub ? (
+                  <> · наценка за размер +{fmt(sizeMarkupRub)} ₽</>
+                ) : null}
+              </div>
+              <div style={{ fontSize: 17 }}>
+                Чистая себестоимость: <strong>{fmt(cost.totalRub)} ₽/шт</strong> — клиенту покажем{" "}
+                <strong>
+                  {cost.clientMinRub.toLocaleString("ru-RU")}–{cost.clientMaxRub.toLocaleString("ru-RU")} ₽
+                </strong>
+                .
+              </div>
+            </>
+          ) : (
+            <p style={{ margin: 0 }}>
+              Развёртка {fmt(blank.w)} × {fmt(blank.h)} мм не помещается на лист{" "}
+              {cardboard.sheetWidthMm} × {cardboard.sheetLengthMm} мм — уменьшите размер коробки.
+            </p>
+          )
+        ) : (
+          <p style={{ margin: 0 }}>Модель строит развёртку под размер…</p>
+        )}
+      </div>
     </div>
   );
 }

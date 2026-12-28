@@ -22,6 +22,7 @@ import {
   sanitizeBoxDieRegistry,
 } from "../src/lib/box-die-registry.ts";
 import {
+  calculateCustomBoxCost,
   estimateCustomBoxPrice,
   formatCustomBoxPriceRange,
 } from "../src/lib/custom-box-price.ts";
@@ -383,4 +384,51 @@ test("фильтры и сортировка реестра сохраняютс
   assert.match(source, /Только без штанцформы/);
   assert.match(source, /classifyBoxDieProductKind/);
   assert.match(source, /compareBoxDieProducts/);
+});
+
+test("calculateCustomBoxCost: материал по листу + работа, клиент — диапазон +5 вверх", () => {
+  const base = {
+    blankW: 700,
+    blankH: 500,
+    sheetWidthMm: 1440,
+    sheetLengthMm: 1150,
+    pricePerM2Rub: 30,
+    lengthMm: 320,
+    widthMm: 240,
+    heightMm: 120,
+    workFeeRub: 2,
+    bigWorkFeeRub: 10,
+    bigBoxThresholdMm: 400,
+  };
+  const cost = calculateCustomBoxCost(base);
+  assert.ok(cost, "развёртка должна помещаться на лист 1440×1150");
+  assert.equal(cost.perSheet, 4);
+  assert.equal(cost.sheetPriceRub, 49.68);
+  assert.equal(cost.materialRub, 12.42);
+  assert.equal(cost.workRub, 2);
+  assert.equal(cost.isBigBox, false);
+  assert.equal(cost.totalRub, 14.42);
+  assert.equal(cost.clientMinRub, 15);
+  assert.equal(cost.clientMaxRub, 20);
+
+  // Большая коробка: порог по наибольшей стороне — работает ставка 10 ₽.
+  const big = calculateCustomBoxCost({ ...base, lengthMm: 400 });
+  assert.ok(big);
+  assert.equal(big.isBigBox, true);
+  assert.equal(big.workRub, 10);
+  assert.equal(big.totalRub, 22.42);
+
+  // Наценки марки (%) и размера (₽) применяются поверх материала и работы.
+  const marked = calculateCustomBoxCost({ ...base, markupPct: 10, sizeMarkupRub: 3 });
+  assert.ok(marked);
+  assert.equal(marked.totalRub, 18.86);
+  assert.equal(marked.markupRub, 4.44);
+  assert.equal(marked.clientMinRub, 19);
+  assert.equal(marked.clientMaxRub, 24);
+
+  // Не помещается на лист / нет цены за м² / битые габариты — null.
+  assert.equal(calculateCustomBoxCost({ ...base, blankW: 1500, blankH: 1200 }), null);
+  assert.equal(calculateCustomBoxCost({ ...base, pricePerM2Rub: 0 }), null);
+  assert.equal(calculateCustomBoxCost({ ...base, blankW: 0 }), null);
+  assert.equal(calculateCustomBoxCost({ ...base, sheetWidthMm: 0 }), null);
 });
