@@ -26,6 +26,10 @@ import {
   sanitizeNavLayout,
 } from "../src/lib/admin-nav.ts";
 import { canAccessAdminApi, canAccessAdminPage } from "../src/lib/admin-rbac.ts";
+import {
+  HOME_SALE_TITLE_DEFAULT,
+  resolveHomeSaleTitle,
+} from "../src/lib/site-config.ts";
 
 const ALL_NAV_IDS = ADMIN_NAV_CATALOG.map((item) => item.id);
 
@@ -338,4 +342,13 @@ test("несколько вариантов штанца на один FEFCO: м
   });
   assert.match(payload.comment, /Вариант конструкции: Закрывание замком/);
   assert.match(payload.comment, /Штанц из CAD по FEFCO: Штанц 0470 замок/);
+});
+
+test("заголовок распродажи на главной: настройка из админки или дефолт", () => {
+  assert.equal(resolveHomeSaleTitle(undefined), "Распродажа остатков");
+  assert.equal(resolveHomeSaleTitle(""), "Распродажа остатков");
+  assert.equal(resolveHomeSaleTitle("   "), HOME_SALE_TITLE_DEFAULT);
+  assert.equal(resolveHomeSaleTitle("Новогодние скидки"), "Новогодние скидки");
+  assert.equal(resolveHomeSaleTitle("  Новогодние скидки  "), "Новогодние скидки");
+  assert.equal(resolveHomeSaleTitle("я".repeat(200)).length, 120);
 });

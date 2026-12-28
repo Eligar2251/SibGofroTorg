@@ -10,6 +10,7 @@ import { getProductEffectivePrice } from "@/lib/types";
 import { getAvailableStockQty } from "@/lib/stock-availability";
 import { toSameOriginMediaUrl } from "@/lib/media";
 import { formatProductSize } from "@/lib/product-size";
+import { resolveHomeSaleTitle } from "@/lib/site-config";
 
 interface SaleProduct {
   id: string;
@@ -34,10 +35,12 @@ function effectivePrice(p: SaleProduct): number | null {
 }
 
 /**
- * Секция «Распродажа остатков» — компактные карточки с ценой и остатком.
- * Показывается на главной перед «Популярными товарами».
+ * Секция распродажи на главной — компактные карточки с ценой и остатком.
+ * Заголовок редактируется в админке «Настройки» (home_sale_title),
+ * по умолчанию — «Распродажа остатков».
+ * Показывается перед «Популярными товарами», когда есть товары с флагом распродажи.
  */
-export function HomeSaleSection({ products }: { products: SaleProduct[] }) {
+export function HomeSaleSection({ products, title }: { products: SaleProduct[]; title?: string }) {
   const { addToCart, updateQty, removeFromCart, openCartDock, cart } = useCart();
 
   if (products.length === 0) return null;
@@ -116,7 +119,7 @@ export function HomeSaleSection({ products }: { products: SaleProduct[] }) {
           <div className="sale-head__icon"><Tag size={20} /></div>
           <div className="sale-head__main">
             <span className="sale-head__eyebrow">Выгодно · ограниченное количество</span>
-            <h2 id="sale-section-title" className="section-title">Распродажа остатков</h2>
+            <h2 id="sale-section-title" className="section-title">{resolveHomeSaleTitle(title)}</h2>
             <p>Товары со скидкой, пока они в наличии. Количество ограничено.</p>
           </div>
           <Link href="/catalog" className="text-link sale-head__all">

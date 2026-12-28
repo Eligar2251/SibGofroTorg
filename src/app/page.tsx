@@ -50,6 +50,8 @@ import {
   SITE_HOURS_LABEL,
   SITE_MAP_EMBED_URL,
   SITE_MAP_LINK,
+  HOME_SALE_TITLE_SETTING_KEY,
+  resolveHomeSaleTitle,
 } from "@/lib/site-config";
 
 import { YandexMapEmbed } from "@/components/layout/YandexMapEmbed";
@@ -136,6 +138,7 @@ export default async function HomePage() {
   const homePhoneHref = `tel:${homePhone.replace(/[^\d+]/g, "")}` || SITE_PHONE_HREF;
   const homeAddress = (settings.address || SITE_ADDRESS || "").trim();
   const homeWorkingHours = (settings.working_hours || "").trim();
+  const homeSaleTitle = resolveHomeSaleTitle(settings[HOME_SALE_TITLE_SETTING_KEY]);
   const homeHoursLabel = buildHoursLabel(homeWorkingHours, "8:30–17:00") || SITE_HOURS_LABEL;
 
   // Для акций со ссылкой на товар резолвим slug товара,
@@ -475,7 +478,7 @@ export default async function HomePage() {
       </section>
 
       {/* РАСПРОДАЖА ОСТАТКОВ — перед популярными товарами */}
-      <HomeSaleSection products={serializedSaleProducts} />
+      <HomeSaleSection products={serializedSaleProducts} title={homeSaleTitle} />
 
       {/* ПЛИТКИ РАЗДЕЛОВ → мгновенное окно каталога (поиск + фильтр).
           Последней добавлена плитка «Подбор коробки по размерам». */}

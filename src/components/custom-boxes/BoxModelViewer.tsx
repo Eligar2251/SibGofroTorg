@@ -30,13 +30,13 @@ type Mods = {
 type Palette = { inC: [number, number, number]; outC: [number, number, number]; edgeC: [number, number, number] };
 
 /**
- * IN — внутренняя сторона картона, OUT — наружная (проверено по
- * нормалям сложенной модели CAD). Бурый картон — прежние тона CAD;
- * белый топ-лайнер: снаружи бурый крафт, внутри белый.
+ * Цвета сторон картона в рендере CAD: inC красит грани, обращённые
+ * внутрь коробки, outC — наружу (проверено визуально). Бурый картон —
+ * прежние тона CAD; белый топ-лайнер: снаружи белый, внутри бурый.
  */
 function paletteFor(light: boolean): Palette {
   return light
-    ? { inC: [0.96, 0.95, 0.93], outC: [0.8, 0.61, 0.38], edgeC: [0.82, 0.72, 0.55] }
+    ? { inC: [0.8, 0.61, 0.38], outC: [0.96, 0.95, 0.93], edgeC: [0.86, 0.79, 0.66] }
     : { inC: [0.93, 0.79, 0.58], outC: [0.8, 0.61, 0.38], edgeC: [0.6, 0.43, 0.25] };
 }
 
@@ -233,7 +233,7 @@ function drawGeneric2D(
   const lidFar = (sx: number): number[] =>
     lidOpen ? [sx * x, -y - Wd * 0.42, z + Wd * 0.82] : [sx * x, y, z];
   const tris3: Tri3[] = [
-    // дно — внутренняя сторона (inC, видна сверху), стены и крышка снаружи — outC
+    // дно — внутренняя сторона (inC), стены и верх крышки — наружная (outC)
     ...quad([-x, -y, 0], [x, -y, 0], [x, y, 0], [-x, y, 0], palette.inC),
     ...quad([-x, y, 0], [x, y, 0], [x, y, z], [-x, y, z], palette.outC), // передняя
     ...quad([x, -y, 0], [-x, -y, 0], [-x, -y, z], [x, -y, z], palette.outC), // задняя
