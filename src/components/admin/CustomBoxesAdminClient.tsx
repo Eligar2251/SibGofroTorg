@@ -34,6 +34,7 @@ import {
   createCustomBoxItemId,
   CUSTOM_BOXES_PUBLIC_PATH,
   type CustomBoxCardboardOption,
+  type CustomBoxDieVariant,
   type CustomBoxFefcoOption,
   type CustomBoxSizeOption,
   type CustomBoxesConfig,
@@ -170,6 +171,28 @@ export function CustomBoxesAdminClient({
     }));
   }
 
+  /** Варианты штанцев FEFCO: правки списком, dieId всегда = первый вариант. */
+  function updateFefcoVariants(
+    fefcoId: string,
+    updater: (variants: CustomBoxDieVariant[]) => CustomBoxDieVariant[]
+  ) {
+    updateConfig((prev) => ({
+      ...prev,
+      fefcoTypes: prev.fefcoTypes.map((f) => {
+        if (f.id !== fefcoId) return f;
+        const dieVariants = updater(f.dieVariants ?? []);
+        return { ...f, dieVariants, dieId: dieVariants[0]?.dieId ?? "" };
+      }),
+    }));
+  }
+
+  function addDieVariant(fefcoId: string) {
+    updateFefcoVariants(fefcoId, (vs) => [
+      ...vs,
+      { id: createCustomBoxItemId("dievar"), dieId: "", label: "" },
+    ]);
+  }
+
   function addFefco() {
     const newItem: CustomBoxFefcoOption = {
       id: createCustomBoxItemId("fefco"),
@@ -181,6 +204,7 @@ export function CustomBoxesAdminClient({
       imageUrl: "",
       imagePublicId: "",
       dieId: "",
+      dieVariants: [],
       enabled: true,
     };
     updateConfig((prev) => ({
@@ -813,33 +837,113 @@ export function CustomBoxesAdminClient({
                         </div>
                       </div>
                       <div className="cbxa-field">
-                        <label>Штанц из CAD для 3D-модели на сайте</label>
-                        <select
-                          className="cbxa-input"
-                          value={item.dieId || ""}
-                          onChange={(e) =>
-                            updateFefco(item.id, { dieId: e.target.value })
-                          }
+                        <label>Штанцы из CAD для 3D-модели (можно несколько вариантов)</label>
+                        {(item.dieVariants ?? []).map((variant, vi, arr) => (
+                          <div
+                            key={variant.id}
+                            style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 8 }}
+                          >
+                            <div className="cbxa-field" style={{ flex: 1, margin: 0 }}>
+                              <label>Название варианта</label>
+                              <input
+                                className="cbxa-input"
+                                placeholder="Напр., закрывание замком"
+                                value={variant.label}
+                                onChange={(e) =>
+                                  updateFefcoVariants(item.id, (vs) =>
+                                    vs.map((v) =>
+                                      v.id === variant.id ? { ...v, label: e.target.value } : v
+                                    )
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="cbxa-field" style={{ flex: 2, margin: 0 }}>
+                              <label>Штанц</label>
+                              <select
+                                className="cbxa-input"
+                                value={variant.dieId || ""}
+                                onChange={(e) =>
+                                  updateFefcoVariants(item.id, (vs) =>
+                                    vs.map((v) =>
+                                      v.id === variant.id ? { ...v, dieId: e.target.value } : v
+                                    )
+                                  )
+                                }
+                              >
+                                <option value="">Выберите штанц</option>
+                                {variant.dieId && !boundDies.some((d) => d.id === variant.dieId) && (
+                                  <option value={variant.dieId}>
+                                    Привязанный штанц не найден в базе
+                                  </option>
+                                )}
+                                {boundDies.map((d) => (
+                                  <option key={d.id} value={d.id}>
+                                    {d.name} · {Math.round(d.w)}×{Math.round(d.h)} мм
+                                    {d.summary?.fefco ? ` · FEFCO ${d.summary.fefco}` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div style={{ display: "flex", gap: 4, paddingBottom: 2 }}>
+                              <button
+                                type="button"
+                                className="cbxa-btn cbxa-btn--icon"
+                                disabled={vi === 0}
+                                aria-label="Вариант выше"
+                                onClick={() =>
+                                  updateFefcoVariants(item.id, (vs) => {
+                                    const next = [...vs];
+                                    [next[vi], next[vi - 1]] = [next[vi - 1], next[vi]];
+                                    return next;
+                                  })
+                                }
+                              >
+                                <ArrowUp size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cbxa-btn cbxa-btn--icon"
+                                disabled={vi === arr.length - 1}
+                                aria-label="Вариант ниже"
+                                onClick={() =>
+                                  updateFefcoVariants(item.id, (vs) => {
+                                    const next = [...vs];
+                                    [next[vi], next[vi + 1]] = [next[vi + 1], next[vi]];
+                                    return next;
+                                  })
+                                }
+                              >
+                                <ArrowDown size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cbxa-btn cbxa-btn--icon cbxa-btn--danger"
+                                aria-label="Убрать вариант"
+                                onClick={() =>
+                                  updateFefcoVariants(item.id, (vs) =>
+                                    vs.filter((v) => v.id !== variant.id)
+                                  )
+                                }
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="cbxa-btn"
+                          onClick={() => addDieVariant(item.id)}
                         >
-                          <option value="">
-                            Не привязан — шаблон CAD или 2D-схема
-                          </option>
-                          {item.dieId && !boundDies.some((d) => d.id === item.dieId) && (
-                            <option value={item.dieId}>
-                              Привязанный штанц не найден в базе
-                            </option>
-                          )}
-                          {boundDies.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name} · {Math.round(d.w)}×{Math.round(d.h)} мм
-                              {d.summary?.fefco ? ` · FEFCO ${d.summary.fefco}` : ""}
-                            </option>
-                          ))}
-                        </select>
+                          <Plus size={15} /> Добавить вариант штанца
+                        </button>
                         <span style={{ fontSize: 12, color: "var(--adm-ink-muted, #6b7280)" }}>
-                          Развёртка выбранного штанца строится в 3D-модель этой
-                          конструкции на странице заказа (размеры клиента
-                          переносятся на развёртку автоматически).
+                          Развёртка выбранного варианта строится в 3D-модель этой
+                          конструкции на странице заказа — клиент может выбрать
+                          вариант, модель меняется сразу (размеры клиента
+                          переносятся на развёртку автоматически). Без вариантов —
+                          шаблон CAD или 2D-схема.
                         </span>
                       </div>
 
@@ -1446,19 +1550,24 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
       /бел/i.test(`${cardboard.name || ""} ${cardboard.code || ""} ${cardboard.color || ""}`)
     : false;
 
-  const blankKey = `${fefco?.id ?? ""}|${cardboard?.id ?? ""}|${L}x${W}x${H}|${thickness}`;
+  const [variantId, setVariantId] = useState("");
+  const fefcoVariants = fefco?.dieVariants ?? [];
+  const calcVariant =
+    fefcoVariants.find((v) => v.id === variantId) ?? fefcoVariants[0] ?? null;
+  const calcDieId = calcVariant?.dieId || fefco?.dieId || "";
+  const blankKey = `${fefco?.id ?? ""}|${calcDieId}|${cardboard?.id ?? ""}|${L}x${W}x${H}|${thickness}`;
 
   // Привязанные штанцы конструкции — как на сайте, модель строится по ним.
   useEffect(() => {
     let cancelled = false;
     setDieModel(null);
-    if (!fefco?.dieId) return;
-    openDie(fefco.dieId)
+    if (!calcDieId) return;
+    openDie(calcDieId)
       .then((draft) => {
         if (cancelled) return;
         const ents = drawingToCadEnts(draft.source);
         if (ents.length) {
-          setDieModel({ name: draft.name || fefco.dieId || "", ents });
+          setDieModel({ name: draft.name || calcDieId, ents });
         }
       })
       .catch(() => {
@@ -1467,7 +1576,7 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
     return () => {
       cancelled = true;
     };
-  }, [fefco?.dieId]);
+  }, [calcDieId]);
 
   useEffect(() => {
     setBlank(null);
@@ -1538,11 +1647,27 @@ function CostCalculator({ config }: { config: CustomBoxesConfig }) {
             {fefcos.map((f) => (
               <option key={f.id} value={f.id}>
                 FEFCO {f.code || "—"} — {f.name || "Без названия"}
-                {f.dieId ? " (свои штанцы)" : ""}
+                {f.dieVariants?.length || f.dieId ? " (свои штанцы)" : ""}
               </option>
             ))}
           </select>
         </div>
+        {fefcoVariants.length > 1 && (
+          <div className="cbxa-field">
+            <label>Вариант конструкции</label>
+            <select
+              className="cbxa-input"
+              value={calcVariant?.id ?? ""}
+              onChange={(e) => setVariantId(e.target.value)}
+            >
+              {fefcoVariants.map((v, vi) => (
+                <option key={v.id} value={v.id}>
+                  {v.label?.trim() || `Вариант ${vi + 1}`}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="cbxa-field">
           <label>Толщина картона, мм</label>
           <input className="cbxa-input" value={thickness} readOnly />

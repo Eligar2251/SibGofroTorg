@@ -283,3 +283,59 @@ test("цена листа выводится из цены за м² (стары
   assert.equal(dflt.general.priceMarginPct, 60);
   assert.ok(dflt.cardboards.every((c) => c.sheetPriceRub === 0));
 });
+
+test("несколько вариантов штанца на один FEFCO: миграция dieId и сохранение вариантов", () => {
+  // Старый конфиг: один штанц в dieId — становится первым вариантом.
+  const legacy = sanitizeCustomBoxesConfig({
+    fefcoTypes: [
+      { id: "f1", code: "0470", name: "С крышкой", dieId: " epsdie_old-1 ", enabled: true },
+    ],
+  });
+  assert.equal(legacy.fefcoTypes[0].dieId, "epsdie_old-1");
+  assert.equal(legacy.fefcoTypes[0].dieVariants.length, 1);
+  assert.equal(legacy.fefcoTypes[0].dieVariants[0].dieId, "epsdie_old-1");
+  assert.equal(legacy.fefcoTypes[0].dieVariants[0].label, "");
+
+  // Новый формат: 0470 с двумя вариантами закрывания.
+  const multi = sanitizeCustomBoxesConfig({
+    fefcoTypes: [
+      {
+        id: "f1", code: "0470", name: "С крышкой", enabled: true,
+        dieVariants: [
+          { id: "v-lock", dieId: "epsdie_lock", label: "Закрывание замком" },
+          { id: "v-flap", dieId: "epsdie_flap", label: "Закрывание внахлёст" },
+          { id: "v-broken", dieId: "", label: "Без штанца" },
+        ],
+      },
+    ],
+  });
+  const fefco = multi.fefcoTypes[0];
+  assert.equal(fefco.dieVariants.length, 2);
+  assert.equal(fefco.dieVariants[0].label, "Закрывание замком");
+  assert.equal(fefco.dieVariants[1].dieId, "epsdie_flap");
+  assert.equal(fefco.dieId, "epsdie_lock", "dieId дублирует первый вариант");
+  assert.equal(new Set(fefco.dieVariants.map((v) => v.id)).size, 2);
+
+  const dflt = cloneDefaultCustomBoxesConfig();
+  assert.ok(dflt.fefcoTypes.every((f) => f.dieVariants.length === 0 && f.dieId === ""));
+
+  // Выбранный вариант попадает в заявку производству.
+  const payload = buildCustomBoxOrderPayload({
+    fefcoCode: "0470",
+    fefcoName: "С крышкой",
+    sizeText: "300 × 200 × 150 мм",
+    isCustomSize: false,
+    cardboardCode: "Т-23 Е",
+    cardboardName: "Гофрокартон бурый",
+    quantity: 500,
+    sampleAcknowledged: true,
+    userComment: "",
+    leadTimeQtyBase: 1000,
+    leadTimeNormalDays: 2,
+    leadTimeBusyDays: 5,
+    dieVariantLabel: "Закрывание замком",
+    dieName: "Штанц 0470 замок",
+  });
+  assert.match(payload.comment, /Вариант конструкции: Закрывание замком/);
+  assert.match(payload.comment, /Штанц из CAD по FEFCO: Штанц 0470 замок/);
+});

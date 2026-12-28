@@ -95,15 +95,15 @@ export function CustomBoxesLanding({
   config,
   boxPriceCatalog = [],
   sizeFefcoMap = {},
-  fefcoDieModels = {},
+  dieModels = {},
 }: {
   config: CustomBoxesConfig;
   /** Коробки нашего прайса (каталога) с габаритами и ценами — для примерной цены. */
   boxPriceCatalog?: CatalogBoxPriceInput[];
   /** Номера FEFCO по id пресета размера (из реестра штанцформ). */
   sizeFefcoMap?: Record<string, string>;
-  /** Развёртки штанцев из CAD, привязанные к FEFCO в админке (по id конструкции). */
-  fefcoDieModels?: Record<string, BoxDieModel | null | undefined>;
+  /** Развёртки штанцев из CAD по id штанца (все варианты конструкций FEFCO). */
+  dieModels?: Record<string, BoxDieModel | null | undefined>;
 }) {
   const { general } = config;
   const { phone, phoneHref, messengerBanner } = useSiteSettings();
@@ -167,6 +167,22 @@ export function CustomBoxesLanding({
 
   const currentFefco =
     activeFefco.find((item) => item.id === selectedFefcoId) ?? activeFefco[0];
+
+  // Вариант конструкции (несколько штанцев на один FEFCO, напр. разные
+  // закрывания 0470): клиент выбирает, 3D-модель меняется сразу.
+  const [selectedVariantId, setSelectedVariantId] = useState("");
+  const fefcoVariants = useMemo(() => {
+    if (!currentFefco) return [];
+    if (currentFefco.dieVariants?.length) return currentFefco.dieVariants;
+    return currentFefco.dieId
+      ? [{ id: "", dieId: currentFefco.dieId, label: "" }]
+      : [];
+  }, [currentFefco]);
+  const currentVariant =
+    fefcoVariants.find((v) => v.id === selectedVariantId) ?? fefcoVariants[0] ?? null;
+  useEffect(() => {
+    setSelectedVariantId("");
+  }, [currentFefco?.id]);
   const currentCardboard =
     activeCardboards.find((item) => item.id === selectedCardboardId) ??
     activeCardboards[0];
@@ -224,7 +240,11 @@ export function CustomBoxesLanding({
     ? general.customSizeMarkupRub ?? 0
     : currentSizePreset?.markupRub ?? 0;
 
-  const currentDieModel = currentFefco ? (fefcoDieModels[currentFefco.id] ?? null) : null;
+  const currentDieModel = currentVariant ? (dieModels[currentVariant.dieId] ?? null) : null;
+  const currentVariantLabel =
+    currentVariant?.label?.trim() ||
+    currentDieModel?.name ||
+    (currentVariant ? "Вариант 1" : "");
   const modelDims = selectedDims ?? {
     l: currentSizePreset?.lengthMm ?? 320,
     w: currentSizePreset?.widthMm ?? 240,
@@ -253,7 +273,7 @@ export function CustomBoxesLanding({
 
   /** Габарит развёртки, который модель построила под текущие размеры (для цены по листу). */
   const [modelBlank, setModelBlank] = useState<{ key: string; w: number; h: number } | null>(null);
-  const modelDimsKey = `${currentFefco?.id ?? ""}|${currentCardboard?.id ?? ""}|${modelThicknessMm}|${modelDims.l}x${modelDims.w}x${modelDims.h}`;
+  const modelDimsKey = `${currentFefco?.id ?? ""}|${currentVariant?.dieId ?? ""}|${currentCardboard?.id ?? ""}|${modelThicknessMm}|${modelDims.l}x${modelDims.w}x${modelDims.h}`;
   useEffect(() => {
     setModelBlank(null);
   }, [modelDimsKey]);
@@ -452,6 +472,10 @@ export function CustomBoxesLanding({
       cardboardMarkupPct: cardboardMarkupPct || undefined,
       sizeMarkupRub: sizeMarkupRub || undefined,
       dieName: currentDieModel?.name || undefined,
+      dieVariantLabel:
+        fefcoVariants.length > 1 && currentVariant?.label?.trim()
+          ? currentVariant.label.trim()
+          : undefined,
     });
 
     try {
@@ -1293,6 +1317,28 @@ export function CustomBoxesLanding({
             <aside className="cbx-summary" aria-label="Сводка параметров заявки">
               <div className="cbx-summary__title">Ваш запрос</div>
 
+              {currentFefco && fefcoVariants.length > 1 && (
+                <div className="cbx-variants" role="group" aria-label="Вариант конструкции">
+                  <span className="cbx-variants__label">Вариант:</span>
+                  {fefcoVariants.map((v, vi) => {
+                    const label =
+                      v.label?.trim() || dieModels[v.dieId]?.name || `Вариант ${vi + 1}`;
+                    const isActive = currentVariant?.id === v.id;
+                    return (
+                      <button
+                        key={v.id || v.dieId}
+                        type="button"
+                        aria-pressed={isActive}
+                        className={`cbx-variants__chip${isActive ? " is-active" : ""}`}
+                        onClick={() => setSelectedVariantId(v.id)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {currentFefco && (
                 <div className="cbx-summary__preview">
                   <BoxModelViewer
@@ -1315,6 +1361,12 @@ export function CustomBoxesLanding({
                     {currentFefco ? `FEFCO ${currentFefco.code}` : "—"}
                   </strong>
                 </div>
+                {currentVariant && (
+                  <div className="cbx-summary__row">
+                    <span>Вариант</span>
+                    <strong>{currentVariantLabel}</strong>
+                  </div>
+                )}
                 <div className="cbx-summary__row">
                   <span>Размер</span>
                   <strong>{resolvedSizeText}</strong>

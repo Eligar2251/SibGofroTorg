@@ -64,23 +64,28 @@ export default async function CustomSelfAssemblingBoxesPage() {
       price: p.price ?? 0,
     }));
 
-  // Развёртки штанцев из CAD, привязанных к FEFCO в админке: по ним
-  // страница строит 3D/2D-модель конструкции выбранного размера.
-  const fefcoDieModels: Record<string, BoxDieModel | null> = {};
+  // Развёртки штанцев из CAD, привязанных к FEFCO в админке (все
+  // варианты конструкции): по ним страница строит 3D/2D-модель
+  // выбранного размера; вариант клиент выбирает на странице.
+  const dieIds = new Set<string>();
+  for (const f of config.fefcoTypes) {
+    if (!f.enabled) continue;
+    for (const v of f.dieVariants ?? []) if (v.dieId) dieIds.add(v.dieId);
+    if (f.dieId) dieIds.add(f.dieId);
+  }
+  const dieModels: Record<string, BoxDieModel | null> = {};
   await Promise.all(
-    config.fefcoTypes
-      .filter((f) => f.enabled && f.dieId)
-      .map(async (f) => {
-        try {
-          const die = await getEpsDie(f.dieId);
-          const ents = drawingToCadEnts(die.drawing);
-          if (ents.length && ents.length <= 6000) {
-            fefcoDieModels[f.id] = { ents, name: die.name, w: die.w, h: die.h };
-          }
-        } catch {
-          /* штанц недоступен (нет таблицы/удалён) — модель упадёт в шаблон/2D */
+    [...dieIds].map(async (dieId) => {
+      try {
+        const die = await getEpsDie(dieId);
+        const ents = drawingToCadEnts(die.drawing);
+        if (ents.length && ents.length <= 6000) {
+          dieModels[dieId] = { ents, name: die.name, w: die.w, h: die.h };
         }
-      }),
+      } catch {
+        /* штанц недоступен (нет таблицы/удалён) — модель упадёт в шаблон/2D */
+      }
+    }),
   );
 
   return (
@@ -88,7 +93,7 @@ export default async function CustomSelfAssemblingBoxesPage() {
       config={config}
       boxPriceCatalog={boxPriceCatalog}
       sizeFefcoMap={customSizeFefcoMap(registry)}
-      fefcoDieModels={fefcoDieModels}
+      dieModels={dieModels}
     />
   );
 }

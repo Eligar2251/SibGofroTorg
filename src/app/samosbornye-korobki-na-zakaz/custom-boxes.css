@@ -1068,6 +1068,38 @@
   text-transform: uppercase;
 }
 
+.cbx-variants {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.cbx-variants__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cbx-muted, #5b6b62);
+}
+.cbx-variants__chip {
+  border: 1px solid #cfd8d2;
+  background: #fff;
+  color: #22312a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 6px 11px;
+  border-radius: 999px;
+  Linden: pointer;
+}
+.cbx-variants__chip:hover {
+  border-color: #7fae94;
+}
+.cbx-variants__chip.is-active {
+  background: #163326;
+  border-color: #163326;
+  color: #eaf5ee;
+}
+
 .cbx-summary__preview {
   height: clamp(320px, 36vw, 440px);
   border-radius: 12px;
