@@ -34,23 +34,19 @@ export function CartonCadPanel() {
     <div className="cad-hub">
       <div className="cad-hub__head">
         <h1 className="cad-hub__title">
-          <Scissors size={20} aria-hidden /> Штанцы и CAD
+          <Scissors size={18} aria-hidden /> Штанцы и CAD
         </h1>
         <p className="cad-hub__note">
-          Всё внутри самого CAD: панель «Сайт» слева — сохранённые штанцы с
-          сайта (открыть или сразу положить на лист), листы картона с ценами,
-          товары для развёртки, FEFCO и кнопка «Сохранить на сайт»; в режиме
-          листа справа — цена коробки по выбранному листу.
+          Штанцы, листы, раскладка, цены и сохранение — всё внутри редактора:
+          панель «Сайт» слева, цена коробки — в режиме листа справа.
         </p>
-        <div>
-          <button
-            type="button"
-            className="cad-reload"
-            onClick={() => setEpoch((e) => e + 1)}
-          >
-            <RotateCw size={14} aria-hidden /> Перезагрузить CAD
-          </button>
-        </div>
+        <button
+          type="button"
+          className="cad-reload"
+          onClick={() => setEpoch((e) => e + 1)}
+        >
+          <RotateCw size={14} aria-hidden /> Перезагрузить CAD
+        </button>
       </div>
       <div className="cad-frame-wrap">
         <iframe

@@ -26,16 +26,15 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const TOOLS = [['select', 'Выбор', 'V'], ['line', 'Линия', 'L'], ['rect', 'Прямоугольник', 'B'], ['circle', 'Окружность', 'C'], ['arc', 'Дуга', 'A'], ['fillet', 'Скругление', 'F'], ['trim', 'Обрезка', 'T'], ['split', 'Разрыв', 'X'], ['measure', 'Размер', 'M'], ['base', 'Дно', 'D']];
 const TYPES = [['cut', 'Рез'], ['crease', 'Биговка'], ['guide', 'Вспомогательная']];
-const GROUPS = [['01', 'Рулоны и листы'], ['02', 'Клапанные коробки'], ['03', 'Телескопические'], ['04', 'Складные коробки и лотки'], ['05', 'Выдвижные'], ['06', 'Жёсткие'], ['07', 'Готовые склеенные'], ['08', 'Розничные и почтовые'], ['09', 'Внутренние элементы']];
 
 function make(style) {
   if (style === 'blank') return { id: uid(), name: 'Новый чертёж', ents: [], d: 3, P: null };
   const P = { ...DEFAULTS, style };
   return { id: uid(), name: 'FEFCO ' + style, ents: build(P), d: P.d, P };
 }
-const first = make('0427');
+const first = make('blank');
 let S = { designs: [first], cur: first.id, sheet: { w: 1600, h: 1200, m: 10, gap: 5 }, items: [] };
-let mode = 'draft', undo = [], redo = [], clip = [], newStyle = '0201', split = innerWidth > 1250;
+let mode = 'draft', undo = [], redo = [], clip = [], split = innerWidth > 1250;
 const view = { T: 1, open: 50, lines: true };
 
 const cur = () => S.designs.find(d => d.id === S.cur);
@@ -92,7 +91,7 @@ function leftHtml() {
   let h = `<section><h2>Заготовки</h2><div class="list">` + S.designs.map(d => {
     const b = data(d.ents).box;
     return `<div class="item ${d.id === S.cur ? 'on' : ''}"><button data-act="pick" data-id="${esc(d.id)}">${esc(d.name)}<small>${fmt(b.w)} × ${fmt(b.h)} мм</small></button><button data-act="put" data-id="${esc(d.id)}" title="Положить на лист">На лист</button></div>`;
-  }).join('') + `</div><label class="f">Новая заготовка<select data-key="newStyle">${Object.entries(STYLES).map(([k, s]) => `<option value="${k}" ${k === newStyle ? 'selected' : ''}>${k} — ${s.name}</option>`).join('')}<option value="blank" ${newStyle === 'blank' ? 'selected' : ''}>Пустой чертёж</option></select></label><div class="row">${act('new', 'Создать')}${act('copyd', 'Копия')}${act('deld', 'Удалить', '', S.designs.length < 2 ? 'disabled' : '')}</div></section>`;
+  }).join('') + `</div><p>Новая заготовка — пустой чертёж. Развёртки по FEFCO бери из панели сайта ниже (штанцы из базы EPS).</p><div class="row">${act('new', 'Создать пустую')}${act('copyd', 'Копия')}${act('deld', 'Удалить', '', S.designs.length < 2 ? 'disabled' : '')}</div></section>`;
   if (mode === 'sheet') {
     h += `<section><h2>Лист</h2><div class="grid">${field('Ширина, мм', 's.w', S.sheet.w)}${field('Высота, мм', 's.h', S.sheet.h)}${field('Поля, мм', 's.m', S.sheet.m)}${field('Зазор, мм', 's.gap', S.sheet.gap)}</div><div class="row">${act('fill', 'Заполнить лист')}${act('clear', 'Очистить', '', S.items.length ? '' : 'disabled')}</div><p>«Заполнить» заменяет раскладку: ставит выбранную заготовку максимальным числом по габаритам, с поворотом на 90°.</p></section>`;
   } else {
@@ -105,7 +104,7 @@ function leftHtml() {
     } else h += field('Толщина картона, мм', 'd', c.d) + '</div>' + sizeHtml(c);
     h += '</section>';
   }
-  return h + siteSectionHtml() + `<section><details data-d="ref"><summary>Справочник FEFCO</summary>${GROUPS.map(([a, b]) => kv(a + '××', b)).join('')}<p>Готовые шаблоны: 0201, 0300, 0427, 0470.</p></details></section>`;
+  return h + siteSectionHtml();
 }
 
 function rightHtml() {
@@ -171,7 +170,6 @@ function setMode(m) { stop(); mode = m; draft.esc(); document.body.dataset.mode 
 function onChange(el) {
   const k = el.dataset.key; if (!k || k === 'exact') return;
   const c = cur(), n = parseFloat(String(el.value).replace(',', '.')), ok = Number.isFinite(n);
-  if (k === 'newStyle') { newStyle = el.value; return; }
   if (k === 'siteQuery') { site.query = el.value; render(); return; }
   if (k === 'siteProdQuery') { site.prodQuery = el.value; render(); return; }
   if (k === 'siteFefco') { site.fefco = el.value; return; }
@@ -245,7 +243,7 @@ const ACT = {
   split: () => { split = !split; render(); requestAnimationFrame(() => requestAnimationFrame(() => show3(true))); },
   tool: id => { draft.setTool(id); render(); },
   pick: id => { stop(); if (id !== S.cur) { draft.sel.clear(); draft.setTool('select'); S = { ...S, cur: id }; refit(); } render(); },
-  new: () => { const d = make(newStyle); addDesign(d); if (newStyle === 'blank') { setMode('draft'); draft.setTool('line'); } },
+  new: () => { addDesign(make('blank')); setMode('draft'); draft.setTool('line'); },
   copyd: () => addDesign({ ...cur(), id: uid(), name: (cur().name + ' копия').slice(0, 60) }),
   deld: () => { if (S.designs.length < 2) return; const id = S.cur, l = S.designs.filter(d => d.id !== id); commit({ designs: l, cur: l[0].id, items: S.items.filter(i => i.did !== id) }); refit(); },
   rebuild: () => { const c = cur(); patchCur({ ents: build(c.P), d: c.P.d, edited: false }); refit(); },
@@ -274,6 +272,7 @@ const ACT = {
   type: id => draft.apply(e => e.k === 'm' ? e : { ...e, t: id }),
   siteReload: () => loadSiteData(true),
   siteOpen: id => siteOpenDie(id, false).catch(e => say(e.message)),
+  siteFefco: f => { const die = site.dies.find(d => String(d.summary?.fefco || '').trim() === f); if (!die) { say('Штанцев с FEFCO ' + f + ' в базе нет'); return; } siteOpenDie(die.id, false).catch(e => say(e.message)); },
   sitePlace: id => siteOpenDie(id, true).catch(e => say(e.message)),
   siteSave: () => siteSave().catch(e => say('Сохранение на сайт не удалось: ' + e.message))
 };
@@ -411,14 +410,30 @@ function entsToDrawing(ents) {
     cut: { color: '#e23b3b', spot: '', width: 0.25, dash: [], fill: false, role: 'cut' },
     crease: { color: '#2674d9', spot: '', width: 0.25, dash: [3, 1.8], fill: false, role: 'crease' },
   };
-  for (const e of ents) {
-    if (e.k === 'm' || e.t === 'guide') continue;
-    const role = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
-    if (!role) continue;
-    let s = idx[role];
-    if (s === undefined) { s = styles.length; idx[role] = s; styles.push({ ...roleStyle[role] }); }
-    const p = e.p;
-    lines.push({ s, d: e.k === 'c' ? `M${rnd(p[0])} ${rnd(p[1])} C${p.slice(2, 8).map(rnd).join(' ')}` : `M${rnd(p[0])} ${rnd(p[1])} L${rnd(p[2])} ${rnd(p[3])}` });
+  const styleOf = role => {
+    let si = idx[role];
+    if (si === undefined) { si = styles.length; idx[role] = si; styles.push({ ...roleStyle[role] }); }
+    return si;
+  };
+  // Пути пишем строго в формате базы: M x yL x yC ... — без пробела перед
+  // командами (серверный parseDieDrawing иначе отклоняет чертёж целиком).
+  // Соседние сегменты одной роли склеиваются в ломаные по общей точке.
+  for (const role of ['cut', 'crease']) {
+    let d = '', end = null, si = null;
+    const flush = () => { if (d) lines.push({ s: si, d }); d = ''; end = null; };
+    for (const e of ents) {
+      if (e.k === 'm' || e.t === 'guide') continue;
+      const r = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
+      if (r !== role) continue;
+      const q = e.p;
+      if (e.k !== 'c' && Math.hypot(q[2] - q[0], q[3] - q[1]) < 1e-9) continue;
+      const segEnd = e.k === 'c' ? [q[6], q[7]] : [q[2], q[3]];
+      const joined = end && Math.hypot(q[0] - end[0], q[1] - end[1]) < 0.01;
+      if (!joined) { flush(); si = styleOf(role); d = `M${rnd(q[0])} ${rnd(q[1])}`; }
+      d += e.k === 'c' ? `C${q.slice(2, 8).map(rnd).join(' ')}` : `L${rnd(q[2])} ${rnd(q[3])}`;
+      end = segEnd;
+    }
+    flush();
   }
   return { version: 1, styles, lines };
 }
@@ -509,7 +524,7 @@ async function siteSave() {
   if (!c) return;
   const drawing = entsToDrawing(c.ents);
   if (!drawing.lines.some(l => drawing.styles[l.s].role === 'cut')) { say('В чертеже нет линий реза — сохранять на сайт нечего'); return; }
-  const fefco = String(site.fefco || c.siteFefco || c.P?.style || '').trim().slice(0, 24);
+  const fefco = String(site.fefco || c.siteFefco || '').trim().slice(0, 24);
   const work = parseFloat(String(site.work).replace(',', '.')) || 0;
   const body = { name: c.name, fileName: (c.name || 'cad').replace(/[\\/:*?"<>|]+/g, '_') + '.cad', scale: 1, drawing, productIds: [...site.productIds], work, fefco };
   const id = c.siteDieId || null;
@@ -525,6 +540,10 @@ function siteSectionHtml() {
   let h = `<section><h2>Сайт СибГофроТорг</h2>`;
   if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
   if (!site.loaded) return h + `<p>Загружаю штанцы и листы с сайта…</p></section>`;
+  const fefcos = [...new Set(site.dies.map(d => String(d.summary?.fefco || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+  if (fefcos.length) {
+    h += `<p style="margin:0 0 8px">FEFCO существующих коробок из EPS — нажми, чтобы открыть развёртку:</p><div class="sitefefco">` + fefcos.map(f => act('siteFefco', `FEFCO ${esc(f)} · ${site.dies.filter(d => String(d.summary?.fefco || '').trim() === f).length}`, '', `data-id="${esc(f)}"`)).join('') + `</div>`;
+  }
   const q = site.query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = site.dies.filter(d => {
     const text = `${d.name} ${d.summary?.fefco || ''} ${d.w}×${d.h} ${(d.summary?.productIds || []).map(pid => site.products.find(p => p.id === pid)?.name || '').join(' ')}`.toLowerCase();

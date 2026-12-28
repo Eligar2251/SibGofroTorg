@@ -92,3 +92,4 @@ canvas:focus-visible { outline: none; }
 .siteprods{display:grid;gap:6px;margin-top:8px;max-height:190px;overflow:auto}
 .siteprods label{display:flex;gap:8px;align-items:flex-start;Linden:pointer;font-size:13px;color:var(--ink)}
 .siteprods input{margin-top:2px;flex:none}
+.sitefefco{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}

@@ -1,23 +1,25 @@
 /* =========================================================
    FILE: src/components/admin/carton-cad/cad-hub.css
-   Раздел «Штанцы и CAD»: только рамка вокруг самого CartonLab —
-   все инструменты (штанцы, листы, раскладка, цены, сохранение)
-   живут внутри редактора. Цвета — токены активной темы админки
-   (--adm-*); сам CAD внутри iframe всегда тёмный
+   Раздел «Штанцы и CAD»: CAD — часть сайта, а не «встроенный
+   виджет»: тонкая служебная шапка в одну строку и редактор
+   почти на весь экран без рамок-карточек. Все инструменты
+   (штанцы, листы, раскладка, цены, сохранение) живут внутри
+   самого редактора; сам CAD в iframe всегда тёмный
    (public/carton-cad/styles.css).
    ========================================================= */
 
 .cad-hub {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
 }
 
 .cad-hub__head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 
 .cad-hub__title {
@@ -25,17 +27,18 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--adm-ink);
+  white-space: nowrap;
 }
 
 .cad-hub__note {
+  flex: 1 1 340px;
   margin: 0;
   color: var(--adm-ink-muted);
   font-size: 13px;
-  line-height: 1.5;
-  max-width: 880px;
+  line-height: 1.45;
 }
 
 .cad-reload {
@@ -50,6 +53,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .cad-reload:hover {
@@ -57,17 +61,15 @@
   color: var(--adm-ink);
 }
 
+/* Редактор без рамки: тёмное поле CAD само отделяет его от фона страницы. */
 .cad-frame-wrap {
-  border: 1px solid var(--adm-border);
-  border-radius: var(--adm-r);
-  overflow: hidden;
-  background: #0f1115;
   min-width: 0;
+  background: #0f1115;
 }
 
 .cad-frame {
   display: block;
   width: 100%;
-  height: clamp(620px, calc(100dvh - 230px), 940px);
+  height: max(680px, calc(100dvh - 132px));
   border: 0;
 }
