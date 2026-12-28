@@ -15,6 +15,9 @@ import { localizeMediaDeep } from "@/lib/media";
 import { customSizeFefcoMap } from "@/lib/box-die-registry";
 import type { CatalogBoxPriceInput } from "@/lib/custom-box-price";
 import { CustomBoxesLanding } from "@/components/custom-boxes/CustomBoxesLanding";
+import type { BoxDieModel } from "@/components/custom-boxes/BoxModelViewer";
+import { getEpsDie } from "@/lib/eps-die/store";
+import { drawingToCadEnts } from "@/lib/carton-cad/cad-adapter";
 import "./custom-boxes.css";
 
 export const dynamic = "force-dynamic";
@@ -61,11 +64,31 @@ export default async function CustomSelfAssemblingBoxesPage() {
       price: p.price ?? 0,
     }));
 
+  // Развёртки штанцев из CAD, привязанных к FEFCO в админке: по ним
+  // страница строит 3D/2D-модель конструкции выбранного размера.
+  const fefcoDieModels: Record<string, BoxDieModel | null> = {};
+  await Promise.all(
+    config.fefcoTypes
+      .filter((f) => f.enabled && f.dieId)
+      .map(async (f) => {
+        try {
+          const die = await getEpsDie(f.dieId);
+          const ents = drawingToCadEnts(die.drawing);
+          if (ents.length && ents.length <= 6000) {
+            fefcoDieModels[f.id] = { ents, name: die.name, w: die.w, h: die.h };
+          }
+        } catch {
+          /* штанц недоступен (нет таблицы/удалён) — модель упадёт в шаблон/2D */
+        }
+      }),
+  );
+
   return (
     <CustomBoxesLanding
       config={config}
       boxPriceCatalog={boxPriceCatalog}
       sizeFefcoMap={customSizeFefcoMap(registry)}
+      fefcoDieModels={fefcoDieModels}
     />
   );
 }

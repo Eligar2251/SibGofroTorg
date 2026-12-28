@@ -172,3 +172,49 @@ test("вкладка custom-boxes зарегистрирована в групп
   assert.equal(canAccessAdminApi("manager", "/api/admin/custom-boxes", "PUT"), true);
   assert.equal(canAccessAdminApi("lawyer", "/api/admin/custom-boxes", "GET"), false);
 });
+
+test("наценки и привязка штанца проходят санитайзер и попадают в заявку", () => {
+  const cleaned = sanitizeCustomBoxesConfig({
+    general: { customSizeMarkupRub: 7 },
+    sizes: [
+      { id: "s1", label: "200 × 150 × 80 мм", lengthMm: 200, widthMm: 150, heightMm: 80, markupRub: 12, enabled: true },
+    ],
+    cardboards: [
+      { id: "c1", code: "Т-24 В", name: "Гофрокартон бурый", markupPct: 15, enabled: true },
+    ],
+    fefcoTypes: [
+      { id: "f1", code: "0427", name: "Самосборный", dieId: " epsdie_abc-1 ", enabled: true },
+    ],
+  });
+  assert.equal(cleaned.general.customSizeMarkupRub, 7);
+  assert.equal(cleaned.sizes[0].markupRub, 12);
+  assert.equal(cleaned.cardboards[0].markupPct, 15);
+  assert.equal(cleaned.fefcoTypes[0].dieId, "epsdie_abc-1");
+  // Дефолты без наценок — нули, привязки нет.
+  const dflt = cloneDefaultCustomBoxesConfig();
+  assert.equal(dflt.general.customSizeMarkupRub, 0);
+  assert.ok(dflt.sizes.every((x) => x.markupRub === 0));
+  assert.ok(dflt.cardboards.every((x) => x.markupPct === 0));
+  assert.ok(dflt.fefcoTypes.every((x) => x.dieId === ""));
+
+  const payload = buildCustomBoxOrderPayload({
+    fefcoCode: "0427",
+    fefcoName: "Самосборный",
+    sizeText: "200 × 150 × 80 мм",
+    isCustomSize: false,
+    cardboardCode: "Т-24 В",
+    cardboardName: "Гофрокартон бурый",
+    quantity: 500,
+    sampleAcknowledged: true,
+    userComment: "",
+    leadTimeQtyBase: 1000,
+    leadTimeNormalDays: 2,
+    leadTimeBusyDays: 5,
+    cardboardMarkupPct: 15,
+    sizeMarkupRub: 12,
+    dieName: "Коробка 200×150",
+  });
+  assert.match(payload.comment, /Наценка за марку картона: \+15%/);
+  assert.match(payload.comment, /Наценка за размер: \+12 ₽\/шт/);
+  assert.match(payload.comment, /Штанц из CAD по FEFCO: Коробка 200×150/);
+});

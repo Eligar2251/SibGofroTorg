@@ -174,6 +174,19 @@ test("примерная цена: размер между двумя короб
   assert.match(text, /^от [\d\s]+ до [\d\s]+ ₽$/);
 });
 
+test("примерная цена: наценка за марку картона (%) и за размер (₽) из админки", () => {
+  const base = estimateCustomBoxPrice(200, 150, 80, PRICES);
+  assert.equal(base.kind, "range");
+  const marked = estimateCustomBoxPrice(200, 150, 80, PRICES, { markupPct: 20, deltaRub: 5 });
+  assert.equal(marked.kind, "range");
+  // 30 * 1.2 + 5 = 41 → коридор 36..46, наценки эхом в результате.
+  assert.equal(marked.min, 36);
+  assert.equal(marked.max, 46);
+  assert.equal(marked.markupPct, 20);
+  assert.equal(marked.deltaRub, 5);
+  assert.ok(marked.max - marked.min <= 10, "диапазон по-прежнему не шире 10 ₽");
+});
+
 test("примерная цена: диапазон никогда не шире 10 ₽", () => {
   for (const [l, w, h] of [
     [200, 150, 80],

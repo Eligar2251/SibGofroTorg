@@ -7,7 +7,7 @@
 // картинками примеров, типы картона и пресеты размеров.
 // =========================================================
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -39,6 +39,8 @@ import {
 } from "@/lib/custom-boxes";
 import { toSameOriginMediaUrl } from "@/lib/media";
 import { FefcoFallbackDiagram } from "@/components/custom-boxes/FefcoFallbackDiagram";
+import { listDies } from "./eps-dies/api";
+import type { EpsDieInfo } from "@/lib/eps-die/store";
 import { ImageCropModal } from "@/components/admin/ImageCropModal";
 import "./custom-boxes-admin.css";
 
@@ -118,6 +120,22 @@ export function CustomBoxesAdminClient({
     setStatus(null);
   }
 
+  /** Штанцы базы CAD/EPS — для привязки к конструкциям FEFCO (3D-модель на сайте). */
+  const [boundDies, setBoundDies] = useState<EpsDieInfo[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    listDies()
+      .then((body) => {
+        if (!cancelled) setBoundDies(body.dies ?? []);
+      })
+      .catch(() => {
+        /* список недоступен (нет таблицы) — привязку оставим как есть */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   function updateGeneral<K extends keyof CustomBoxesConfig["general"]>(
     key: K,
     value: CustomBoxesConfig["general"][K]
@@ -150,6 +168,7 @@ export function CustomBoxesAdminClient({
       assemblyNote: "",
       imageUrl: "",
       imagePublicId: "",
+      dieId: "",
       enabled: true,
     };
     updateConfig((prev) => ({
@@ -177,6 +196,7 @@ export function CustomBoxesAdminClient({
       color: "Бурый",
       badge: "",
       description: "",
+      markupPct: 0,
       enabled: true,
     };
     updateConfig((prev) => ({
@@ -215,6 +235,7 @@ export function CustomBoxesAdminClient({
       widthMm: 200,
       heightMm: 100,
       description: "",
+      markupRub: 0,
       enabled: true,
     };
     updateConfig((prev) => ({
@@ -701,6 +722,36 @@ export function CustomBoxesAdminClient({
                           />
                         </div>
                       </div>
+                      <div className="cbxa-field">
+                        <label>Штанц из CAD для 3D-модели на сайте</label>
+                        <select
+                          className="cbxa-input"
+                          value={item.dieId || ""}
+                          onChange={(e) =>
+                            updateFefco(item.id, { dieId: e.target.value })
+                          }
+                        >
+                          <option value="">
+                            Не привязан — шаблон CAD или 2D-схема
+                          </option>
+                          {item.dieId && !boundDies.some((d) => d.id === item.dieId) && (
+                            <option value={item.dieId}>
+                              Привязанный штанц не найден в базе
+                            </option>
+                          )}
+                          {boundDies.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} · {Math.round(d.w)}×{Math.round(d.h)} мм
+                              {d.summary?.fefco ? ` · FEFCO ${d.summary.fefco}` : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <span style={{ fontSize: 12, color: "var(--adm-ink-muted, #6b7280)" }}>
+                          Развёртка выбранного штанца строится в 3D-модель этой
+                          конструкции на странице заказа (размеры клиента
+                          переносятся на развёртку автоматически).
+                        </span>
+                      </div>
 
                       <div className="cbxa-field">
                         <label>Описание</label>
@@ -912,6 +963,23 @@ export function CustomBoxesAdminClient({
                 </div>
 
                 <div className="cbxa-field">
+                  <label>Наценка за марку картона, % к цене</label>
+                  <input
+                    className="cbxa-input"
+                    type="number"
+                    step="0.5"
+                    min={-90}
+                    max={1000}
+                    value={item.markupPct ?? 0}
+                    onChange={(e) =>
+                      updateCardboard(item.id, {
+                        markupPct: Number(e.target.value) || 0,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="cbxa-field">
                   <label>Описание</label>
                   <textarea
                     className="cbxa-textarea"
@@ -947,14 +1015,30 @@ export function CustomBoxesAdminClient({
           </label>
 
           {config.general.allowCustomSize && (
-            <div className="cbxa-field">
-              <label>Подсказка под полями своего размера</label>
-              <input
-                className="cbxa-input"
-                value={config.general.customSizeHint}
-                onChange={(e) => updateGeneral("customSizeHint", e.target.value)}
-              />
-            </div>
+            <>
+              <div className="cbxa-field">
+                <label>Подсказка под полями своего размера</label>
+                <input
+                  className="cbxa-input"
+                  value={config.general.customSizeHint}
+                  onChange={(e) => updateGeneral("customSizeHint", e.target.value)}
+                />
+              </div>
+              <div className="cbxa-field">
+                <label>Наценка за свой размер (не пресет), ₽/шт</label>
+                <input
+                  className="cbxa-input"
+                  type="number"
+                  step="1"
+                  min={-100000}
+                  max={100000}
+                  value={config.general.customSizeMarkupRub ?? 0}
+                  onChange={(e) =>
+                    updateGeneral("customSizeMarkupRub", Number(e.target.value) || 0)
+                  }
+                />
+              </div>
+            </>
           )}
 
           <div className="cbxa-item-list">
@@ -1092,6 +1176,23 @@ export function CustomBoxesAdminClient({
                       }
                     />
                   </div>
+                </div>
+
+                <div className="cbxa-field">
+                  <label>Наценка за этот размер, ₽/шт</label>
+                  <input
+                    className="cbxa-input"
+                    type="number"
+                    step="1"
+                    min={-100000}
+                    max={100000}
+                    value={item.markupRub ?? 0}
+                    onChange={(e) =>
+                      updateSize(item.id, {
+                        markupRub: Number(e.target.value) || 0,
+                      })
+                    }
+                  />
                 </div>
               </div>
             ))}

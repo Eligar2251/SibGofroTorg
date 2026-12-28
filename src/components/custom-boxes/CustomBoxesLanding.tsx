@@ -40,6 +40,7 @@ import { toSameOriginMediaUrl } from "@/lib/media";
 import { digitsPhone, formatPhoneMask } from "@/lib/phone-mask";
 import { ConsentCheckbox, ConsentNote } from "@/components/forms/ConsentCheckbox";
 import { FefcoFallbackDiagram } from "@/components/custom-boxes/FefcoFallbackDiagram";
+import { BoxModelViewer, type BoxDieModel } from "@/components/custom-boxes/BoxModelViewer";
 import { useSiteSettings } from "@/hooks/use-site-settings";
 
 function safeUrl(raw: string | undefined): string | null {
@@ -90,12 +91,15 @@ export function CustomBoxesLanding({
   config,
   boxPriceCatalog = [],
   sizeFefcoMap = {},
+  fefcoDieModels = {},
 }: {
   config: CustomBoxesConfig;
   /** Коробки нашего прайса (каталога) с габаритами и ценами — для примерной цены. */
   boxPriceCatalog?: CatalogBoxPriceInput[];
   /** Номера FEFCO по id пресета размера (из реестра штанцформ). */
   sizeFefcoMap?: Record<string, string>;
+  /** Развёртки штанцев из CAD, привязанные к FEFCO в админке (по id конструкции). */
+  fefcoDieModels?: Record<string, BoxDieModel | null | undefined>;
 }) {
   const { general } = config;
   const { phone, phoneHref, messengerBanner } = useSiteSettings();
@@ -209,15 +213,47 @@ export function CustomBoxesLanding({
    * Примерная цена по прайсу (коробки нашего каталога с размерами):
    * диапазон по похожим коробкам, «цена после расчёта» — если не похожа.
    */
+  /** Наценка за марку картона, % (настраивается в админке самосборных). */
+  const cardboardMarkupPct = currentCardboard?.markupPct ?? 0;
+  /** Наценка за размер, ₽/шт: пресет размера или свой размер из общих настроек. */
+  const sizeMarkupRub = isCustomActive
+    ? general.customSizeMarkupRub ?? 0
+    : currentSizePreset?.markupRub ?? 0;
+
   const priceEstimate: CustomBoxPriceEstimate | null = useMemo(() => {
     if (!selectedDims) return null;
     return estimateCustomBoxPrice(
       selectedDims.l,
       selectedDims.w,
       selectedDims.h,
-      boxPriceCatalog
+      boxPriceCatalog,
+      { markupPct: cardboardMarkupPct, deltaRub: sizeMarkupRub },
     );
-  }, [selectedDims, boxPriceCatalog]);
+  }, [selectedDims, boxPriceCatalog, cardboardMarkupPct, sizeMarkupRub]);
+
+  /** Строка расшифровки наценок под примерной ценой. */
+  const markupNote = useMemo(() => {
+    const parts: string[] = [];
+    if (cardboardMarkupPct) parts.push(`марка картона +${cardboardMarkupPct}%`);
+    if (sizeMarkupRub) parts.push(`размер +${sizeMarkupRub.toLocaleString("ru-RU")} ₽/шт`);
+    return parts.length ? `Учтены наценки: ${parts.join(", ")}` : "";
+  }, [cardboardMarkupPct, sizeMarkupRub]);
+
+  /** Толщина картона для модели по профилю гофра. */
+  const modelThicknessMm = useMemo(() => {
+    const f = String(currentCardboard?.flute || "").toUpperCase();
+    if (f.includes("E")) return 1.5;
+    if (f.includes("C")) return 4;
+    if (f.includes("B")) return 3;
+    return 3;
+  }, [currentCardboard]);
+
+  const currentDieModel = currentFefco ? (fefcoDieModels[currentFefco.id] ?? null) : null;
+  const modelDims = selectedDims ?? {
+    l: currentSizePreset?.lengthMm ?? 320,
+    w: currentSizePreset?.widthMm ?? 240,
+    h: currentSizePreset?.heightMm ?? 120,
+  };
 
   const priceEstimateLabel = useMemo(() => {
     if (!priceEstimate) return "";
@@ -338,6 +374,9 @@ export function CustomBoxesLanding({
           ? `${formatCustomBoxPriceRange(priceEstimate)} за шт. (примерно, по похожим коробкам прайса)`
           : "после расчёта (коробка не похожа на типовые размеры прайса)"
         : "",
+      cardboardMarkupPct: cardboardMarkupPct || undefined,
+      sizeMarkupRub: sizeMarkupRub || undefined,
+      dieName: currentDieModel?.name || undefined,
     });
 
     try {
@@ -944,6 +983,7 @@ export function CustomBoxesLanding({
                           {priceEstimate.kind === "range"
                             ? "Подобрана по похожим коробкам нашего прайса с размерами. Точную цену по тиражу посчитает менеджер после заявки."
                             : "Такой размер не похож на типовые коробки нашего прайса — цену посчитаем индивидуально после заявки."}
+                          {priceEstimate.kind === "range" && markupNote ? ` ${markupNote}.` : ""}
                         </span>
                       </div>
                     )}
@@ -1180,10 +1220,13 @@ export function CustomBoxesLanding({
 
               {currentFefco && (
                 <div className="cbx-summary__preview">
-                  <FefcoVisual
-                    item={currentFefco}
-                    broken={Boolean(brokenImages[currentFefco.id])}
-                    onBroken={() => markImageBroken(currentFefco.id)}
+                  <BoxModelViewer
+                    code={currentFefco.code}
+                    dieModel={currentDieModel}
+                    L={modelDims.l}
+                    W={modelDims.w}
+                    H={modelDims.h}
+                    thicknessMm={modelThicknessMm}
                   />
                 </div>
               )}
@@ -1225,6 +1268,9 @@ export function CustomBoxesLanding({
                 <div className="cbx-summary__price-val">
                   {priceEstimateLabel || general.priceNote}
                 </div>
+                {markupNote && priceEstimate?.kind === "range" && (
+                  <div className="cbx-summary__price-note">{markupNote}</div>
+                )}
               </div>
 
               <p className="cbx-summary__note">
