@@ -54,6 +54,15 @@ export interface CustomBoxCardboardOption {
   enabled: boolean;
 }
 
+/** Один вариант штанца (заготовки) конструкции FEFCO, напр. вариант закрывания 0470. */
+export interface CustomBoxDieVariant {
+  id: string;
+  /** Штанц из базы CAD/EPS (id записи eps_dies). */
+  dieId: string;
+  /** Название варианта для клиента и производства (пусто — имя штанца). */
+  label: string;
+}
+
 export interface CustomBoxFefcoOption {
   id: string;
   code: string;
@@ -70,6 +79,13 @@ export interface CustomBoxFefcoOption {
    * показывается общая 2D-схема открытой коробки.
    */
   dieId: string;
+  /**
+   * Варианты конструкции (несколько штанцев с разными вариантами
+   * закрывания на один FEFCO). Первый вариант дублируется в dieId
+   * для совместимости. Клиент выбирает вариант на странице, модель
+   * перестраивается сразу.
+   */
+  dieVariants: CustomBoxDieVariant[];
   enabled: boolean;
 }
 
@@ -305,6 +321,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       imageUrl: "/images/fefco/fefco-0427.jpg",
       imagePublicId: "",
       dieId: "",
+      dieVariants: [],
       enabled: true,
     },
     {
@@ -318,6 +335,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       imageUrl: "/images/fefco/fefco-0421.jpg",
       imagePublicId: "",
       dieId: "",
+      dieVariants: [],
       enabled: true,
     },
     {
@@ -331,6 +349,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       imageUrl: "/images/fefco/fefco-0426.jpg",
       imagePublicId: "",
       dieId: "",
+      dieVariants: [],
       enabled: true,
     },
     {
@@ -344,6 +363,7 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       imageUrl: "/images/fefco/fefco-0471.jpg",
       imagePublicId: "",
       dieId: "",
+      dieVariants: [],
       enabled: true,
     },
   ],
@@ -521,7 +541,7 @@ function sanitizeCardboards(raw: unknown): CustomBoxCardboardOption[] {
 }
 
 function sanitizeFefcoTypes(raw: unknown): CustomBoxFefcoOption[] {
-  if (!Array.isArray(raw)) return DEFAULT_CUSTOM_BOXES_CONFIG.fefcoTypes.map((f) => ({ ...f }));
+  if (!Array.isArray(raw)) return DEFAULT_CUSTOM_BOXES_CONFIG.fefcoTypes.map((f) => ({ ...f, dieVariants: f.dieVariants.map((v) => ({ ...v })) }));
   const items: CustomBoxFefcoOption[] = [];
   for (let i = 0; i < raw.length && items.length < CUSTOM_BOXES_MAX_ITEMS; i += 1) {
     const entry = raw[i];
@@ -530,6 +550,31 @@ function sanitizeFefcoTypes(raw: unknown): CustomBoxFefcoOption[] {
     const code = clipText(obj.code, 24, "");
     const name = clipText(obj.name, 120, "");
     if (!code && !name) continue;
+    const dieVariants: CustomBoxDieVariant[] = [];
+    if (Array.isArray(obj.dieVariants)) {
+      obj.dieVariants.slice(0, 20).forEach((entry, vi) => {
+        if (!entry || typeof entry !== "object") return;
+        const v = entry as Record<string, unknown>;
+        const vDieId = clipText(v.dieId, 120, "").replace(/\s+/g, "");
+        if (!vDieId) return;
+        dieVariants.push({
+          id: cleanId(v.id, "dievar", vi),
+          dieId: vDieId,
+          label: clipText(v.label, 80, ""),
+        });
+      });
+    }
+    const seenVarIds = new Set<string>();
+    dieVariants.forEach((v, vi) => {
+      if (seenVarIds.has(v.id)) v.id = `${v.id}-${vi + 1}`;
+      while (seenVarIds.has(v.id)) v.id = `${v.id}x`;
+      seenVarIds.add(v.id);
+    });
+    // Старые конфиги: один штанц в dieId — превращаем в первый вариант.
+    const legacyDieId = clipText(obj.dieId, 120, "").replace(/\s+/g, "");
+    if (!dieVariants.length && legacyDieId) {
+      dieVariants.push({ id: "dievar-1", dieId: legacyDieId, label: "" });
+    }
     items.push({
       id: cleanId(obj.id, "fefco", i),
       code: code || "FEFCO",
@@ -539,7 +584,8 @@ function sanitizeFefcoTypes(raw: unknown): CustomBoxFefcoOption[] {
       assemblyNote: clipText(obj.assemblyNote, 120, ""),
       imageUrl: sanitizeCustomBoxImageUrl(obj.imageUrl),
       imagePublicId: clipText(obj.imagePublicId, 240, ""),
-      dieId: clipText(obj.dieId, 120, "").replace(/\s+/g, ""),
+      dieId: dieVariants[0]?.dieId ?? "",
+      dieVariants,
       enabled: obj.enabled !== false,
     });
   }
@@ -552,7 +598,7 @@ export function cloneDefaultCustomBoxesConfig(): CustomBoxesConfig {
     general: { ...DEFAULT_CUSTOM_BOXES_CONFIG.general },
     sizes: DEFAULT_CUSTOM_BOXES_CONFIG.sizes.map((s) => ({ ...s })),
     cardboards: DEFAULT_CUSTOM_BOXES_CONFIG.cardboards.map((c) => ({ ...c })),
-    fefcoTypes: DEFAULT_CUSTOM_BOXES_CONFIG.fefcoTypes.map((f) => ({ ...f })),
+    fefcoTypes: DEFAULT_CUSTOM_BOXES_CONFIG.fefcoTypes.map((f) => ({ ...f, dieVariants: f.dieVariants.map((v) => ({ ...v })) })),
   };
 }
 
@@ -599,6 +645,8 @@ export interface CustomBoxOrderDraft {
   sizeMarkupRub?: number;
   /** Привязанный к FEFCO штанц из CAD (название) — для производства. */
   dieName?: string;
+  /** Выбранный вариант конструкции (название) — для производства. */
+  dieVariantLabel?: string;
   /**
    * Примерная цена по подбору (диапазон по похожим коробкам прайса),
    * например «от 30 до 45 ₽/шт». Пусто — не считалась.
@@ -636,6 +684,7 @@ export function buildCustomBoxOrderPayload(draft: CustomBoxOrderDraft): {
     ...(draft.sizeMarkupRub
       ? [`Наценка за размер: +${draft.sizeMarkupRub} ₽/шт`]
       : []),
+    ...(draft.dieVariantLabel ? [`Вариант конструкции: ${draft.dieVariantLabel}`] : []),
     ...(draft.dieName ? [`Штанц из CAD по FEFCO: ${draft.dieName}`] : []),
     "Цена: рассчитывается по заявке",
     `Сроки: ${draft.leadTimeQtyBase} шт. — до ${draft.leadTimeNormalDays} дн. (при большой загрузке до ${draft.leadTimeBusyDays} дн.)`,
