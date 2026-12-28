@@ -271,3 +271,59 @@ test("шапка админки: без надписи «живые данные
   assert.ok(css.includes(".adm-edge-tools"), "стили уезжающей панели на месте");
   assert.ok(css.includes("translateX(calc(100% - 34px))"), "панель уезжает за экран, видна ручка");
 });
+
+test("ручные углы сгибов и угол крышки переживают сохранение в базу и обратно", () => {
+  const ents = [
+    ...SQUARE_ENTS,
+    { id: "9", k: "l", t: "crease", p: [0, 150, 400, 150], angle: -45, stage: 3, lid: true },
+    { id: "10", k: "l", t: "crease", p: [100, 0, 100, 300], angle: 120 },
+  ];
+  const drawing = cadEntsToDrawing(ents, { viewOpen: 80 });
+  assert.equal(drawing.viewOpen, 80);
+  assert.equal(drawing.creaseMeta.length, 2);
+  const parsed = parseDieDrawing(drawing);
+  assert.ok(parsed, "чертёж с метаданными сгибов проходит валидацию");
+  assert.equal(parsed.viewOpen, 80);
+
+  const back = drawingToCadEnts(parsed);
+  const bySeg = (x1, y1, x2, y2) =>
+    back.find(
+      (e) =>
+        e.t === "crease" &&
+        e.k === "l" &&
+        ((e.p[0] === x1 && e.p[1] === y1 && e.p[2] === x2 && e.p[3] === y2) ||
+          (e.p[0] === x2 && e.p[1] === y2 && e.p[2] === x1 && e.p[3] === y1)),
+    );
+  const fold = bySeg(0, 150, 400, 150);
+  assert.ok(fold, "биговка найдена после загрузки");
+  assert.equal(fold.angle, -45);
+  assert.equal(fold.stage, 3);
+  assert.equal(fold.lid, true);
+  const other = bySeg(100, 0, 100, 300);
+  assert.ok(other);
+  assert.equal(other.angle, 120);
+  assert.equal(other.stage, undefined);
+  // Биговка без ручных настроек метаданных не получает.
+  const plain = bySeg(200, 0, 200, 300);
+  assert.ok(plain);
+  assert.equal(plain.angle, undefined);
+});
+
+test("parseDieDrawing клампит метаданные сгибов и угол крышки, мусор отбрасывает", () => {
+  const drawing = cadEntsToDrawing(SQUARE_ENTS);
+  const parsed = parseDieDrawing({
+    ...drawing,
+    viewOpen: 500,
+    creaseMeta: [
+      { x1: 0, y1: 150, x2: 400, y2: 150, angle: 999, stage: 99, lid: "да" },
+      { x1: "мусор", y1: 0, x2: 1, y2: 1, angle: 45 },
+      { x1: 1, y1: 1, x2: 2, y2: 2 },
+    ],
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.viewOpen, 120);
+  assert.equal(parsed.creaseMeta.length, 1);
+  assert.equal(parsed.creaseMeta[0].angle, 180);
+  assert.equal(parsed.creaseMeta[0].stage, 20);
+  assert.equal(parsed.creaseMeta[0].lid, undefined);
+});

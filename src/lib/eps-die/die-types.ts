@@ -38,6 +38,25 @@ export interface DieDrawing {
   version: 1;
   styles: DieStyle[];
   lines: DieLine[];
+  /**
+   * Ручные настройки сгибов в CAD по отрезкам биговки (градус, очередь,
+   * крышка) — иначе при сохранении в базу они терялись, и повторное
+   * открытие пересчитывало углы автоматически.
+   */
+  creaseMeta?: DieCreaseMeta[];
+  /** Угол открывания крышки в CAD (ползунок «Крышка»), ° (0–120). */
+  viewOpen?: number;
+}
+
+/** Настройки одного отрезка биговки из CAD (координаты чертежа, мм). */
+export interface DieCreaseMeta {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  angle?: number;
+  stage?: number;
+  lid?: boolean;
 }
 
 export function roleOf(drawing: DieDrawing, line: DieLine): LineRole {

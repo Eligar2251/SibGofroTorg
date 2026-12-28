@@ -390,6 +390,22 @@ function drawingToEnts(drawing, scale = 1) {
     }
   });
   if (!ents.length) return ents;
+  if (Array.isArray(drawing.creaseMeta) && drawing.creaseMeta.length) {
+    const segKey = (x1, y1, x2, y2) => {
+      const a = [rnd(x1), rnd(y1)], b = [rnd(x2), rnd(y2)];
+      const [p, q] = (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) ? [a, b] : [b, a];
+      return p.join(',') + '|' + q.join(',');
+    };
+    const byKey = new Map(drawing.creaseMeta.map(m => [segKey(m.x1 * scale, m.y1 * scale, m.x2 * scale, m.y2 * scale), m]));
+    for (const e of ents) {
+      if (e.t !== 'crease' || e.k !== 'l') continue;
+      const m = byKey.get(segKey(e.p[0], e.p[1], e.p[2], e.p[3]));
+      if (!m) continue;
+      if (typeof m.angle === 'number') e.angle = m.angle;
+      if (typeof m.stage === 'number') e.stage = m.stage;
+      if (typeof m.lid === 'boolean') e.lid = m.lid;
+    }
+  }
   const b = solidBox(ents);
   return (!b.empty && (b.x || b.y)) ? ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [x - b.x, y - b.y]) })) : ents;
 }
@@ -402,7 +418,7 @@ function sitePrepareEnts(ents) {
 }
 // Сущности CAD → чертёж базы сайта (guide и метки не переносятся).
 function entsToDrawing(ents) {
-  const styles = [], idx = {}, lines = [];
+  const styles = [], idx = {}, lines = [], creaseMeta = [];
   const roleStyle = {
     cut: { color: '#e23b3b', spot: '', width: 0.25, dash: [], fill: false, role: 'cut' },
     crease: { color: '#2674d9', spot: '', width: 0.25, dash: [3, 1.8], fill: false, role: 'crease' },
@@ -418,8 +434,18 @@ function entsToDrawing(ents) {
     // Формат базы: без пробела перед L/C, иначе серверный parseDieDrawing
     // отклоняет чертёж целиком.
     lines.push({ s: si, d: e.k === 'c' ? `M${rnd(q[0])} ${rnd(q[1])}C${q.slice(2, 8).map(rnd).join(' ')}` : `M${rnd(q[0])} ${rnd(q[1])}L${rnd(q[2])} ${rnd(q[3])}` });
+    // Ручные угол/очередь/крышку биговки храним рядом с чертежом,
+    // иначе сохранение на сайт их теряло.
+    if (role === 'crease' && e.k === 'l' && (typeof e.angle === 'number' || typeof e.stage === 'number' || typeof e.lid === 'boolean')) {
+      creaseMeta.push({
+        x1: rnd(q[0]), y1: rnd(q[1]), x2: rnd(q[2]), y2: rnd(q[3]),
+        ...(typeof e.angle === 'number' ? { angle: e.angle } : {}),
+        ...(typeof e.stage === 'number' ? { stage: e.stage } : {}),
+        ...(typeof e.lid === 'boolean' ? { lid: e.lid } : {})
+      });
+    }
   }
-  return { version: 1, styles, lines };
+  return { version: 1, styles, lines, ...(creaseMeta.length ? { creaseMeta } : {}) };
 }
 async function loadSiteData(force) {
   if (site.loading) return;
@@ -454,6 +480,13 @@ async function siteOpenDie(id, toSheet) {
     design = { id: uid(), name: die.name.slice(0, 60), ents, d: prep.d, P: null, R: prep.R, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
     addDesign(design);
   } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, d: prep.d, R: prep.R, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
+  const savedOpen = Number(die.drawing?.viewOpen);
+  if (Number.isFinite(savedOpen)) {
+    view.open = clamp(savedOpen, 0, 120);
+    const slider = $('O'), out = $('oO');
+    if (slider) slider.value = String(view.open);
+    if (out) out.textContent = view.open + '°';
+  }
   site.fefco = die.summary?.fefco || '';
   site.work = die.summary?.work ? String(die.summary.work) : '';
   site.productIds = new Set(die.summary?.productIds || []);
@@ -508,6 +541,7 @@ async function siteSave() {
   const c = cur();
   if (!c) return;
   const drawing = entsToDrawing(c.ents);
+  drawing.viewOpen = clamp(view.open, 0, 120);
   if (!drawing.lines.some(l => drawing.styles[l.s].role === 'cut')) { say('В чертеже нет линий реза — сохранять на сайт нечего'); return; }
   const fefco = String(site.fefco || c.siteFefco || '').trim().slice(0, 24);
   const work = parseFloat(String(site.work).replace(',', '.')) || 0;

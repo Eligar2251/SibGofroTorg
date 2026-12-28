@@ -302,6 +302,15 @@ export function scaleDrawing(drawing: DieDrawing, k: number): DieDrawing {
       ...line,
       d: line.d.replace(/-?\d+(\.\d+)?/g, (v) => String(round(Number(v) * k))),
     })),
+    ...(drawing.creaseMeta
+      ? {
+          creaseMeta: drawing.creaseMeta.map((m) => ({
+            ...m,
+            x1: round(m.x1 * k), y1: round(m.y1 * k),
+            x2: round(m.x2 * k), y2: round(m.y2 * k),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -332,5 +341,36 @@ export function parseDieDrawing(raw: unknown): DieDrawing | null {
     if (!styles[s] || typeof line.d !== "string" || !PATH.test(line.d)) return null;
     lines.push({ s, d: line.d, ...(ROLE_IDS.has(line.role) ? { role: line.role } : {}) });
   }
-  return { version: 1, styles, lines };
+  // Ручные углы сгибов из CAD: отрезки с любыми из angle/stage/lid.
+  const creaseMeta: DieDrawing["creaseMeta"] = [];
+  if (Array.isArray(src.creaseMeta)) {
+    for (const raw of src.creaseMeta.slice(0, 10000)) {
+      if (!raw || typeof raw !== "object") continue;
+      const m = raw as unknown as Record<string, unknown>;
+      const x1 = Number(m.x1), y1 = Number(m.y1), x2 = Number(m.x2), y2 = Number(m.y2);
+      if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
+      const entry: NonNullable<DieDrawing["creaseMeta"]>[number] = {
+        x1: round(x1), y1: round(y1), x2: round(x2), y2: round(y2),
+      };
+      if (Number.isFinite(Number(m.angle))) {
+        entry.angle = Math.min(180, Math.max(-180, Number(m.angle)));
+      }
+      if (Number.isFinite(Number(m.stage))) {
+        entry.stage = Math.min(20, Math.max(1, Math.round(Number(m.stage))));
+      }
+      if (typeof m.lid === "boolean") entry.lid = m.lid;
+      if (entry.angle !== undefined || entry.stage !== undefined || entry.lid !== undefined) {
+        creaseMeta.push(entry);
+      }
+    }
+  }
+  const viewOpenRaw = Number(src.viewOpen);
+  return {
+    version: 1,
+    styles,
+    lines,
+    ...(creaseMeta.length ? { creaseMeta } : {}),
+    ...(Number.isFinite(viewOpenRaw) ? { viewOpen: Math.min(120, Math.max(0, viewOpenRaw)) } : {}),
+  };
 }
+

@@ -98,7 +98,13 @@ export function prepare(ents, an) {
   const list = an.parts.map(recognize).filter(Boolean);
   if (!list.length) return null;
   const M = new Map(), marks = [];
-  const set = (q, angle, stage, lid = false) => q && q.cs.forEach(c => M.set(c.id, { angle, stage, lid }));
+  // Ручные значения на самой биговке (после правок пользователя или
+  // загрузки с сайта) не затираем авто-определением.
+  const set = (q, angle, stage, lid = false) => q && q.cs.forEach(c => M.set(c.id, {
+    angle: typeof c.angle === 'number' ? c.angle : angle,
+    stage: typeof c.stage === 'number' ? c.stage : stage,
+    lid: typeof c.lid === 'boolean' ? c.lid : lid
+  }));
   for (const g of list) {
     set(g.K, 90, 2); set(g.F, 90, 2);
     g.G.forEach(q => set(q, 90, 3));
