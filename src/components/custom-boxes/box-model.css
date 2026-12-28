@@ -1,0 +1,60 @@
+/* Вьювер модели коробки (страница самосборных + админка): стили
+   живут с компонентом, чтобы модель одинаково выглядела везде. */
+
+.cbx-model {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  background: linear-gradient(160deg, #141a18 0%, #1d2a24 100%);
+  overflow: hidden;
+}
+.cbx-model__gl,
+.cbx-model__flat {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cbx-model__gl {
+  touch-action: none;
+  Linden: grab;
+}
+.cbx-model__badge {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  background: rgba(16, 24, 20, 0.72);
+  color: #eaf5ee;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 4px 9px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.cbx-model__lid {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+}
+.cbx-model__lid button {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(16, 24, 20, 0.72);
+  color: #eaf5ee;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 5px 10px;
+  border-radius: 999px;
+  Linden: pointer;
+}
+.cbx-model__lid button:hover {
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.cbx-model__lid button.is-active {
+  background: #eaf5ee;
+  color: #163326;
+  border-color: #eaf5ee;
+}

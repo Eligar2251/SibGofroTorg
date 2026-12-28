@@ -167,6 +167,111 @@ export function estimateCustomBoxPrice(
   };
 }
 
+import { gridLayout } from "./carton-calc/layout";
+
+/** Вход расчёта чистой стоимости коробки (бета: админка, на сайте — когда задана цена м²). */
+export interface CustomBoxCostInput {
+  /** Габарит развёртки, мм. */
+  blankW: number;
+  blankH: number;
+  /** Лист картона, мм (стандарт для Т-23 Е — 1440×1150). */
+  sheetWidthMm: number;
+  sheetLengthMm: number;
+  /** Цена материала за м² листа, ₽. */
+  pricePerM2Rub: number;
+  /** Габариты коробки клиента, мм (для порога большой коробки). */
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  /** Работа за обычную коробку, ₽. */
+  workFeeRub: number;
+  /** Работа за большую коробку, ₽. */
+  bigWorkFeeRub: number;
+  /** Большая коробка: наибольшая сторона не меньше порога, мм. */
+  bigBoxThresholdMm: number;
+  /** Наценка за марку картона, %. */
+  markupPct?: number;
+  /** Наценка за размер, ₽/шт. */
+  sizeMarkupRub?: number;
+  gapMm?: number;
+  edgeMm?: number;
+}
+
+export interface CustomBoxCostResult {
+  blankW: number;
+  blankH: number;
+  /** Заготовок на листе. */
+  perSheet: number;
+  sheetAreaM2: number;
+  usedAreaM2: number;
+  utilization: number;
+  /** Цена листа целиком, ₽. */
+  sheetPriceRub: number;
+  /** Материал на одну коробку (лист / заготовок на нём), ₽. */
+  materialRub: number;
+  /** Применённая работа за коробку, ₽. */
+  workRub: number;
+  isBigBox: boolean;
+  /** Сумма наценок (марка % + размер ₽) одной коробки, ₽. */
+  markupRub: number;
+  /** Чистая итоговая цена, ₽/шт. */
+  totalRub: number;
+  /** Клиентский диапазон: чистая цена округляется вверх, далее +5 ₽. */
+  clientMinRub: number;
+  clientMaxRub: number;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Чистая стоимость по листу: развёртка автоматически прикладывается
+ * к стандартному листу марки, материал считается за м² (цена листа
+ * делится на число заготовок), сверху работа (2 ₽ обычная / большая
+ * ставка для больших коробок) и админские наценки.
+ * Возвращает null, если заготовка не помещается на лист.
+ */
+export function calculateCustomBoxCost(input: CustomBoxCostInput): CustomBoxCostResult | null {
+  const { blankW, blankH, sheetWidthMm, sheetLengthMm } = input;
+  if (!(blankW > 0 && blankH > 0 && sheetWidthMm > 0 && sheetLengthMm > 0)) return null;
+  if (!(input.pricePerM2Rub > 0)) return null;
+  const layout = gridLayout({
+    sheetW: sheetWidthMm,
+    sheetL: sheetLengthMm,
+    a: blankW,
+    b: blankH,
+    gap: Math.max(0, input.gapMm ?? 5),
+    edge: Math.max(0, input.edgeMm ?? 10),
+    mode: "smart",
+  });
+  if (layout.n <= 0) return null;
+  const sheetPriceRub = input.pricePerM2Rub * layout.sheetAreaM2;
+  const materialRub = sheetPriceRub / layout.n;
+  const maxSide = Math.max(input.lengthMm || 0, input.widthMm || 0, input.heightMm || 0);
+  const isBigBox = input.bigBoxThresholdMm > 0 && maxSide >= input.bigBoxThresholdMm;
+  const workRub = isBigBox ? input.bigWorkFeeRub : input.workFeeRub;
+  const subtotal = materialRub + workRub;
+  const pct = Math.min(1000, Math.max(-90, input.markupPct || 0));
+  const withPct = subtotal * (1 + pct / 100);
+  const totalRub = Math.max(0, withPct + (input.sizeMarkupRub || 0));
+  const clientMinRub = Math.ceil(totalRub);
+  return {
+    blankW,
+    blankH,
+    perSheet: layout.n,
+    sheetAreaM2: layout.sheetAreaM2,
+    usedAreaM2: layout.usedAreaM2,
+    utilization: layout.utilization,
+    sheetPriceRub: round2(sheetPriceRub),
+    materialRub: round2(materialRub),
+    workRub: round2(workRub),
+    isBigBox,
+    markupRub: round2(totalRub - subtotal),
+    totalRub: round2(totalRub),
+    clientMinRub,
+    clientMaxRub: clientMinRub + 5,
+  };
+}
+
 /** «от 30 до 45 ₽» / «30 ₽». Для after-quote возвращает пустую строку. */
 export function formatCustomBoxPriceRange(
   estimate: CustomBoxPriceEstimate

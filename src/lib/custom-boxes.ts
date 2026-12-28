@@ -38,6 +38,13 @@ export interface CustomBoxCardboardOption {
   description: string;
   /** Наценка за марку картона, % к цене (0 — без наценки). Настраивается в админке. */
   markupPct: number;
+  /** Толщина картона этой марки, мм — для 3D-модели на сайте. */
+  thicknessMm: number;
+  /** Стандартный лист этой марки, мм (0×0 — не задан). */
+  sheetWidthMm: number;
+  sheetLengthMm: number;
+  /** Цена материала за м² листа этой марки, ₽ (0 — расчёт стоимости не включён). */
+  pricePerM2Rub: number;
   enabled: boolean;
 }
 
@@ -76,6 +83,15 @@ export interface CustomBoxGeneralConfig {
   customSizeHint: string;
   /** Наценка за свой (не пресетный) размер, ₽/шт. Настраивается в админке. */
   customSizeMarkupRub: number;
+  /** Работа за одну обычную коробку, ₽ (расчёт стоимости, бета). */
+  workFeeRub: number;
+  /** Работа за одну большую коробку, ₽. */
+  bigWorkFeeRub: number;
+  /**
+   * Минимальный размер большой коробки, мм: если наибольшая сторона
+   * коробки не меньше этого значения — работа считается по большой ставке.
+   */
+  bigBoxThresholdMm: number;
   contactNote: string;
 }
 
@@ -108,6 +124,9 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
     allowCustomSize: true,
     customSizeHint: "Укажите внутренние размеры коробки: длина × ширина × высота (мм)",
     customSizeMarkupRub: 0,
+    workFeeRub: 2,
+    bigWorkFeeRub: 10,
+    bigBoxThresholdMm: 400,
     contactNote:
       "Менеджер свяжется с вами, уточнит детали заказа, посчитает точную стоимость и согласует изготовление пилотного образца.",
   },
@@ -185,6 +204,10 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       description:
         "Тонкий и аккуратный профиль для подарочной упаковки, косметики, электроники и маркетплейсов.",
       markupPct: 0,
+      thicknessMm: 1.5,
+      sheetWidthMm: 1440,
+      sheetLengthMm: 1150,
+      pricePerM2Rub: 0,
       enabled: true,
     },
     {
@@ -198,6 +221,10 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       description:
         "Белый внешний лайнер — чисто выглядит на полке и подходит под фирменную печать или наклейку.",
       markupPct: 0,
+      thicknessMm: 1.5,
+      sheetWidthMm: 1440,
+      sheetLengthMm: 1150,
+      pricePerM2Rub: 0,
       enabled: true,
     },
     {
@@ -211,6 +238,10 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       description:
         "Повышенная жёсткость и защита углов при доставке. Хорош для средних и тяжёлых вложений.",
       markupPct: 0,
+      thicknessMm: 3,
+      sheetWidthMm: 0,
+      sheetLengthMm: 0,
+      pricePerM2Rub: 0,
       enabled: true,
     },
     {
@@ -224,6 +255,10 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       description:
         "Надёжная транспортная защита в сочетании с аккуратным светлым внешним видом.",
       markupPct: 0,
+      thicknessMm: 3,
+      sheetWidthMm: 0,
+      sheetLengthMm: 0,
+      pricePerM2Rub: 0,
       enabled: true,
     },
     {
@@ -237,6 +272,10 @@ export const DEFAULT_CUSTOM_BOXES_CONFIG: CustomBoxesConfig = {
       description:
         "Максимальная амортизация среди трёхслойных марок — для хрупких и тяжёлых товаров.",
       markupPct: 0,
+      thicknessMm: 4,
+      sheetWidthMm: 0,
+      sheetLengthMm: 0,
+      pricePerM2Rub: 0,
       enabled: true,
     },
   ],
@@ -369,6 +408,9 @@ function sanitizeGeneral(raw: unknown): CustomBoxGeneralConfig {
     allowCustomSize: typeof obj.allowCustomSize === "boolean" ? obj.allowCustomSize : d.allowCustomSize,
     customSizeHint: clipText(obj.customSizeHint, 220, d.customSizeHint),
     customSizeMarkupRub: moneyNumber(obj.customSizeMarkupRub, d.customSizeMarkupRub, -100_000, 100_000),
+    workFeeRub: moneyNumber(obj.workFeeRub, d.workFeeRub, 0, 100_000),
+    bigWorkFeeRub: moneyNumber(obj.bigWorkFeeRub, d.bigWorkFeeRub, 0, 100_000),
+    bigBoxThresholdMm: positiveInt(obj.bigBoxThresholdMm, d.bigBoxThresholdMm, 10, 10_000),
     contactNote: clipText(obj.contactNote, 360, d.contactNote),
   };
 }
@@ -432,6 +474,10 @@ function sanitizeCardboards(raw: unknown): CustomBoxCardboardOption[] {
       badge: clipText(obj.badge, 32, ""),
       description: clipText(obj.description, 260, ""),
       markupPct: moneyNumber(obj.markupPct, 0, -90, 1000),
+      thicknessMm: moneyNumber(obj.thicknessMm, 0, 0, 30),
+      sheetWidthMm: positiveInt(obj.sheetWidthMm, 0, 0, 5000),
+      sheetLengthMm: positiveInt(obj.sheetLengthMm, 0, 0, 5000),
+      pricePerM2Rub: moneyNumber(obj.pricePerM2Rub, 0, 0, 1_000_000),
       enabled: obj.enabled !== false,
     });
   }

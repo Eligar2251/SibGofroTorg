@@ -2,7 +2,7 @@
 import { app, tris, pose, bounds } from './fold.js';
 import { clamp } from './geom.js';
 
-const IN = [0.93, 0.79, 0.58], OUT = [0.80, 0.61, 0.38], EDGE = [0.60, 0.43, 0.25];
+const DEF_IN = [0.93, 0.79, 0.58], DEF_OUT = [0.80, 0.61, 0.38], DEF_EDGE = [0.60, 0.43, 0.25];
 const VS = 'attribute vec3 p;attribute vec3 n;attribute vec3 c;uniform mat4 m;varying vec3 vn;varying vec3 vc;varying vec3 vp;void main(){vn=n;vc=c;vp=p;gl_Position=m*vec4(p,1.);}';
 const FS = 'precision mediump float;varying vec3 vn;varying vec3 vc;varying vec3 vp;uniform vec3 eye;uniform float lit;void main(){if(lit<.5){gl_FragColor=vec4(vc,1.);return;}vec3 N=normalize(vn);if(dot(N,eye-vp)<0.)N=-N;float l=.62+.32*max(dot(N,normalize(vec3(.35,-.5,.85))),0.)+.14*max(dot(N,normalize(vec3(.8,.4,.1))),0.);gl_FragColor=vec4(vc*l,1.);}';
 
@@ -57,7 +57,8 @@ export class View3D {
     this.dist = Math.max(100, Math.hypot(...b.hi.map((v, i) => v - b.lo[i])) * 1.55);
     this.redraw();
   }
-  show(an, o) { // o: {T, open, d, lines}
+  show(an, o) { // o: {T, open, d, lines, inCol, outCol, edgeCol}
+    const IN = o.inCol || DEF_IN, OUT = o.outCol || DEF_OUT, EDGE = o.edgeCol || DEF_EDGE;
     pose(an, o);
     const b = bounds(an, o.d); this.center = b.lo.map((v, i) => (v + b.hi[i]) / 2);
     if (!this.gl) return b;
