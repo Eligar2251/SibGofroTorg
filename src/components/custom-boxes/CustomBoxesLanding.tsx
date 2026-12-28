@@ -6,22 +6,20 @@
 // «Изготовление самосборных коробов на заказ».
 // =========================================================
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
-  Clock,
-  Layers,
   Loader2,
   Maximize2,
   MessageSquareText,
   PackageOpen,
   Phone,
-  Ruler,
   Send,
-  ShieldAlert,
   X,
 } from "lucide-react";
 import {
@@ -164,6 +162,17 @@ export function CustomBoxesLanding({
     cardboard: string;
     qty: number;
   } | null>(null);
+
+  // Мастер выбора: 1 Конструкция → 2 Размер → 3 Картон и тираж →
+  // 4 Модель, характеристики, цена и заявка.
+  const [step, setStep] = useState(1);
+  const [maxStep, setMaxStep] = useState(1);
+  const wizardRef = useRef<HTMLDivElement | null>(null);
+  function goStep(n: number) {
+    setStep(n);
+    setMaxStep((m) => Math.max(m, n));
+    wizardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   const currentFefco =
     activeFefco.find((item) => item.id === selectedFefcoId) ?? activeFefco[0];
@@ -504,439 +513,200 @@ export function CustomBoxesLanding({
 
   return (
     <div className="cbx-page">
-      {/* ── HERO ────────────────────────────────────────────── */}
+      {/* ── HERO (компактный) ─────────────────────────────── */}
       <section className="cbx-hero">
         <div className="cbx-container">
-          <div className="cbx-hero__grid">
-            <div>
-              <span className="cbx-eyebrow">
-                <PackageOpen size={14} /> Индивидуальное производство · от{" "}
-                {general.minQty.toLocaleString("ru-RU")} шт.
-              </span>
-              <h1 className="cbx-hero__title">{general.pageTitle}</h1>
-              <p className="cbx-hero__subtitle">{general.heroSubtitle}</p>
+          <span className="cbx-eyebrow">
+            <PackageOpen size={14} /> Индивидуальное производство · от{" "}
+            {general.minQty.toLocaleString("ru-RU")} шт.
+          </span>
+          <h1 className="cbx-hero__title">{general.pageTitle}</h1>
+          <p className="cbx-hero__subtitle">{general.heroSubtitle}</p>
 
-              <div className="cbx-hero__actions">
-                <button
-                  type="button"
-                  className="cbx-btn cbx-btn--primary"
-                  onClick={() => scrollToSection("cbx-order-form")}
-                >
-                  <Send size={16} /> Оставить заявку на расчёт
-                </button>
-                <button
-                  type="button"
-                  className="cbx-btn cbx-btn--ghost"
-                  onClick={() => scrollToSection("cbx-fefco")}
-                >
-                  <ArrowDown size={16} /> Конструкции FEFCO
-                </button>
-              </div>
+          <div className="cbx-hero__actions">
+            <button
+              type="button"
+              className="cbx-btn cbx-btn--primary"
+              onClick={() => scrollToSection("cbx-order-form")}
+            >
+              Рассчитать стоимость <ArrowDown size={16} />
+            </button>
+          </div>
 
-              <div className="cbx-kpi-strip">
-                <div className="cbx-kpi">
-                  <span className="cbx-kpi__label">Стоимость</span>
-                  <span className="cbx-kpi__value">{general.priceNote}</span>
-                </div>
-                <div className="cbx-kpi">
-                  <span className="cbx-kpi__label">Минимальный тираж</span>
-                  <span className="cbx-kpi__value">
-                    От {general.minQty.toLocaleString("ru-RU")} шт.
-                  </span>
-                </div>
-                <div className="cbx-kpi">
-                  <span className="cbx-kpi__label">Сроки производства</span>
-                  <span className="cbx-kpi__value">
-                    {general.leadTimeQtyBase.toLocaleString("ru-RU")} шт. — до{" "}
-                    {general.leadTimeNormalDays} дн. (при загрузке до{" "}
-                    {general.leadTimeBusyDays} дн.)
-                  </span>
-                </div>
-                <div className="cbx-kpi">
-                  <span className="cbx-kpi__label">Контроль качества</span>
-                  <span className="cbx-kpi__value">
-                    Образец на согласование до запуска партии
-                  </span>
-                </div>
-              </div>
+          <div className="cbx-kpi-strip">
+            <div className="cbx-kpi">
+              <span className="cbx-kpi__label">Стоимость</span>
+              <span className="cbx-kpi__value">{general.priceNote}</span>
             </div>
-
-            {currentFefco && (
-              <div className="cbx-hero-card">
-                <div className="cbx-hero-card__media">
-                  <FefcoVisual
-                    item={currentFefco}
-                    broken={Boolean(brokenImages[currentFefco.id])}
-                    onBroken={() => markImageBroken(currentFefco.id)}
-                  />
-                  <span className="cbx-hero-card__badge">
-                    FEFCO {currentFefco.code}
-                  </span>
-                </div>
-                <div className="cbx-hero-card__meta">
-                  <div className="cbx-hero-card__name">{currentFefco.name}</div>
-                  <div className="cbx-hero-card__chips">
-                    {currentCardboard && (
-                      <span className="cbx-chip-soft">
-                        <Layers size={13} /> {currentCardboard.code}
-                      </span>
-                    )}
-                    <span className="cbx-chip-soft">
-                      <Ruler size={13} />{" "}
-                      {resolvedSizeText === "Не указан"
-                        ? "Любой размер"
-                        : resolvedSizeText}
-                    </span>
-                  </div>
-                  <div className="cbx-hero-card__foot">
-                    <span>Тираж от {general.minQty.toLocaleString("ru-RU")} шт.</span>
-                    <span className="cbx-hero-card__price">Расчёт по заявке</span>
-                  </div>
-                </div>
-              </div>
-            )}
+            <div className="cbx-kpi">
+              <span className="cbx-kpi__label">Минимальный тираж</span>
+              <span className="cbx-kpi__value">
+                От {general.minQty.toLocaleString("ru-RU")} шт.
+              </span>
+            </div>
+            <div className="cbx-kpi">
+              <span className="cbx-kpi__label">Сроки производства</span>
+              <span className="cbx-kpi__value">
+                {general.leadTimeQtyBase.toLocaleString("ru-RU")} шт. — до{" "}
+                {general.leadTimeNormalDays} дн. (при загрузке до{" "}
+                {general.leadTimeBusyDays} дн.)
+              </span>
+            </div>
+            <div className="cbx-kpi">
+              <span className="cbx-kpi__label">Контроль качества</span>
+              <span className="cbx-kpi__value">
+                Образец на согласование до запуска партии
+              </span>
+            </div>
           </div>
         </div>
       </section>
 
       <div className="cbx-container">
-        {/* ── ЭТАПЫ РАБОТЫ ──────────────────────────────────── */}
-        <section className="cbx-section" aria-label="Этапы изготовления">
-          <div className="cbx-section-head">
-            <div>
-              <span className="cbx-section-kicker">Порядок работы</span>
-              <h2 className="cbx-section-title">От заявки до готовой партии</h2>
-            </div>
-          </div>
-
-          <div className="cbx-steps">
-            <div className="cbx-step">
-              <span className="cbx-step__num">1</span>
-              <div className="cbx-step__title">Заявка и параметры</div>
-              <p className="cbx-step__text">
-                Выбираете конструкцию FEFCO, размер, марку картона и тираж от{" "}
-                {general.minQty.toLocaleString("ru-RU")} шт.
-              </p>
-            </div>
-            <div className="cbx-step">
-              <span className="cbx-step__num">2</span>
-              <div className="cbx-step__title">Индивидуальный расчёт</div>
-              <p className="cbx-step__text">
-                Цена рассчитывается по заявке с учётом габаритов, картона,
-                конструкции и объёма партии.
-              </p>
-            </div>
-            <div className="cbx-step cbx-step--accent">
-              <span className="cbx-step__num">3</span>
-              <div className="cbx-step__title">Образец и согласование</div>
-              <p className="cbx-step__text">
-                Изготавливаем пилотный образец и передаём вам. Производство
-                партии запускаем строго после согласования.
-              </p>
-            </div>
-            <div className="cbx-step">
-              <span className="cbx-step__num">4</span>
-              <div className="cbx-step__title">Изготовление тиража</div>
-              <p className="cbx-step__text">
-                {general.leadTimeQtyBase.toLocaleString("ru-RU")} шт. — до{" "}
-                {general.leadTimeNormalDays} дн., при высокой загрузке цеха — до{" "}
-                {general.leadTimeBusyDays} дн.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* ── КОНСТРУКЦИИ FEFCO ─────────────────────────────── */}
-        <section id="cbx-fefco" className="cbx-section">
-          <div className="cbx-section-head">
-            <div>
-              <span className="cbx-section-kicker">Каталог конструкций</span>
-              <h2 className="cbx-section-title">Конструкции по FEFCO</h2>
-            </div>
-            <p className="cbx-section-desc">
-              Нажмите на подходящий вариант — он автоматически подставится в
-              заявку на изготовление.
-            </p>
-          </div>
-
-          <div className="cbx-fefco-grid">
-            {activeFefco.map((item) => {
-              const isSelected = currentFefco?.id === item.id;
-              return (
-                <article
-                  key={item.id}
-                  className={`cbx-fefco-card${isSelected ? " is-selected" : ""}`}
-                >
-                  <div className="cbx-fefco-card__media">
-                    <FefcoVisual
-                      item={item}
-                      broken={Boolean(brokenImages[item.id])}
-                      onBroken={() => markImageBroken(item.id)}
-                    />
-                    <span className="cbx-fefco-card__code">
-                      FEFCO {item.code}
-                    </span>
-                    <button
-                      type="button"
-                      className="cbx-fefco-card__zoom"
-                      aria-label={`Увеличить пример FEFCO ${item.code}`}
-                      onClick={() => setZoomItem(item)}
-                    >
-                      <Maximize2 size={15} />
-                    </button>
-                    {isSelected && (
-                      <span className="cbx-fefco-card__selected-pill">
-                        <Check size={13} /> Выбрано
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="cbx-fefco-card__body">
-                    <h3 className="cbx-fefco-card__title">{item.name}</h3>
-                    {item.description && (
-                      <p className="cbx-fefco-card__desc">{item.description}</p>
-                    )}
-                    {(item.bestFor || item.assemblyNote) && (
-                      <div className="cbx-fefco-card__meta">
-                        {item.bestFor && (
-                          <span>
-                            <strong>Подходит для:</strong> {item.bestFor}
-                          </span>
-                        )}
-                        {item.assemblyNote && (
-                          <span>
-                            <strong>Особенность:</strong> {item.assemblyNote}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="cbx-fefco-card__select-btn"
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        setSelectedFefcoId(item.id);
-                        scrollToSection("cbx-order-form");
-                      }}
-                    >
-                      {isSelected ? (
-                        <>
-                          <Check size={15} /> Выбрано в заявке
-                        </>
-                      ) : (
-                        <>Выбрать FEFCO {item.code}</>
-                      )}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* ── ТИПЫ КАРТОНА ──────────────────────────────────── */}
-        <section id="cbx-cardboard" className="cbx-section">
-          <div className="cbx-section-head">
-            <div>
-              <span className="cbx-section-kicker">Материалы</span>
-              <h2 className="cbx-section-title">Типы гофрокартона</h2>
-            </div>
-            <p className="cbx-section-desc">
-              Выберите марку, профиль и цвет картона — от тонкого
-              микрогофрокартона до усиленного трёхслойного.
-            </p>
-          </div>
-
-          <div className="cbx-cb-grid">
-            {activeCardboards.map((item) => {
-              const isSelected = currentCardboard?.id === item.id;
-              const isLight = isLightCardboardColor(item.color);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setSelectedCardboardId(item.id)}
-                  className={`cbx-cb-card${isSelected ? " is-selected" : ""}`}
-                >
-                  <div className="cbx-cb-card__top">
-                    <span className="cbx-cb-swatch">
-                      <span
-                        className={`cbx-cb-swatch__dot ${
-                          isLight
-                            ? "cbx-cb-swatch__dot--white"
-                            : "cbx-cb-swatch__dot--kraft"
-                        }`}
-                      />
-                      <span className="cbx-cb-card__code">{item.code}</span>
-                    </span>
-                    {item.badge && (
-                      <span className="cbx-cb-card__badge">{item.badge}</span>
-                    )}
-                  </div>
-                  <div className="cbx-cb-card__name">{item.name}</div>
-                  {(item.flute || item.layers || item.color) && (
-                    <div className="cbx-cb-card__specs">
-                      {[
-                        item.flute ? `Профиль ${item.flute}` : "",
-                        item.layers,
-                        item.color,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+        {/* ── МАСТЕР ЗАЯВКИ ─────────────────────────────────── */}
+        <section id="cbx-order-form" className="cbx-section cbx-wiz-section">
+          <div className="cbx-wiz" ref={wizardRef}>
+            {formState === "success" && submittedInfo ? (
+              <div className="cbx-success" role="status" aria-live="polite">
+                <CheckCircle2 size={36} color="#16a34a" />
+                <h3 className="cbx-success__title">Заявка отправлена!</h3>
+                <p style={{ fontSize: 14.5, lineHeight: 1.55, color: "#1f2937" }}>
+                  Мы получили ваш запрос на изготовление самосборных коробов.
+                  Менеджер рассчитает стоимость по заявке и свяжется для
+                  согласования пилотного образца.
+                </p>
+                <dl className="cbx-success__details">
+                  {submittedInfo.orderId && (
+                    <div>
+                      <dt>Номер заявки</dt>
+                      <dd>{submittedInfo.orderId.slice(0, 8).toUpperCase()}</dd>
                     </div>
                   )}
-                  {item.description && (
-                    <p className="cbx-cb-card__desc">{item.description}</p>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* ── УСЛОВИЯ ПРОИЗВОДСТВА ─────────────────────────── */}
-        <section className="cbx-section" aria-label="Сроки и согласование образца">
-          <div className="cbx-terms-grid">
-            <div className="cbx-term-card cbx-term-card--time">
-              <div className="cbx-term-card__icon">
-                <Clock size={22} />
-              </div>
-              <div>
-                <h3 className="cbx-term-card__title">Сроки изготовления</h3>
-                <p className="cbx-term-card__text">{general.leadTimeNote}</p>
-                <div className="cbx-term-card__metrics">
-                  <span className="cbx-term-pill">
-                    {general.leadTimeQtyBase.toLocaleString("ru-RU")} шт. — до{" "}
-                    {general.leadTimeNormalDays} дн.
-                  </span>
-                  <span className="cbx-term-pill">
-                    При загрузке — до {general.leadTimeBusyDays} дн.
-                  </span>
-                  <span className="cbx-term-pill">
-                    Мин. тираж: {general.minQty.toLocaleString("ru-RU")} шт.
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="cbx-term-card cbx-term-card--sample">
-              <div className="cbx-term-card__icon">
-                <ShieldAlert size={22} />
-              </div>
-              <div>
-                <h3 className="cbx-term-card__title">
-                  {general.samplePolicyTitle}
-                </h3>
-                <p className="cbx-term-card__text">{general.samplePolicyText}</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ── ЗАЯВКА НА ИЗГОТОВЛЕНИЕ ────────────────────────── */}
-        <section id="cbx-order-form" className="cbx-section">
-          <div className="cbx-section-head">
-            <div>
-              <span className="cbx-section-kicker">Онлайн-запрос</span>
-              <h2 className="cbx-section-title">Заявка на изготовление</h2>
-            </div>
-          </div>
-
-          <div className="cbx-order-layout">
-            <div className="cbx-form-card">
-              {formState === "success" && submittedInfo ? (
-                <div className="cbx-success" role="status" aria-live="polite">
-                  <CheckCircle2 size={36} color="#16a34a" />
-                  <h3 className="cbx-success__title">Заявка отправлена!</h3>
-                  <p style={{ fontSize: 14.5, lineHeight: 1.55, color: "#1f2937" }}>
-                    Мы получили ваш запрос на изготовление самосборных коробов.
-                    Менеджер рассчитает стоимость по заявке и свяжется для
-                    согласования пилотного образца.
-                  </p>
-                  <dl className="cbx-success__details">
-                    {submittedInfo.orderId && (
-                      <div>
-                        <dt>Номер заявки</dt>
-                        <dd>{submittedInfo.orderId.slice(0, 8).toUpperCase()}</dd>
-                      </div>
-                    )}
-                    <div>
-                      <dt>Конструкция</dt>
-                      <dd>{submittedInfo.fefco}</dd>
-                    </div>
-                    <div>
-                      <dt>Размер</dt>
-                      <dd>{submittedInfo.size}</dd>
-                    </div>
-                    <div>
-                      <dt>Картон</dt>
-                      <dd>{submittedInfo.cardboard}</dd>
-                    </div>
-                    <div>
-                      <dt>Тираж</dt>
-                      <dd>{submittedInfo.qty.toLocaleString("ru-RU")} шт.</dd>
-                    </div>
-                  </dl>
-                  <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className="cbx-btn cbx-btn--dark"
-                      onClick={() => setFormState("idle")}
-                    >
-                      Отправить ещё заявку
-                    </button>
-                    <a href={phoneHref} className="cbx-btn" style={{ background: "#fff", border: "1px solid var(--border-2)", color: "var(--ink)" }}>
-                      <Phone size={15} /> {phone}
-                    </a>
+                  <div>
+                    <dt>Конструкция</dt>
+                    <dd>{submittedInfo.fefco}</dd>
                   </div>
+                  <div>
+                    <dt>Размер</dt>
+                    <dd>{submittedInfo.size}</dd>
+                  </div>
+                  <div>
+                    <dt>Картон</dt>
+                    <dd>{submittedInfo.cardboard}</dd>
+                  </div>
+                  <div>
+                    <dt>Тираж</dt>
+                    <dd>{submittedInfo.qty.toLocaleString("ru-RU")} шт.</dd>
+                  </div>
+                </dl>
+                <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="cbx-btn cbx-btn--dark"
+                    onClick={() => {
+                      setFormState("idle");
+                      goStep(1);
+                    }}
+                  >
+                    Отправить ещё заявку
+                  </button>
+                  <a href={phoneHref} className="cbx-btn" style={{ background: "#fff", border: "1px solid var(--border-2)", color: "var(--ink)" }}>
+                    <Phone size={15} /> {phone}
+                  </a>
                 </div>
-              ) : (
-                <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: 22 }}>
-                  {/* 1. FEFCO */}
-                  <div className="cbx-group">
-                    <div className="cbx-group__label">
-                      <span className="cbx-group__step">1</span>
-                      Конструкция по FEFCO
-                    </div>
-                    <div className="cbx-mini-fefco">
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} noValidate className="cbx-wiz__form">
+                <div className="cbx-wiz__steps" role="tablist" aria-label="Шаги выбора коробки">
+                  {["Конструкция", "Размер", "Картон и тираж", "Модель и заявка"].map((label, i) => {
+                    const n = i + 1;
+                    const isActive = n === step;
+                    const isDone = n < step;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        aria-current={isActive ? "step" : undefined}
+                        disabled={n > maxStep}
+                        className={`cbx-wiz__stepbtn${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
+                        onClick={() => goStep(n)}
+                      >
+                        <span className="cbx-wiz__stepnum">
+                          {isDone ? <Check size={12} /> : n}
+                        </span>
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {step === 1 && (
+                  <div className="cbx-wiz__pane">
+                    <h2 className="cbx-wiz__title">1. Конструкция коробки</h2>
+                    <div className="cbx-wiz-fefco">
                       {activeFefco.map((item) => {
                         const isSelected = currentFefco?.id === item.id;
                         return (
-                          <button
+                          <div
                             key={item.id}
-                            type="button"
-                            aria-pressed={isSelected}
-                            onClick={() => setSelectedFefcoId(item.id)}
-                            className={`cbx-mini-option${
-                              isSelected ? " is-selected" : ""
-                            }`}
+                            className={`cbx-wiz-fefco__tile${isSelected ? " is-selected" : ""}`}
                           >
-                            <div className="cbx-mini-option__img">
-                              <FefcoVisual
-                                item={item}
-                                broken={Boolean(brokenImages[item.id])}
-                                onBroken={() => markImageBroken(item.id)}
-                              />
-                            </div>
-                            <span className="cbx-mini-option__code">
-                              FEFCO {item.code}
-                            </span>
-                            <span className="cbx-mini-option__name">
-                              {item.name}
-                            </span>
-                          </button>
+                            <button
+                              type="button"
+                              className="cbx-wiz-fefco__main"
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                setSelectedFefcoId(item.id);
+                                goStep(2);
+                              }}
+                            >
+                              <span className="cbx-wiz-fefco__img">
+                                <FefcoVisual
+                                  item={item}
+                                  broken={Boolean(brokenImages[item.id])}
+                                  onBroken={() => markImageBroken(item.id)}
+                                />
+                              </span>
+                              <span className="cbx-wiz-fefco__code">
+                                FEFCO {item.code}
+                              </span>
+                              <span className="cbx-wiz-fefco__name">{item.name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="cbx-wiz-fefco__zoom"
+                              aria-label={`Увеличить пример FEFCO ${item.code}`}
+                              onClick={() => setZoomItem(item)}
+                            >
+                              <Maximize2 size={13} />
+                            </button>
+                            {isSelected && (
+                              <span className="cbx-wiz-fefco__check" aria-hidden="true">
+                                <Check size={12} />
+                              </span>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
-                  </div>
-
-                  {/* 2. Размер коробки */}
-                  <div className="cbx-group">
-                    <div className="cbx-group__label">
-                      <span className="cbx-group__step">2</span>
-                      Размер коробки (внутренний, мм)
+                    <div className="cbx-wiz__nav">
+                      <span />
+                      <button
+                        type="button"
+                        className="cbx-btn cbx-btn--primary"
+                        onClick={() => goStep(2)}
+                      >
+                        Далее <ArrowRight size={15} />
+                      </button>
                     </div>
+                  </div>
+                )}
+
+                {step === 2 && (
+                  <div className="cbx-wiz__pane">
+                    <h2 className="cbx-wiz__title">2. Размер коробки, мм</h2>
 
                     {activeSizes.length > 0 && (
                       <div className="cbx-size-grid">
@@ -951,18 +721,13 @@ export function CustomBoxesLanding({
                               onClick={() => {
                                 setSizeMode("preset");
                                 setSelectedSizeId(size.id);
+                                goStep(3);
                               }}
-                              className={`cbx-size-chip${
-                                isSelected ? " is-selected" : ""
-                              }`}
+                              className={`cbx-size-chip${isSelected ? " is-selected" : ""}`}
                             >
-                              <span className="cbx-size-chip__val">
-                                {size.label}
-                              </span>
+                              <span className="cbx-size-chip__val">{size.label}</span>
                               {size.description && (
-                                <span className="cbx-size-chip__hint">
-                                  {size.description}
-                                </span>
+                                <span className="cbx-size-chip__hint">{size.description}</span>
                               )}
                               {sizeFefcoMap[size.id] && (
                                 <span className="cbx-size-chip__fefco">
@@ -978,92 +743,86 @@ export function CustomBoxesLanding({
                             type="button"
                             aria-pressed={isCustomActive}
                             onClick={() => setSizeMode("custom")}
-                            className={`cbx-size-chip${
-                              isCustomActive ? " is-selected" : ""
-                            }`}
+                            className={`cbx-size-chip${isCustomActive ? " is-selected" : ""}`}
                           >
-                            <span className="cbx-size-chip__val">
-                              Свой размер
-                            </span>
-                            <span className="cbx-size-chip__hint">
-                              Указать Д × Ш × В вручную
-                            </span>
+                            <span className="cbx-size-chip__val">Свой размер</span>
+                            <span className="cbx-size-chip__hint">Указать Д × Ш × В вручную</span>
                           </button>
                         )}
                       </div>
                     )}
 
                     {isCustomActive && (
-                      <>
-                        <div className="cbx-custom-size-row">
-                          <div className="cbx-field">
-                            <label htmlFor="cbx-len">Длина, мм *</label>
-                            <input
-                              id="cbx-len"
-                              type="number"
-                              min={10}
-                              max={3000}
-                              inputMode="numeric"
-                              placeholder="240"
-                              value={customL}
-                              onChange={(e) => setCustomL(e.target.value)}
-                              className="cbx-input"
-                            />
-                          </div>
-                          <div className="cbx-field">
-                            <label htmlFor="cbx-wid">Ширина, мм *</label>
-                            <input
-                              id="cbx-wid"
-                              type="number"
-                              min={10}
-                              max={3000}
-                              inputMode="numeric"
-                              placeholder="180"
-                              value={customW}
-                              onChange={(e) => setCustomW(e.target.value)}
-                              className="cbx-input"
-                            />
-                          </div>
-                          <div className="cbx-field">
-                            <label htmlFor="cbx-hei">Высота, мм *</label>
-                            <input
-                              id="cbx-hei"
-                              type="number"
-                              min={10}
-                              max={2000}
-                              inputMode="numeric"
-                              placeholder="80"
-                              value={customH}
-                              onChange={(e) => setCustomH(e.target.value)}
-                              className="cbx-input"
-                            />
-                          </div>
+                      <div className="cbx-custom-size-row">
+                        <div className="cbx-field">
+                          <label htmlFor="cbx-len">Длина, мм *</label>
+                          <input
+                            id="cbx-len"
+                            type="number"
+                            min={10}
+                            max={3000}
+                            inputMode="numeric"
+                            placeholder="240"
+                            value={customL}
+                            onChange={(e) => setCustomL(e.target.value)}
+                            className="cbx-input"
+                          />
                         </div>
-                      </>
-                    )}
-
-                    {selectedDims && priceEstimate && (
-                      <div
-                        className={`cbx-price-estimate${
-                          priceEstimate.kind === "after-quote" ? " is-quote" : ""
-                        }`}
-                      >
-                        <span className="cbx-price-estimate__label">
-                          Примерная цена
-                        </span>
-                        <strong className="cbx-price-estimate__val">
-                          {priceEstimateLabel}
-                        </strong>
+                        <div className="cbx-field">
+                          <label htmlFor="cbx-wid">Ширина, мм *</label>
+                          <input
+                            id="cbx-wid"
+                            type="number"
+                            min={10}
+                            max={3000}
+                            inputMode="numeric"
+                            placeholder="180"
+                            value={customW}
+                            onChange={(e) => setCustomW(e.target.value)}
+                            className="cbx-input"
+                          />
+                        </div>
+                        <div className="cbx-field">
+                          <label htmlFor="cbx-hei">Высота, мм *</label>
+                          <input
+                            id="cbx-hei"
+                            type="number"
+                            min={10}
+                            max={2000}
+                            inputMode="numeric"
+                            placeholder="80"
+                            value={customH}
+                            onChange={(e) => setCustomH(e.target.value)}
+                            className="cbx-input"
+                          />
+                        </div>
                       </div>
                     )}
-                  </div>
 
-                  {/* 3. Тип картона */}
-                  <div className="cbx-group">
-                    <div className="cbx-group__label">
-                      <span className="cbx-group__step">3</span>
-                      Тип картона
+                    <div className="cbx-wiz__nav">
+                      <button
+                        type="button"
+                        className="cbx-btn cbx-btn--ghost"
+                        onClick={() => goStep(1)}
+                      >
+                        <ArrowLeft size={15} /> Назад
+                      </button>
+                      <button
+                        type="button"
+                        className="cbx-btn cbx-btn--primary"
+                        disabled={isCustomActive && !selectedDims}
+                        onClick={() => goStep(3)}
+                      >
+                        Далее <ArrowRight size={15} />
+                      </button>
                     </div>
+                  </div>
+                )}
+
+                {step === 3 && (
+                  <div className="cbx-wiz__pane">
+                    <h2 className="cbx-wiz__title">3. Картон и тираж</h2>
+
                     <div className="cbx-pill-row">
                       {activeCardboards.map((cb) => {
                         const isSelected = currentCardboard?.id === cb.id;
@@ -1072,22 +831,23 @@ export function CustomBoxesLanding({
                             key={cb.id}
                             type="button"
                             aria-pressed={isSelected}
-                            onClick={() => setSelectedCardboardId(cb.id)}
-                            className={`cbx-pill${
-                              isSelected ? " is-selected" : ""
-                            }`}
+                            title={[cb.flute ? `Профиль ${cb.flute}` : "", cb.layers, cb.description]
+                              .filter(Boolean)
+                              .join(" · ")}
+                            onClick={() => {
+                              setSelectedCardboardId(cb.id);
+                              goStep(4);
+                            }}
+                            className={`cbx-pill${isSelected ? " is-selected" : ""}`}
                           >
                             {cb.code} — {cb.color || cb.name}
+                            {cb.badge ? ` · ${cb.badge}` : ""}
                           </button>
                         );
                       })}
                     </div>
-                  </div>
 
-                  {/* 4. Тираж */}
-                  <div className="cbx-group">
-                    <div className="cbx-group__label">
-                      <span className="cbx-group__step">4</span>
+                    <div className="cbx-wiz__subtitle">
                       Тираж (минимум {general.minQty.toLocaleString("ru-RU")} шт.)
                     </div>
                     <div className="cbx-qty-row">
@@ -1111,9 +871,7 @@ export function CustomBoxesLanding({
                               key={val}
                               type="button"
                               onClick={() => setQuantity(String(val))}
-                              className={`cbx-pill${
-                                isSelected ? " is-selected" : ""
-                              }`}
+                              className={`cbx-pill${isSelected ? " is-selected" : ""}`}
                             >
                               {val.toLocaleString("ru-RU")} шт.
                             </button>
@@ -1121,14 +879,256 @@ export function CustomBoxesLanding({
                         })}
                       </div>
                     </div>
-                  </div>
 
-                  {/* 5. Контакты */}
-                  <div className="cbx-group">
-                    <div className="cbx-group__label">
-                      <span className="cbx-group__step">5</span>
-                      Контактные данные для расчёта
+                    <div className="cbx-wiz__nav">
+                      <button
+                        type="button"
+                        className="cbx-btn cbx-btn--ghost"
+                        onClick={() => goStep(2)}
+                      >
+                        <ArrowLeft size={15} /> Назад
+                      </button>
+                      <button
+                        type="button"
+                        className="cbx-btn cbx-btn--primary"
+                        onClick={() => goStep(4)}
+                      >
+                        Показать модель и цену <ArrowRight size={15} />
+                      </button>
                     </div>
+                  </div>
+                )}
+
+                {step === 4 && (
+                  <div className="cbx-wiz__pane">
+                    <h2 className="cbx-wiz__title">4. Ваша коробка</h2>
+
+                    {currentFefco && fefcoVariants.length > 1 && (
+                      <div className="cbx-variants" role="group" aria-label="Вариант конструкции">
+                        <span className="cbx-variants__label">Вариант:</span>
+                        {fefcoVariants.map((v, vi) => {
+                          const label =
+                            v.label?.trim() || dieModels[v.dieId]?.name || `Вариант ${vi + 1}`;
+                          const isActive = currentVariant?.id === v.id;
+                          return (
+                            <button
+                              key={v.id || v.dieId}
+                              type="button"
+                              aria-pressed={isActive}
+                              className={`cbx-variants__chip${isActive ? " is-active" : ""}`}
+                              onClick={() => setSelectedVariantId(v.id)}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="cbx-final-grid">
+                      {currentFefco && (
+                        <div className="cbx-model-big">
+                          <BoxModelViewer
+                            code={currentFefco.code}
+                            dieModel={currentDieModel}
+                            L={modelDims.l}
+                            W={modelDims.w}
+                            H={modelDims.h}
+                            thicknessMm={modelThicknessMm}
+                            lightCardboard={lightCardboard}
+                            onBlank={(w, h) => setModelBlank({ key: modelDimsKey, w, h })}
+                          />
+                        </div>
+                      )}
+
+                      <div className="cbx-chars">
+                        <div className="cbx-chars__row">
+                          <label className="cbx-chars__label" htmlFor="q-fefco">
+                            Конструкция
+                          </label>
+                          <select
+                            id="q-fefco"
+                            className="cbx-input"
+                            value={currentFefco?.id ?? ""}
+                            onChange={(e) => setSelectedFefcoId(e.target.value)}
+                          >
+                            {activeFefco.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                FEFCO {item.code} — {item.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {currentVariant && fefcoVariants.length === 1 && (
+                          <div className="cbx-chars__row">
+                            <span className="cbx-chars__label">Вариант</span>
+                            <strong className="cbx-chars__val">{currentVariantLabel}</strong>
+                          </div>
+                        )}
+
+                        <div className="cbx-chars__row">
+                          <label className="cbx-chars__label" htmlFor="q-size">
+                            Размер, мм
+                          </label>
+                          <div>
+                            <select
+                              id="q-size"
+                              className="cbx-input"
+                              value={isCustomActive ? "__custom" : (currentSizePreset?.id ?? "")}
+                              onChange={(e) => {
+                                if (e.target.value === "__custom") {
+                                  setSizeMode("custom");
+                                } else {
+                                  setSizeMode("preset");
+                                  setSelectedSizeId(e.target.value);
+                                }
+                              }}
+                            >
+                              {activeSizes.map((size) => (
+                                <option key={size.id} value={size.id}>
+                                  {size.label}
+                                </option>
+                              ))}
+                              {general.allowCustomSize && (
+                                <option value="__custom">Свой размер…</option>
+                              )}
+                            </select>
+                            {isCustomActive && (
+                              <div className="cbx-chars__custom">
+                                <input
+                                  type="number"
+                                  min={10}
+                                  max={3000}
+                                  inputMode="numeric"
+                                  placeholder="Длина"
+                                  aria-label="Длина, мм"
+                                  value={customL}
+                                  onChange={(e) => setCustomL(e.target.value)}
+                                  className="cbx-input"
+                                />
+                                <input
+                                  type="number"
+                                  min={10}
+                                  max={3000}
+                                  inputMode="numeric"
+                                  placeholder="Ширина"
+                                  aria-label="Ширина, мм"
+                                  value={customW}
+                                  onChange={(e) => setCustomW(e.target.value)}
+                                  className="cbx-input"
+                                />
+                                <input
+                                  type="number"
+                                  min={10}
+                                  max={2000}
+                                  inputMode="numeric"
+                                  placeholder="Высота"
+                                  aria-label="Высота, мм"
+                                  value={customH}
+                                  onChange={(e) => setCustomH(e.target.value)}
+                                  className="cbx-input"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="cbx-chars__row">
+                          <label className="cbx-chars__label" htmlFor="q-cardboard">
+                            Картон
+                          </label>
+                          <select
+                            id="q-cardboard"
+                            className="cbx-input"
+                            value={currentCardboard?.id ?? ""}
+                            onChange={(e) => setSelectedCardboardId(e.target.value)}
+                          >
+                            {activeCardboards.map((cb) => (
+                              <option key={cb.id} value={cb.id}>
+                                {cb.code} — {cb.color || cb.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="cbx-chars__row">
+                          <label className="cbx-chars__label" htmlFor="q-qty">
+                            Тираж
+                          </label>
+                          <div className="cbx-qty-row">
+                            <input
+                              id="q-qty"
+                              type="number"
+                              min={general.minQty}
+                              max={100000}
+                              step={50}
+                              inputMode="numeric"
+                              value={quantity}
+                              onChange={(e) => setQuantity(e.target.value)}
+                              className="cbx-input cbx-qty-input"
+                              aria-label="Тираж коробок в штуках"
+                            />
+                            <div className="cbx-pill-row">
+                              {qtyPresets.map((val) => {
+                                const isSelected = Number(quantity) === val;
+                                return (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    onClick={() => setQuantity(String(val))}
+                                    className={`cbx-pill${isSelected ? " is-selected" : ""}`}
+                                  >
+                                    {val.toLocaleString("ru-RU")}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="cbx-chars__row">
+                          <span className="cbx-chars__label">Срок</span>
+                          <strong className="cbx-chars__val">
+                            до {general.leadTimeNormalDays} дн. (при загрузке до{" "}
+                            {general.leadTimeBusyDays} дн.)
+                          </strong>
+                        </div>
+
+                        <div className="cbx-chars__price">
+                          <div className="cbx-chars__price-label">
+                            {priceEstimate ? "Стоимость за шт." : "Стоимость"}
+                          </div>
+                          <div className="cbx-chars__price-val">
+                            {priceEstimateLabel || general.priceNote}
+                          </div>
+                        </div>
+
+                        <p className="cbx-summary__note">
+                          Перед запуском партии обязательно изготавливается образец на
+                          согласование. Без утверждения образца ответственность за партию
+                          не несём.
+                        </p>
+
+                        <div className="cbx-summary__contacts">
+                          <a href={phoneHref} className="cbx-contact-link">
+                            <Phone size={15} /> {phone}
+                          </a>
+                          {maxUrl && (
+                            <a
+                              href={maxUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="cbx-contact-link"
+                            >
+                              <MessageSquareText size={15} /> Написать в MAX
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <h3 className="cbx-wiz__subtitle">Контакты для расчёта</h3>
                     <div className="cbx-fields-2">
                       <div className="cbx-field">
                         <label htmlFor="cbx-name">Имя или компания</label>
@@ -1182,9 +1182,7 @@ export function CustomBoxesLanding({
                               type="button"
                               aria-pressed={commChannel === opt.id}
                               onClick={() => setCommChannel(opt.id)}
-                              className={`cbx-pill${
-                                commChannel === opt.id ? " is-selected" : ""
-                              }`}
+                              className={`cbx-pill${commChannel === opt.id ? " is-selected" : ""}`}
                             >
                               {opt.label}
                             </button>
@@ -1205,184 +1203,81 @@ export function CustomBoxesLanding({
                         className="cbx-textarea"
                       />
                     </div>
-                  </div>
 
-                  {/* Обязательное подтверждение образца */}
-                  <label
-                    className={`cbx-sample-check${
-                      sampleError ? " is-error" : ""
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={sampleAck}
-                      onChange={(e) => {
-                        setSampleAck(e.target.checked);
-                        if (e.target.checked) setSampleError(false);
-                      }}
-                    />
-                    <span>
-                      <AlertTriangle
-                        size={14}
-                        style={{
-                          display: "inline",
-                          verticalAlign: "-2px",
-                          marginRight: 5,
+                    <label
+                      className={`cbx-sample-check${sampleError ? " is-error" : ""}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={sampleAck}
+                        onChange={(e) => {
+                          setSampleAck(e.target.checked);
+                          if (e.target.checked) setSampleError(false);
                         }}
                       />
-                      {general.sampleCheckboxLabel}
-                    </span>
-                  </label>
+                      <span>
+                        <AlertTriangle
+                          size={14}
+                          style={{
+                            display: "inline",
+                            verticalAlign: "-2px",
+                            marginRight: 5,
+                          }}
+                        />
+                        {general.sampleCheckboxLabel}
+                      </span>
+                    </label>
 
-                  <ConsentCheckbox
-                    checked={consent}
-                    onChange={(v) => {
-                      setConsent(v);
-                      if (v) setConsentError(false);
-                    }}
-                    error={consentError}
-                    purpose="расчёта стоимости изготовления самосборных коробов, согласования образца и обратной связи"
-                    dataList="имя или компания, телефон, email, параметры коробки и комментарий"
-                  />
+                    <ConsentCheckbox
+                      checked={consent}
+                      onChange={(v) => {
+                        setConsent(v);
+                        if (v) setConsentError(false);
+                      }}
+                      error={consentError}
+                      purpose="расчёта стоимости изготовления самосборных коробов, согласования образца и обратной связи"
+                      dataList="имя или компания, телефон, email, параметры коробки и комментарий"
+                    />
 
-                  <ConsentNote>
-                    Нажимая «Отправить заявку», вы подтверждаете согласие
-                  </ConsentNote>
+                    <ConsentNote>
+                      Нажимая «Отправить заявку», вы подтверждаете согласие
+                    </ConsentNote>
 
-                  {formState === "error" && errorMsg && (
-                    <div className="cbx-error" role="alert">
-                      {errorMsg}
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={formState === "loading"}
-                    className="cbx-btn cbx-btn--dark cbx-btn--full"
-                  >
-                    {formState === "loading" ? (
-                      <>
-                        <Loader2 size={17} className="animate-spin" /> Отправляем заявку...
-                      </>
-                    ) : (
-                      <>
-                        <Send size={16} /> Отправить заявку на расчёт
-                      </>
+                    {formState === "error" && errorMsg && (
+                      <div className="cbx-error" role="alert">
+                        {errorMsg}
+                      </div>
                     )}
-                  </button>
 
-                </form>
-              )}
-            </div>
-
-            {/* Sticky сводка */}
-            <aside className="cbx-summary" aria-label="Сводка параметров заявки">
-              <div className="cbx-summary__title">Ваш запрос</div>
-
-              {currentFefco && fefcoVariants.length > 1 && (
-                <div className="cbx-variants" role="group" aria-label="Вариант конструкции">
-                  <span className="cbx-variants__label">Вариант:</span>
-                  {fefcoVariants.map((v, vi) => {
-                    const label =
-                      v.label?.trim() || dieModels[v.dieId]?.name || `Вариант ${vi + 1}`;
-                    const isActive = currentVariant?.id === v.id;
-                    return (
+                    <div className="cbx-wiz__nav">
                       <button
-                        key={v.id || v.dieId}
                         type="button"
-                        aria-pressed={isActive}
-                        className={`cbx-variants__chip${isActive ? " is-active" : ""}`}
-                        onClick={() => setSelectedVariantId(v.id)}
+                        className="cbx-btn cbx-btn--ghost"
+                        onClick={() => goStep(3)}
                       >
-                        {label}
+                        <ArrowLeft size={15} /> Назад
                       </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {currentFefco && (
-                <div className="cbx-summary__preview">
-                  <BoxModelViewer
-                    code={currentFefco.code}
-                    dieModel={currentDieModel}
-                    L={modelDims.l}
-                    W={modelDims.w}
-                    H={modelDims.h}
-                    thicknessMm={modelThicknessMm}
-                    lightCardboard={lightCardboard}
-                    onBlank={(w, h) => setModelBlank({ key: modelDimsKey, w, h })}
-                  />
-                </div>
-              )}
-
-              <div className="cbx-summary__rows">
-                <div className="cbx-summary__row">
-                  <span>Конструкция</span>
-                  <strong>
-                    {currentFefco ? `FEFCO ${currentFefco.code}` : "—"}
-                  </strong>
-                </div>
-                {currentVariant && (
-                  <div className="cbx-summary__row">
-                    <span>Вариант</span>
-                    <strong>{currentVariantLabel}</strong>
+                      <button
+                        type="submit"
+                        disabled={formState === "loading"}
+                        className="cbx-btn cbx-btn--dark"
+                        style={{ flex: 1 }}
+                      >
+                        {formState === "loading" ? (
+                          <>
+                            <Loader2 size={17} className="animate-spin" /> Отправляем заявку...
+                          </>
+                        ) : (
+                          <>
+                            <Send size={16} /> Отправить заявку на расчёт
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
-                <div className="cbx-summary__row">
-                  <span>Размер</span>
-                  <strong>{resolvedSizeText}</strong>
-                </div>
-                <div className="cbx-summary__row">
-                  <span>Картон</span>
-                  <strong>{currentCardboard?.code ?? "—"}</strong>
-                </div>
-                <div className="cbx-summary__row">
-                  <span>Тираж</span>
-                  <strong>
-                    {Number(quantity) > 0
-                      ? `${Math.round(Number(quantity)).toLocaleString("ru-RU")} шт.`
-                      : "—"}
-                  </strong>
-                </div>
-                <div className="cbx-summary__row">
-                  <span>Срок</span>
-                  <strong>
-                    до {general.leadTimeNormalDays} дн. (при загрузке до{" "}
-                    {general.leadTimeBusyDays} дн.)
-                  </strong>
-                </div>
-              </div>
-
-              <div className="cbx-summary__price-box">
-                <div className="cbx-summary__price-label">Стоимость</div>
-                <div className="cbx-summary__price-val">
-                  {priceEstimateLabel || general.priceNote}
-                </div>
-              </div>
-
-              <p className="cbx-summary__note">
-                Перед запуском партии обязательно изготавливается образец на
-                согласование. Без утверждения образца ответственность за партию
-                не несём.
-              </p>
-
-              <div className="cbx-summary__contacts">
-                <a href={phoneHref} className="cbx-contact-link">
-                  <Phone size={15} /> {phone}
-                </a>
-                {maxUrl && (
-                  <a
-                    href={maxUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="cbx-contact-link"
-                  >
-                    <MessageSquareText size={15} /> Написать в MAX
-                  </a>
-                )}
-              </div>
-            </aside>
+              </form>
+            )}
           </div>
         </section>
       </div>
@@ -1426,7 +1321,7 @@ export function CustomBoxesLanding({
                   onClick={() => {
                     setSelectedFefcoId(zoomItem.id);
                     setZoomItem(null);
-                    scrollToSection("cbx-order-form");
+                    goStep(2);
                   }}
                 >
                   <Check size={15} /> Выбрать эту конструкцию
