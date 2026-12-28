@@ -1,8 +1,8 @@
 // =========================================================
 // FILE: src/app/[adminPath]/carton-calc/page.tsx
 // Старый адрес «Калькулятор картона». Раздел объединён в
-// «Штанцы и CAD» (/{adminPath}/cad?tab=calc) — адрес сохранён
-// для закладок и ведёт редиректом во вкладку калькулятора.
+// «Штанцы и CAD»: цены по листам считаются внутри самого CAD —
+// адрес сохранён для закладок и ведёт в CAD в режиме листа.
 // =========================================================
 
 import { notFound, redirect } from "next/navigation";
@@ -26,5 +26,5 @@ export default async function AdminCartonCalcPage({
     notFound();
   }
 
-  redirect(`/${adminPath}/cad?tab=calc`);
+  redirect(`/${adminPath}/cad?mode=sheet`);
 }

@@ -1,9 +1,9 @@
 // =========================================================
 // FILE: src/app/[adminPath]/eps-layout/page.tsx
-// Старый адрес «Раскладка из EPS». Раздел объединён в «Штанцы и CAD»
-// (/{adminPath}/cad?tab=layout) — адрес сохранён для ссылок из
-// карточек товаров (?product=id), ведёт редиректом во вкладку
-// раскладки с тем же товаром.
+// Старый адрес «Раскладка из EPS». Раздел объединён в «Штанцы и CAD»:
+// раскладка живёт внутри самого CAD — адрес сохранён для ссылок
+// из карточек товаров (?product=id) и ведёт в CAD сразу в режиме
+// листа с развёрткой этого товара.
 // =========================================================
 
 import { notFound, redirect } from "next/navigation";
@@ -30,6 +30,6 @@ export default async function AdminEpsLayoutPage({
   const { product } = await searchParams;
   const productId = typeof product === "string" ? product : "";
   redirect(
-    `/${adminPath}/cad?tab=layout${productId ? `&product=${encodeURIComponent(productId)}` : ""}`,
+    `/${adminPath}/cad?mode=sheet${productId ? `&product=${encodeURIComponent(productId)}` : ""}`,
   );
 }
