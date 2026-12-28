@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Tag, ShoppingCart, Plus, Minus } from "lucide-react";
+import { ArrowRight, Tag, ShoppingCart, Plus, Minus, CalendarDays } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { GlyphIcon } from "@/components/ui/Glyph";
 import { EditableQuantityInput } from "@/components/ui/EditableQuantityInput";
-import { getProductEffectivePrice } from "@/lib/types";
+import { getProductEffectivePrice, salePeriodLabel } from "@/lib/types";
 import { getAvailableStockQty } from "@/lib/stock-availability";
 import { toSameOriginMediaUrl } from "@/lib/media";
 import { formatProductSize } from "@/lib/product-size";
@@ -23,6 +23,9 @@ interface SaleProduct {
   stockQty?: number | null;
   discountType?: "percent" | "fixed" | null;
   discountValue?: number | null;
+  discountRounding?: number | null;
+  saleStart?: string | null;
+  saleEnd?: string | null;
   dimensionLength?: number | null;
   dimensionWidth?: number | null;
   dimensionHeight?: number | null;
@@ -112,6 +115,8 @@ export function HomeSaleSection({ products, title }: { products: SaleProduct[]; 
     });
   }
 
+  const periodLabel = salePeriodLabel(products);
+
   return (
     <section className="sale-section" aria-labelledby="sale-section-title">
       <div className="container">
@@ -121,6 +126,11 @@ export function HomeSaleSection({ products, title }: { products: SaleProduct[]; 
             <span className="sale-head__eyebrow">Выгодно · ограниченное количество</span>
             <h2 id="sale-section-title" className="section-title">{resolveHomeSaleTitle(title)}</h2>
             <p>Товары со скидкой, пока они в наличии. Количество ограничено.</p>
+            {periodLabel && (
+              <span className="sale-head__period">
+                <CalendarDays size={13} /> Акция: {periodLabel}
+              </span>
+            )}
           </div>
           <Link href="/catalog" className="text-link sale-head__all">
             Весь каталог <ArrowRight size={13} />
@@ -178,6 +188,9 @@ export function HomeSaleSection({ products, title }: { products: SaleProduct[]; 
                           <span className="sale-card__old-price">
                             {p.price.toLocaleString("ru-RU")} ₽
                           </span>
+                        )}
+                        {hasDiscount && p.discountType === "percent" && p.discountValue != null && (
+                          <span className="sale-card__discount">−{p.discountValue}%</span>
                         )}
                       </>
                     ) : (

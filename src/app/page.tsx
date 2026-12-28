@@ -15,7 +15,7 @@ import {
   type HomeTile,
 } from "@/lib/home-tiles";
 import { formatRate, getWastepaperPageConfig } from "@/lib/wastepaper";
-import { FirestoreCategory, FirestoreProduct, Promotion } from "@/lib/types";
+import { FirestoreCategory, FirestoreProduct, Promotion, isDiscountPeriodActive } from "@/lib/types";
 import { QuickOrderForm } from "@/components/forms/QuickOrderForm";
 import { LandingFaq } from "@/components/seo/LandingSections";
 import { HomeShowcase, type ShowcaseTile } from "@/components/home/HomeShowcase";
@@ -123,9 +123,10 @@ export default async function HomePage() {
       getHomeTiles().catch(() => [] as HomeTile[]),
     ])
   );
-  // «Распродажа остатков»: товары с флагом isSale, которые в наличии.
+  // «Распродажа остатков»: товары с флагом isSale, которые в наличии
+  // и сейчас внутри периода акции (даты задают массовые скидки в админке).
   const saleProducts = allVisibleProducts
-    .filter((p) => p.isSale && isProductAvailable(p))
+    .filter((p) => p.isSale && isProductAvailable(p) && isDiscountPeriodActive(p))
     .slice(0, 16);
   const orderProducts = sortByProductOrder(
     allVisibleProducts.filter((product) => !isProductAvailable(product)),
@@ -296,6 +297,9 @@ export default async function HomePage() {
     stockQty: p.stockQty ?? null,
     discountType: p.discountType ?? null,
     discountValue: p.discountValue ?? null,
+    discountRounding: p.discountRounding ?? null,
+    saleStart: p.saleStart ?? null,
+    saleEnd: p.saleEnd ?? null,
     // Габариты: в компактной карточке распродажи размер — главная
     // подсказка о товаре (названия марок Т-22/Т-23 мало что говорят).
     dimensionLength: p.dimensionLength ?? null,

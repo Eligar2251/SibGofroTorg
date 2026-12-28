@@ -252,6 +252,28 @@ function isMissingSaleColumnError(err: any): boolean {
   );
 }
 
+function isMissingSaleMetaColumnError(err: any): boolean {
+  if (!err) return false;
+  const msg = String(err.message || err.details || "").toLowerCase();
+  if (
+    !msg.includes("discount_rounding") &&
+    !msg.includes("sale_start") &&
+    !msg.includes("sale_end")
+  ) return false;
+  return (
+    err.code === "PGRST204" ||
+    err.code === "42703" ||
+    msg.includes("schema cache") ||
+    msg.includes("does not exist")
+  );
+}
+
+/** Значение даты из БД (DATE может прийти и таймстампом) → ключ YYYY-MM-DD или null. */
+function saleDateKeyFromDb(raw: any): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(raw || ""));
+  return m ? m[1] : null;
+}
+
 function isMissingTagsColumnError(err: any): boolean {
   if (!err) return false;
   const msg = String(err.message || err.details || "").toLowerCase();
@@ -329,6 +351,9 @@ function mapProductRow(row: any): FirestoreProduct {
     discountType: row.discount_type || null,
     discountValue: row.discount_value != null ? Number(row.discount_value) : null,
     discountBadge: row.discount_badge || null,
+    discountRounding: row.discount_rounding != null ? Number(row.discount_rounding) : null,
+    saleStart: saleDateKeyFromDb(row.sale_start),
+    saleEnd: saleDateKeyFromDb(row.sale_end),
     dimensionProfileId: row.dimension_profile_id || null,
     dimensionValues: normalizeDimensionValues(row.dimension_values),
     isVisible: row.is_visible ?? true,
@@ -1143,6 +1168,9 @@ export async function createProduct(data: Record<string, any>): Promise<{ id: st
     discount_type: data.discountType || null,
     discount_value: data.discountValue ?? null,
     discount_badge: data.discountBadge || null,
+    discount_rounding: data.discountRounding ?? null,
+    sale_start: saleDateKeyFromDb(data.saleStart),
+    sale_end: saleDateKeyFromDb(data.saleEnd),
     dimension_profile_id: data.dimensionProfileId || null,
     dimension_values: normalizeDimensionValues(data.dimensionValues),
     is_visible: data.isVisible ?? true,
@@ -1237,6 +1265,21 @@ export async function createProduct(data: Record<string, any>): Promise<{ id: st
       if (retry8.error) throw retry8.error;
       result = retry8.data;
       insertErr = null;
+    } else if (isMissingSaleMetaColumnError(first.error)) {
+      console.warn(
+        "[products] Колонок discount_rounding/sale_start/sale_end ещё нет — запись без округления и дат распродажи. " +
+          "Выполните supabase/migration_product_sale_meta.sql в Supabase."
+      );
+      const {
+        discount_rounding: _dr,
+        sale_start: _ss,
+        sale_end: _se,
+        ...payloadNoSaleMeta
+      } = payload;
+      const retry9 = await db.from("products").insert(payloadNoSaleMeta).select("id").single();
+      if (retry9.error) throw retry9.error;
+      result = retry9.data;
+      insertErr = null;
     }
   } else {
     result = first.data;
@@ -1280,7 +1323,8 @@ export async function updateProduct(id: string, data: Record<string, any>): Prom
     isService: "is_service",
     isCuttable: "is_cuttable", cutMetersPerRoll: "cut_meters_per_roll", cutPricePerMeter: "cut_price_per_meter", cutUnitName: "cut_unit_name",
     discountType: "discount_type", discountValue: "discount_value",
-    discountBadge: "discount_badge", isVisible: "is_visible",
+    discountBadge: "discount_badge", discountRounding: "discount_rounding",
+    saleStart: "sale_start", saleEnd: "sale_end", isVisible: "is_visible",
     dimensionProfileId: "dimension_profile_id", dimensionValues: "dimension_values",
     isFeatured: "is_featured", isSale: "is_sale", imageUrl: "image_url", images: "images",
     // Штрихкод можно поменять только явно (форма товара). Значение
@@ -1423,6 +1467,19 @@ export async function updateProduct(id: string, data: Record<string, any>): Prom
     console.warn("[products] Колонки is_sale нет — сохранение без флага распродажи");
     const { is_sale: _sale, ...payloadNoSale } = payload;
     ({ error } = await db.from("products").update(payloadNoSale).eq("id", id));
+  }
+  if (error && isMissingSaleMetaColumnError(error)) {
+    console.warn(
+      "[products] Колонок discount_rounding/sale_start/sale_end ещё нет — сохранение без округления и дат распродажи. " +
+        "Выполните supabase/migration_product_sale_meta.sql в Supabase."
+    );
+    const {
+      discount_rounding: _dr2,
+      sale_start: _ss2,
+      sale_end: _se2,
+      ...payloadNoSaleMeta
+    } = payload;
+    ({ error } = await db.from("products").update(payloadNoSaleMeta).eq("id", id));
   }
   if (error && isMissingTagsColumnError(error) && "tags" in payload) {
     console.warn(

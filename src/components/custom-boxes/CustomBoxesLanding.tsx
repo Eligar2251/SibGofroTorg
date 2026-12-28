@@ -6,7 +6,7 @@
 // «Изготовление самосборных коробов на заказ».
 // =========================================================
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -167,11 +167,12 @@ export function CustomBoxesLanding({
   // 4 Модель, характеристики, цена и заявка.
   const [step, setStep] = useState(1);
   const [maxStep, setMaxStep] = useState(1);
-  const wizardRef = useRef<HTMLDivElement | null>(null);
+  // Окно мастера фиксировано (см. custom-boxes.css): страницу при смене
+  // шага НЕ прокручиваем — тело окна перемонтируется по ключу шага и
+  // само оказывается у начала. Ничего не прыгает и не перестраивается.
   function goStep(n: number) {
     setStep(n);
     setMaxStep((m) => Math.max(m, n));
-    wizardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const currentFefco =
@@ -565,7 +566,7 @@ export function CustomBoxesLanding({
       <div className="cbx-container">
         {/* ── МАСТЕР ЗАЯВКИ ─────────────────────────────────── */}
         <section id="cbx-order-form" className="cbx-section cbx-wiz-section">
-          <div className="cbx-wiz" ref={wizardRef}>
+          <div className="cbx-wiz">
             {formState === "success" && submittedInfo ? (
               <div className="cbx-success" role="status" aria-live="polite">
                 <CheckCircle2 size={36} color="#16a34a" />
@@ -642,6 +643,9 @@ export function CustomBoxesLanding({
                   })}
                 </div>
 
+                {/* Тело фиксированного окна: прокручивается внутри себя,
+                    ключ шага сбрасывает скролл к началу панели */}
+                <div className="cbx-wiz__body" key={step}>
                 {step === 1 && (
                   <div className="cbx-wiz__pane">
                     <h2 className="cbx-wiz__title">1. Конструкция коробки</h2>
@@ -1276,6 +1280,7 @@ export function CustomBoxesLanding({
                     </div>
                   </div>
                 )}
+                </div>
               </form>
             )}
           </div>

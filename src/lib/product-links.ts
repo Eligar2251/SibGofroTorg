@@ -70,6 +70,9 @@ export interface LinkedCardOption {
   discountType: "percent" | "fixed" | null;
   discountValue: number | null;
   discountBadge: string | null;
+  discountRounding: number | null;
+  saleStart: string | null;
+  saleEnd: string | null;
 }
 
 function cleanId(raw: unknown): string {
@@ -483,6 +486,9 @@ export function toLinkedCardOption(
     discountType: p.discountType ?? null,
     discountValue: p.discountValue ?? null,
     discountBadge: p.discountBadge ?? null,
+    discountRounding: p.discountRounding ?? null,
+    saleStart: p.saleStart ?? null,
+    saleEnd: p.saleEnd ?? null,
   };
 }
 

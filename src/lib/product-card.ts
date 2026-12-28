@@ -14,6 +14,9 @@ export interface CardDiscountSource {
   discountType?: "percent" | "fixed" | null;
   discountValue?: number | null;
   discountBadge?: string | null;
+  discountRounding?: number | null;
+  saleStart?: string | null;
+  saleEnd?: string | null;
 }
 
 /** Цена со скидкой, старая цена и подпись бейджа — как на странице товара. */
@@ -27,6 +30,9 @@ export function getCardDiscount(p: CardDiscountSource): {
     price: base,
     discountType: p.discountType ?? null,
     discountValue: p.discountValue ?? null,
+    discountRounding: p.discountRounding ?? null,
+    saleStart: p.saleStart ?? null,
+    saleEnd: p.saleEnd ?? null,
   });
   const hasDiscount = base != null && effective != null && effective < base;
   const percent =
@@ -74,6 +80,9 @@ export function toCardProduct(p: FirestoreProduct) {
     discountType: p.discountType ?? null,
     discountValue: p.discountValue ?? null,
     discountBadge: p.discountBadge ?? null,
+    discountRounding: p.discountRounding ?? null,
+    saleStart: p.saleStart ?? null,
+    saleEnd: p.saleEnd ?? null,
     linkGroupId: p.linkGroupId ?? null,
     isGroupPrimary: p.isGroupPrimary ?? true,
     linkedGroupTitle: p.linkedGroupTitle ?? null,

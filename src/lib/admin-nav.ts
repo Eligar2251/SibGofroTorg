@@ -177,6 +177,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavCatalogItem[] = [
   { id: "dashboard", suffix: "", label: "Панель", icon: "layout-dashboard" },
   { id: "products", suffix: "/products", label: "Товары и категории", icon: "package" },
   { id: "promotions", suffix: "/promotions", label: "Акции и окна", icon: "megaphone" },
+  { id: "mass-discounts", suffix: "/mass-discounts", label: "Массовые скидки", icon: "badge-percent" },
   { id: "profit-report", suffix: "/profit-report", label: "Выгода продаж", icon: "trending-up" },
   { id: "reviews", suffix: "/reviews", label: "Отзывы", icon: "star" },
   { id: "orders", suffix: "/orders", label: "Заявки", icon: "clipboard-list" },
@@ -443,6 +444,7 @@ export function presetNavLayout(allowedItemIds: readonly string[]): AdminNavLayo
       itemIds: [
         "products",
         "promotions",
+        "mass-discounts",
         "profit-report",
         "reviews",
         "orders",
