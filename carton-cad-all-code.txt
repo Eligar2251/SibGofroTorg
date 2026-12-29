@@ -1,0 +1,2706 @@
+CartonLab CAD editor - complete verbatim source of public/carton-cad
+Generated from main after the wrap.js revert (PR #204). HTML and CSS first, then every src/*.js file in full.
+For a runnable copy open carton-cad-single.html instead; this txt keeps the original module files unchanged.
+
+======================================================================
+FILE: public/carton-cad/index.html
+======================================================================
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CartonLab — CAD для картонной упаковки</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-mode="draft">
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b>CartonLab</b></div>
+    <nav class="tabs" aria-label="Режим">
+      <button data-mode="draft">Чертёж</button>
+      <button data-mode="3d">3D-модель</button>
+      <button data-mode="sheet">Лист</button>
+    </nav>
+    <div class="files">
+      <label class="btn">Импорт EPS<input id="eps" type="file" accept=".eps,.ai,application/postscript"></label>
+      <label class="btn">Открыть<input id="open" type="file" accept=".json,application/json"></label>
+      <button class="btn" data-act="save">Сохранить</button>
+      <button class="btn red" data-act="svg">SVG</button>
+      <button class="btn red" data-act="dxf">DXF</button>
+    </div>
+  </header>
+  <main class="app">
+    <aside class="side" id="left"></aside>
+    <section class="work">
+      <div class="bar" id="bar"></div>
+      <div class="stage">
+        <div class="pane p2d"><canvas id="cad" tabindex="0" aria-label="Поле чертежа"></canvas></div>
+        <div class="pane psh"><canvas id="sheet" tabindex="0" aria-label="Лист с раскладкой"></canvas></div>
+        <div class="pane p3d">
+          <canvas id="v3" aria-label="3D-модель, свёрнутая из чертежа"></canvas>
+          <div class="info3" id="info3"></div>
+          <div class="ctl3">
+            <label>Сборка <output id="oT">100%</output><input id="T" type="range" min="0" max="100" value="100"></label>
+            <label>Крышка <output id="oO">50°</output><input id="O" type="range" min="0" max="120" value="50"></label>
+            <button class="btn" data-act="play" id="play">Показать сборку</button>
+            <button class="btn" data-act="fit3">Вписать</button>
+            <label class="chk"><input id="lines" type="checkbox" checked>Рез и биговка цветом</label>
+          </div>
+        </div>
+      </div>
+      <div class="status"><span id="hint"></span><span id="coord"></span></div>
+    </section>
+    <aside class="side" id="right"></aside>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>
+
+======================================================================
+FILE: public/carton-cad/styles.css
+======================================================================
+/* CartonLab CAD — тёмная тема в палитре админки СибГофроТорг
+   (dark/superdark/graphite: бумага #0f1115, панель #171a1f/#1f2328,
+   линия #2f333a, текст #e8eaed, приглушённый #9aa0a6, акцент синий #8ab4f8).
+   Раскладка и селекторы — из исходного архива cad.zip без изменений,
+   здесь только цвета. */
+:root { --red: #dc3338; --ink: #e8eaed; --mut: #9aa3b2; --line: #2b313c; --bg: #0f1115; --panel: #171a1f; --field: #101318; color-scheme: dark; font: 14px/1.4 "Segoe UI", Arial, sans-serif; color: var(--ink); background: var(--bg); }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid #4c9aff; outline-offset: 1px; }
+canvas:focus-visible { outline: none; }
+.top { display: flex; align-items: center; gap: 10px 24px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 9px; font-size: 17px; }
+.logo { width: 24px; height: 24px; border-radius: 5px; background: var(--red); position: relative; }
+.logo::after { content: ""; position: absolute; inset: 6px; border: 2px solid #fff; border-top-width: 5px; }
+.tabs { display: flex; background: var(--bg); border-radius: 8px; padding: 3px; }
+.tabs button { border: 0; background: none; padding: 6px 15px; border-radius: 6px; color: var(--mut); }
+.tabs button.on { background: #2a303a; color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.45); }
+.files { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; border: 1px solid #333a45; background: #1c2027; border-radius: 6px; padding: 4px 11px; position: relative; overflow: hidden; }
+.btn:hover { background: #242a33; }
+.btn.red { background: var(--red); border-color: var(--red); color: #fff; }
+.btn.red:hover { background: #c4282d; }
+.btn.on { background: rgba(76,154,255,.16); border-color: #4c9aff; color: #8ab4f8; }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr) 250px; background: var(--bg); }
+.side { background: var(--panel); overflow: auto; border-right: 1px solid var(--line); }
+#right { border: 0; border-left: 1px solid var(--line); }
+.side section { padding: 14px; border-bottom: 1px solid var(--line); }
+.side h2 { font-size: 14px; margin: 0 0 10px; }
+.side p { margin: 8px 0 0; color: var(--mut); font-size: 13px; }
+.side summary { cursor: pointer; font-weight: 600; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; align-items: end; }
+.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--mut); min-width: 0; }
+.f input, .f select, .bar select, .bar input[type=text], .bar input[type=number] { width: 100%; height: 32px; border: 1px solid #333a45; border-radius: 6px; padding: 0 8px; background: var(--field); color: var(--ink); font-size: 14px; }
+.wide { grid-column: 1 / -1; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.row .btn { flex: 1 1 auto; }
+.list { display: grid; gap: 5px; margin-bottom: 12px; }
+.item { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.item.on { border-color: var(--red); background: rgba(220,51,56,.13); }
+.item button { border: 0; background: none; padding: 7px 9px; }
+.item button:first-child { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.item small { display: block; color: var(--mut); }
+.item button + button { color: var(--mut); border-left: 1px solid var(--line); }
+.item button:hover { background: #232833; }
+.kv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; }
+.kv span { color: var(--mut); }
+.side .warn { background: rgba(253,214,99,.13); color: #f5d67a; border-radius: 6px; padding: 8px 10px; }
+.side .ok { color: #6fce97; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 13px; color: var(--mut); margin: 9px 0 0; }
+.keys b { color: var(--ink); font-weight: 600; }
+.work { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 9px; background: var(--panel); border-bottom: 1px solid var(--line); align-items: center; }
+.bar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; }
+.bar label { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--mut); }
+.bar select { width: auto; }
+.bar input[type=number] { width: 66px; }
+.bar input[type=text] { width: 120px; }
+.bar .cut.on { background: var(--red); border-color: var(--red); color: #fff; }
+.stage { flex: 1; min-height: 0; display: flex; }
+.pane { flex: 1; min-width: 0; position: relative; display: none; background: var(--bg); }
+.pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+[data-mode=draft] .p2d, [data-mode=sheet] .psh, [data-mode="3d"] .p3d { display: block; }
+[data-mode=draft].split .p3d { display: block; flex: 0 0 40%; border-left: 1px solid var(--line); }
+.info3 { position: absolute; left: 10px; top: 10px; right: 10px; font-size: 13px; color: #c3cedb; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+.ctl3 { position: absolute; left: 10px; right: 10px; bottom: 10px; background: rgba(15,17,21,.94); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.ctl3 label { flex: 1 1 130px; font-size: 13px; }
+.ctl3 output { float: right; font-weight: 600; }
+.ctl3 input[type=range] { width: 100%; display: block; accent-color: var(--red); }
+.ctl3 .chk { flex: 0 1 auto; display: flex; gap: 6px; align-items: center; }
+.status { display: flex; justify-content: space-between; gap: 14px; padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line); font-size: 13px; color: var(--mut); min-height: 32px; }
+#coord { white-space: pre; font-variant-numeric: tabular-nums; }
+#toast { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); background: #262d38; border: 1px solid #3a4452; color: #fff; padding: 9px 15px; border-radius: 7px; max-width: min(520px, 90vw); opacity: 0; pointer-events: none; transition: opacity .2s; }
+#toast.on { opacity: 1; }
+@media (max-width: 1080px) { .app { grid-template-columns: 235px minmax(0, 1fr) 215px; } }
+@media (max-width: 860px) {
+  body { height: auto; min-height: 100vh; }
+  .files { margin-left: 0; }
+  .app { display: flex; flex-direction: column; }
+  .work { order: -1; }
+  .stage { height: 62vh; min-height: 380px; flex: none; }
+  .side, #right { border: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .status { flex-direction: column; gap: 2px; }
+}
+@media (max-width: 860px) { [data-mode=draft].split .p3d { display: none; } }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+/* Панель сайта внутри CAD */
+.siteprods{display:grid;gap:6px;margin-top:8px;max-height:190px;overflow:auto}
+.siteprods label{display:flex;gap:8px;align-items:flex-start;Linden:pointer;font-size:13px;color:var(--ink)}
+.siteprods input{margin-top:2px;flex:none}
+.sitefefco{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+
+/* Раскрывающиеся списки панели сайта: штанцы, картон, товары */
+.siteblock{margin-top:8px}
+details[data-d="siteDies"],details[data-d="siteSheets"],details[data-d="siteProducts"]{margin-top:10px}
+details[data-d="siteDies"] summary,details[data-d="siteSheets"] summary,details[data-d="siteProducts"] summary{color:var(--ink)}
+
+.sitedies { display: grid; gap: 5px; margin-bottom: 12px; }
+.sitedie { border: 1px solid var(--line); border-radius: 6px; }
+.sitedie > summary { display: block; padding: 7px 9px; Linden: pointer; min-width: 0; overflow-wrap: anywhere; }
+.sitedie > summary:hover { background: #232833; }
+.sitedie > summary small { display: block; color: var(--mut); font-weight: 400; }
+.sitedie__body { border-top: 1px solid var(--line); padding: 8px 9px; display: grid; gap: 7px; }
+.sitedie__meta { margin: 0; color: var(--mut); font-size: 12px; overflow-wrap: anywhere; }
+
+======================================================================
+FILE: public/carton-cad/src/app.js
+======================================================================
+import { uid, clamp, rnd, fmt, solidBox, mapPts } from './geom.js';
+import { STYLES, FIELDS, DEFAULTS, build } from './templates.js';
+import { analyze, tris } from './fold.js';
+import { View3D } from './view3d.js';
+import { parseEps, toSvg, toDxf, download } from './io.js';
+import { Draft, HINTS } from './draft.js';
+import { Sheet, pack, placed } from './sheet.js';
+import { detect, resize, cleanR, KINDS } from './resize.js';
+import { prepare } from './wrap.js';
+
+let zonesOpen = false;
+const DIMS = [['L', 'Длина L'], ['W', 'Ширина W'], ['H', 'Высота H']];
+function sizeHtml(c) {
+  if (!c.R) return `<div class="row">${act('detect', 'Определить размеры')}</div><p>После этого можно будет менять L, W и H коробки.</p>`;
+  let h = `<h2 style="margin-top:16px">Новый размер коробки</h2><div class="grid">${DIMS.map(([k, n]) => field(n + ', мм', 'R.' + k, c.R[k], 'min="5"')).join('')}</div><p>Чертёж и 3D изменятся сразу. Толщина картона на развёртку не влияет.</p><div class="row">${act('zones', zonesOpen ? 'Скрыть зоны' : 'Настроить зоны', zonesOpen ? 'on' : '')}${act('detect', 'Определить заново')}</div>`;
+  if (!zonesOpen) return h;
+  h += `<p>Если размеры исходной коробки определились неточно, впиши настоящие. Чертёж при этом не изменится.</p><div class="grid" style="margin-top:8px">${DIMS.map(([k]) => field('Сейчас ' + k + ', мм', 'N.' + k, c.R[k], 'min="1"')).join('')}</div>`;
+  if (c.R.box) return h + '<p>Конструкция распознана, зоны назначены автоматически.</p>';
+  for (const [ax, title] of [['X', 'Зоны слева направо'], ['Y', 'Зоны сверху вниз']]) {
+    h += `<p><b>${title}</b></p><div class="grid">${c.R[ax].map((z, i) => `<label class="f">${i + 1}: ${fmt(z.b - z.a)} мм<select data-key="Z.${ax}.${i}">${KINDS.map(([k, n]) => `<option value="${k}" ${k === z.k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div>`;
+  }
+  return h;
+}
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const TOOLS = [['select', 'Выбор', 'V'], ['line', 'Линия', 'L'], ['rect', 'Прямоугольник', 'B'], ['circle', 'Окружность', 'C'], ['arc', 'Дуга', 'A'], ['fillet', 'Скругление', 'F'], ['trim', 'Обрезка', 'T'], ['split', 'Разрыв', 'X'], ['measure', 'Размер', 'M'], ['base', 'Дно', 'D']];
+const TYPES = [['cut', 'Рез'], ['crease', 'Биговка'], ['guide', 'Вспомогательная']];
+
+function make(style) {
+  if (style === 'blank') return { id: uid(), name: 'Новый чертёж', ents: [], d: 3, P: null };
+  const P = { ...DEFAULTS, style };
+  return { id: uid(), name: 'FEFCO ' + style, ents: build(P), d: P.d, P };
+}
+const first = make('blank');
+let S = { designs: [first], cur: first.id, sheet: { w: 1600, h: 1200, m: 10, gap: 5 }, items: [] };
+let mode = 'draft', undo = [], redo = [], clip = [], split = innerWidth > 1250;
+const view = { T: 1, open: 50, lines: true };
+
+const cur = () => S.designs.find(d => d.id === S.cur);
+const cache = new WeakMap();
+function data(ents) { // всё производное от чертежа: панели, контур, габарит
+  let o = cache.get(ents);
+  if (o) return o;
+  const box = solidBox(ents); let an;
+  try { an = analyze(ents); } catch (e) { an = { faces: [], parts: [], waste: [], outline: [], area: 0, warnings: ['Не удалось разобрать контур: ' + e.message] }; }
+  const fill = new Path2D(), cut = new Path2D(), crease = new Path2D();
+  for (const f of an.faces) for (const r of f.rings) { r.pts.forEach((p, i) => i ? fill.lineTo(p[0], -p[1]) : fill.moveTo(p[0], -p[1])); fill.closePath(); }
+  for (const e of ents) if (e.k !== 'm' && e.t !== 'guide') { const q = e.t === 'cut' ? cut : crease, p = e.p; q.moveTo(p[0], p[1]); e.k === 'c' ? q.bezierCurveTo(...p.slice(2)) : q.lineTo(p[2], p[3]); }
+  let inner = null;
+  if (an.parts[0]) { const A = ([a, b, c]) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])), t = tris(an.parts[0].root); if (t.length) { const q = t.reduce((a, b) => A(b) > A(a) ? b : a); inner = [(q[0][0] + q[1][0] + q[2][0]) / 3, -(q[0][1] + q[1][1] + q[2][1]) / 3]; } }
+  o = { an, box, outline: an.outline, inner, path: { fill, cut, crease } };
+  cache.set(ents, o); return o;
+}
+
+let toastT;
+function say(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 3800); }
+const coord = t => { $('coord').textContent = t; };
+
+function commit(patch) { undo.push(S); if (undo.length > 150) undo.shift(); redo = []; S = { ...S, ...patch }; changed(); }
+const patchCur = p => commit({ designs: S.designs.map(d => d.id === S.cur ? { ...d, ...p } : d) });
+function step(a, b) { if (!a.length) return; b.push(S); const id = S.cur; S = a.pop(); changed(); if (S.cur !== id) refit(); }
+function changed() { draft.clean(); sheet.clean(); show3(); render(); }
+function refit() { draft.v.fit(solidBox(cur().ents)); show3(true); }
+
+const draft = new Draft($('cad'), {
+  ents: () => cur().ents, shape: () => data(cur().ents).path.fill, say, coord, sel: () => render(), tool: () => render(),
+  commit: ents => patchCur({ ents, edited: true })
+});
+const sheet = new Sheet($('sheet'), {
+  state: () => S, coord, sel: () => render(), commit: items => commit({ items }),
+  info: did => { const d = S.designs.find(x => x.id === did); return { ...data(d.ents), name: d.name }; }
+});
+const v3 = new View3D($('v3'), say);
+
+function show3(fit) {
+  if (mode === 'sheet') return;
+  const d = cur(), { an } = data(d.ents), b = v3.show(an, { ...view, d: d.d });
+  if (fit) v3.fit(b);
+  const z = b.hi.map((v, i) => v - b.lo[i]);
+  $('info3').textContent = b.empty ? 'Нарисуй замкнутый контур реза — здесь появится модель' : `Габарит модели сейчас: ${fmt(z[0])} × ${fmt(z[1])} × ${fmt(z[2])} мм`;
+}
+
+// ——— Интерфейс ———
+const field = (label, key, val, o = '') => `<label class="f">${label}<input type="number" step="any" data-key="${key}" value="${val === '' ? '' : rnd(val, 3)}" ${o}></label>`;
+const act = (a, t, c = '', o = '') => `<button class="btn ${c}" data-act="${a}" ${o}>${t}</button>`;
+const kv = (a, b) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`;
+
+function leftHtml() {
+  const c = cur();
+  let h = `<section><h2>Заготовки</h2><div class="list">` + S.designs.map(d => {
+    const b = data(d.ents).box;
+    return `<div class="item ${d.id === S.cur ? 'on' : ''}"><button data-act="pick" data-id="${esc(d.id)}">${esc(d.name)}<small>${fmt(b.w)} × ${fmt(b.h)} мм</small></button><button data-act="put" data-id="${esc(d.id)}" title="Положить на лист">На лист</button></div>`;
+  }).join('') + `</div><p>Новая заготовка — пустой чертёж. Развёртки по FEFCO бери из панели сайта ниже (штанцы из базы EPS).</p><div class="row">${act('new', 'Создать пустую')}${act('copyd', 'Копия')}${act('deld', 'Удалить', '', S.designs.length < 2 ? 'disabled' : '')}</div></section>`;
+  if (mode === 'sheet') {
+    h += `<section><h2>Лист</h2><div class="grid">${field('Ширина, мм', 's.w', S.sheet.w)}${field('Высота, мм', 's.h', S.sheet.h)}${field('Поля, мм', 's.m', S.sheet.m)}${field('Зазор, мм', 's.gap', S.sheet.gap)}</div><div class="row">${act('fill', 'Заполнить лист')}${act('clear', 'Очистить', '', S.items.length ? '' : 'disabled')}</div><p>«Заполнить» заменяет раскладку: ставит выбранную заготовку максимальным числом по габаритам, с поворотом на 90°.</p></section>`;
+  } else {
+    h += `<section><h2>Параметры</h2><div class="grid"><label class="f wide">Название<input type="text" data-key="name" maxlength="60" value="${esc(c.name)}"></label>`;
+    if (c.P) {
+      const T = STYLES[c.P.style];
+      h += ['L', 'W', 'H', 'd', ...T.extra].map(k => field(FIELDS[k][0], 'P.' + k, c.P[k], `min="${FIELDS[k][1]}" max="${FIELDS[k][2]}"`)).join('') + `</div><p>L × W × H — внутренние размеры, мм.</p>`;
+      if (c.edited) h += `<p class="warn">Чертёж изменён вручную. Новые размеры применятся после перестроения, ручные правки при этом заменятся.</p><div class="row">${act('rebuild', 'Перестроить по размерам')}</div>`;
+      h += `<p>${T.hint}</p>`;
+    } else h += field('Толщина картона, мм', 'd', c.d) + '</div>' + sizeHtml(c);
+    h += '</section>';
+  }
+  return h + siteSectionHtml();
+}
+
+function rightHtml() {
+  const c = cur(), D = data(c.ents), b = D.box;
+  if (mode === 'sheet') {
+    const L = S.items.filter(i => sheet.sel.has(i.id)), used = S.items.reduce((s, i) => s + data(S.designs.find(d => d.id === i.did).ents).an.area, 0);
+    let h = `<section><h2>Раскладка</h2>${kv('Заготовок', S.items.length)}${kv('Площадь листа', fmt(S.sheet.w * S.sheet.h / 1e6) + ' м²')}${sheet.bad.size ? `<p class="warn">Проверь раскладку: ${sheet.bad.size} шт. — ${[...new Set(sheet.bad.values())].join(', ')}.</p>` : S.items.length ? kv('Использовано', fmt(used / (S.sheet.w * S.sheet.h) * 100) + '%') + '<p class="ok">Пересечений нет, всё в пределах полей.</p>' : '<p>Нажми «На лист» у заготовки слева.</p>'}</section>`;
+    if (L.length === 1) { const i = L[0], d = sheet.dim(i); h += `<section><h2>${esc(sheet.api.info(i.did).name)}</h2><div class="grid">${field('X, мм', 'i.x', i.x)}${field('Y, мм', 'i.y', i.y)}</div>${kv('Габарит', `${fmt(d.w)} × ${fmt(d.h)}`)}${kv('Поворот', i.r * 90 + '°')}</section>`; }
+    return sitePriceHtml() + h + `<section><h2>Управление</h2><div class="keys"><b>R</b><span>повернуть на 90°</span><b>Shift+клик</b><span>выбрать несколько</span><b>Стрелки</b><span>сдвиг 1 мм, с Shift 10 мм</span><b>Alt</b><span>тянуть без привязки</span><b>Ctrl+D</b><span>дублировать</span></div></section>`;
+  }
+  const L = draft.chosen(), lines = L.filter(e => e.k !== 'm');
+  if (L.length) {
+    let h = `<section><h2>${L.length === 1 ? (L[0].k === 'm' ? 'Метка 3D' : L[0].k === 'c' ? 'Кривая' : 'Линия') : 'Выбрано: ' + L.length}</h2>`;
+    if (lines.length) h += `<div class="row" style="margin:0 0 10px">${TYPES.map(([k, n]) => act('type', n, lines.every(e => e.t === k) ? 'on' : '', `data-id="${k}"`)).join('')}</div>`;
+    if (L.length === 1 && L[0].k === 'l') { const p = L[0].p; h += `<div class="grid">${['X1', 'Y1', 'X2', 'Y2'].map((n, i) => field(n, 'e.' + i, p[i])).join('')}<div class="wide">${field('Длина, мм', 'len', Math.hypot(p[2] - p[0], p[3] - p[1]))}</div></div>`; }
+    h += `<div class="row">${act('ccw', '⟲ 90°')}${act('cw', '⟳ 90°')}${act('mx', 'Отразить ↔')}${act('my', 'Отразить ↕')}${act('dup', 'Дублировать')}${act('del', 'Удалить')}</div></section>`;
+    if (lines.length && lines.every(e => e.t === 'crease')) {
+      const same = (k, z) => lines.every(e => (e[k] ?? z) === (lines[0][k] ?? z)) ? lines[0][k] ?? z : '', lid = same('lid', 'auto');
+      h += `<section><h2>Сгиб в 3D</h2><div class="grid">${field('Угол, °', 'c.angle', same('angle', 90), 'min="-180" max="180"')}${field('Очередь', 'c.stage', same('stage', ''), 'min="1" max="20" placeholder="авто"')}<label class="f wide">Открывается ползунком «Крышка»<select data-key="c.lid"><option value="auto" ${lid === 'auto' ? 'selected' : ''}>Авто</option><option value="1" ${lid === true ? 'selected' : ''}>Да</option><option value="0" ${lid === false ? 'selected' : ''}>Нет</option></select></label></div><p>Отрицательный угол сгибает панель в другую сторону.</p></section>`;
+    }
+    return h;
+  }
+  return `<section><h2>Заготовка</h2><div class="grid">${field('Габарит X, мм', 'g.w', b.w, b.w ? '' : 'disabled')}${field('Габарит Y, мм', 'g.h', b.h, b.h ? '' : 'disabled')}</div><p>Правка габарита растягивает весь чертёж по этой оси, включая замки.</p>${kv('Площадь', fmt(D.an.area / 1e6) + ' м²')}${kv('Панелей', D.an.faces.length)}${kv('Отдельных деталей', D.an.parts.length)}${D.an.warnings.map(w => `<p class="warn">${esc(w)}</p>`).join('')}${D.an.faces.length && !D.an.warnings.length ? '<p class="ok">Контур замкнут, биговки соединены.</p>' : ''}</section>
+  <section><h2>Клавиши</h2><div class="keys"><b>Ctrl+Z / Y</b><span>отменить / вернуть</span><b>Ctrl+C / V</b><span>копировать / вставить</span><b>R</b><span>повернуть на 90°</span><b>Delete</b><span>удалить</span><b>Стрелки</b><span>сдвиг 1 мм, с Shift 10 мм</span><b>Пробел</b><span>двигать поле</span><b>Колесо</b><span>масштаб</span></div></section>`;
+}
+
+function barHtml() {
+  const ur = act('undo', 'Отменить', '', undo.length ? '' : 'disabled') + act('redo', 'Вернуть', '', redo.length ? '' : 'disabled'), sep = '<span class="sep"></span>';
+  if (mode === '3d') return ur + `<span style="color:var(--mut)">Мышь — вращение, правая кнопка — сдвиг, колесо — масштаб</span>`;
+  if (mode === 'sheet') { const o = sheet.sel.size ? '' : 'disabled'; return act('ccw', '⟲ 90°', '', o) + act('cw', '⟳ 90°', '', o) + act('dup', 'Дублировать', '', o) + act('del', 'Удалить', '', o) + sep + `<label><input type="checkbox" data-key="ssnap" ${sheet.snapOn ? 'checked' : ''}>Привязка</label>` + sep + ur + act('fit', 'Вписать'); }
+  const t = draft.tool;
+  return TOOLS.map(([k, n, q]) => act('tool', n, k === t ? 'on' : '', `data-id="${k}" title="Клавиша ${q}" aria-pressed="${k === t}"`)).join('') + sep +
+    `<label>Тип<select data-key="type">${TYPES.map(([k, n]) => `<option value="${k}" ${k === draft.type ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` +
+    (t === 'fillet' ? `<label>Радиус<input type="number" data-key="radius" min="0.5" step="any" value="${draft.radius}"></label>` : '') +
+    (['line', 'rect', 'circle', 'arc', 'measure'].includes(t) ? `<label>Точно<input type="text" id="exact" data-key="exact" placeholder="Enter — ввод" autocomplete="off"></label>` : '') +
+    `<label>Сетка<select data-key="grid">${[0.1, 0.5, 1, 5, 10].map(g => `<option value="${g}" ${g === draft.grid ? 'selected' : ''}>${fmt(g)} мм</option>`).join('')}</select></label><label><input type="checkbox" data-key="snap" ${draft.snapOn ? 'checked' : ''}>Привязка</label>` + sep + ur + act('fit', 'Вписать') + act('split', '3D рядом', split ? 'on' : '');
+}
+
+let queued = false, pressed = false, waiting = false;
+// Пока кнопка мыши нажата, панели не пересоздаются — иначе теряется клик
+document.addEventListener('pointerdown', e => { pressed = !!e.target.closest('button,canvas'); }, true);
+for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, () => {
+  pressed = false;
+  if (waiting) setTimeout(() => { if (waiting && !pressed) { waiting = false; render(); } }, 30);
+}, true);
+function render() { // отложено, чтобы Tab успел перевести фокус в следующее поле
+  if (queued) return; queued = true;
+  setTimeout(() => {
+    queued = false;
+    if (pressed) { waiting = true; return; }
+    const a = document.activeElement, key = a?.dataset?.key, dirty = key && a.tagName === 'INPUT' && a.type !== 'checkbox' && a.value !== a.defaultValue ? a.value : null, openDs = new Set([...document.querySelectorAll('details[data-d]')].filter(d => d.open).map(d => d.dataset.d));
+    document.body.dataset.mode = mode; document.body.classList.toggle('split', split);
+    document.querySelectorAll('.tabs button').forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-pressed', b.dataset.mode === mode); });
+    $('left').innerHTML = leftHtml(); $('right').innerHTML = rightHtml(); $('bar').innerHTML = barHtml();
+    openDs.forEach(k => { const el = document.querySelector(`details[data-d="${k}"]`); if (el) el.open = true; });
+    $('hint').textContent = mode === 'draft' ? HINTS[draft.tool] : mode === 'sheet' ? 'Тяни заготовку мышью. Правая кнопка или пробел — сдвиг поля, колесо — масштаб.' : 'Модель свёрнута по биговкам текущего чертежа.';
+    if (key) { const n = document.querySelector(`[data-key="${key}"]`); if (n) { if (dirty !== null) n.value = dirty; n.focus({ preventScroll: true }); if (n.tagName === 'INPUT' && n.type !== 'checkbox' && dirty === null) n.select(); } }
+  }, 0);
+}
+
+function setMode(m) { stop(); mode = m; draft.esc(); document.body.dataset.mode = m; render(); requestAnimationFrame(() => { show3(true); if (m === 'sheet') { sheet.clean(); sheet.v.redraw(); } else draft.v.redraw(); }); }
+
+function onChange(el) {
+  const k = el.dataset.key; if (!k || k === 'exact') return;
+  const c = cur(), n = parseFloat(String(el.value).replace(',', '.')), ok = Number.isFinite(n);
+  if (k === 'siteQuery') { site.query = el.value; render(); return; }
+  if (k === 'siteProdQuery') { site.prodQuery = el.value; render(); return; }
+  if (k === 'siteFefco') { site.fefco = el.value; return; }
+  if (k === 'siteWork') { site.work = el.value; render(); return; }
+  if (k === 'siteFormat') { siteApplyFormat(el.value); render(); return; }
+  if (k === 'type') { draft.type = el.value; return; }
+  if (k === 'grid') { draft.grid = n; return; }
+  if (k === 'snap') { draft.snapOn = el.checked; return; }
+  if (k === 'ssnap') { sheet.snapOn = el.checked; return; }
+  if (k === 'name') { patchCur({ name: el.value.trim() || 'Без названия' }); return; }
+  if (k === 'c.lid') { draft.apply(e => { const o = { ...e }; if (el.value === 'auto') delete o.lid; else o.lid = el.value === '1'; return o; }); return; }
+  if (k === 'c.stage' && !ok) { draft.apply(e => { const o = { ...e }; delete o.stage; return o; }); return; }
+  if (k.startsWith('Z.')) {
+    const [, ax, i] = k.split('.');
+    patchCur({ R: { ...c.R, [ax]: c.R[ax].map((z, j) => j === +i ? { ...z, k: el.value } : z) } });
+    return;
+  }
+  if (!ok) { say('Введи число'); el.value = el.defaultValue; return; }
+  if (k.startsWith('N.')) { patchCur({ R: { ...c.R, [k.slice(2)]: clamp(n, 1, 10000) } }); return; }
+  if (k.startsWith('R.')) {
+    const r = resize(c.ents, c.R, k.slice(2), clamp(n, 5, 10000));
+    if (r.err) { say(r.err); el.value = el.defaultValue; return; }
+    patchCur({ ents: r.ents, R: r.R, edited: true }); refit();
+    return;
+  }
+  if (k === 'radius') draft.radius = Math.max(0.5, n);
+  else if (k === 'd') patchCur({ d: clamp(n, 0.2, 12) });
+  else if (k.startsWith('P.')) {
+    const f = k.slice(2), v = clamp(n, FIELDS[f][1], FIELDS[f][2]), P = { ...c.P, [f]: v };
+    if (v !== n) say(`${FIELDS[f][0]}: допустимо от ${FIELDS[f][1]} до ${FIELDS[f][2]} мм`);
+    if (c.edited) patchCur({ P, d: P.d }); else { patchCur({ P, d: P.d, ents: build(P) }); refit(); }
+  } else if (k.startsWith('s.')) {
+    const f = k.slice(2), v = f === 'm' || f === 'gap' ? clamp(n, 0, 200) : clamp(n, 50, 10000); commit({ sheet: { ...S.sheet, [f]: v } }); if (f === 'w' || f === 'h') sheet.v.fit({ x: 0, y: 0, ...S.sheet });
+  } else if (k.startsWith('i.')) sheet.apply(i => ({ ...i, [k.slice(2)]: n }));
+  else if (k.startsWith('e.')) draft.apply(e => { const p = [...e.p]; p[+k.slice(2)] = n; return { ...e, p }; });
+  else if (k === 'len') { if (n > 0) draft.apply(e => { const [x, y, X, Y] = e.p, l = Math.hypot(X - x, Y - y) || 1; return { ...e, p: [x, y, x + (X - x) / l * n, y + (Y - y) / l * n].map(v => rnd(v, 4)) }; }); }
+  else if (k === 'c.angle') draft.apply(e => ({ ...e, angle: clamp(n, -180, 180) }));
+  else if (k === 'c.stage') draft.apply(e => ({ ...e, stage: clamp(Math.round(n), 1, 20) }));
+  else if (k.startsWith('g.') && n > 0) { const b = solidBox(c.ents), w = k === 'g.w', q = n / (w ? b.w : b.h); if (Math.abs(q - 1) < 1e-6) return; patchCur({ edited: true, ents: c.ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => w ? [b.x + (x - b.x) * q, y] : [x, b.y + (y - b.y) * q]) })) }); draft.v.fit(solidBox(cur().ents)); }
+}
+
+let anim = 0;
+function stop() { cancelAnimationFrame(anim); anim = 0; $('play').textContent = 'Показать сборку'; }
+function setT(t) { view.T = t; $('T').value = t * 100; $('oT').textContent = Math.round(t * 100) + '%'; show3(); }
+function play() {
+  if (anim) { stop(); return; }
+  setT(0); v3.fit(v3.show(data(cur().ents).an, { ...view, d: cur().d })); $('play').textContent = 'Стоп'; let t0 = 0;
+  const tick = t => { t0 ||= t; const q = Math.min(1, (t - t0) / 6500); setT(q); if (q < 1) anim = requestAnimationFrame(tick); else { stop(); show3(true); } };
+  anim = requestAnimationFrame(tick);
+}
+
+function exportAs(kind) {
+  const file = s => s.replace(/[\\/:*?"<>|\s]+/g, '_'); let ents, w, h, name;
+  if (mode === 'sheet') {
+    if (!S.items.length) { say('На листе пока нет заготовок'); return; }
+    ents = S.items.flatMap(i => { const e = S.designs.find(d => d.id === i.did).ents; return placed(e, i, data(e).box); }); ({ w, h } = S.sheet); name = `raskladka_${w}x${h}`;
+    if (sheet.bad.size) say('Файл сохранён, но в раскладке есть пересечения или выход за поля');
+  } else {
+    const c = cur(), b = data(c.ents).box; if (b.empty) { say('Чертёж пуст'); return; }
+    ents = placed(c.ents, { x: 0, y: 0, r: 0 }, b); w = b.w; h = b.h; name = file(c.name);
+  }
+  const sh = mode === 'sheet' ? { w } : null;
+  kind === 'svg' ? download(name + '.svg', toSvg(ents, w, h, sh), 'image/svg+xml') : download(name + '.dxf', toDxf(ents, h, sh), 'application/dxf');
+}
+
+const inSheet = () => mode === 'sheet';
+const ACT = {
+  undo: () => step(undo, redo), redo: () => step(redo, undo), svg: () => exportAs('svg'), dxf: () => exportAs('dxf'), play,
+  save: () => download('cartonlab.json', JSON.stringify({ app: 'cartonlab', v: 1, ...S }), 'application/json'),
+  fit: () => inSheet() ? sheet.v.fit({ x: 0, y: 0, ...S.sheet }) : draft.v.fit(solidBox(cur().ents)), fit3: () => show3(true),
+  split: () => { split = !split; render(); requestAnimationFrame(() => requestAnimationFrame(() => show3(true))); },
+  tool: id => { draft.setTool(id); render(); },
+  pick: id => { stop(); if (id !== S.cur) { draft.sel.clear(); draft.setTool('select'); S = { ...S, cur: id }; refit(); } render(); },
+  new: () => { addDesign(make('blank')); setMode('draft'); draft.setTool('line'); },
+  copyd: () => addDesign({ ...cur(), id: uid(), name: (cur().name + ' копия').slice(0, 60) }),
+  deld: () => { if (S.designs.length < 2) return; const id = S.cur, l = S.designs.filter(d => d.id !== id); commit({ designs: l, cur: l[0].id, items: S.items.filter(i => i.did !== id) }); refit(); },
+  rebuild: () => { const c = cur(); patchCur({ ents: build(c.P), d: c.P.d, edited: false }); refit(); },
+  put: id => {
+    if (data(S.designs.find(d => d.id === id).ents).box.empty) { say('Чертёж пуст — размещать нечего'); return; }
+    const { out, ...i } = sheet.place(id); sheet.sel = new Set([i.id]); commit({ items: [...S.items, i] });
+    if (!inSheet()) setMode('sheet'); if (out) say('Свободного места по габаритам нет — заготовка положена рядом с листом');
+  },
+  fill: () => { const c = cur(), b = data(c.ents).box; if (b.empty) { say('Чертёж пуст'); return; } const p = pack(b.w, b.h, S.sheet); if (!p.length) { say('Заготовка не помещается на этот лист'); return; } sheet.sel.clear(); commit({ items: p.map(q => ({ id: uid(), did: c.id, r: q.r, x: rnd(q.x), y: rnd(q.y) })) }); say(`Размещено: ${p.length} шт.`); },
+  clear: () => commit({ items: [] }),
+  zones: () => { zonesOpen = !zonesOpen; render(); },
+  detect: () => {
+    const c = cur(), q = prepare(c.ents, data(c.ents).an), ents = q ? q.ents : c.ents, d = q?.d || c.d;
+    const R = detect(ents, data(ents).an, d);
+    if (R.err) say(R.err);
+    if (q || !R.err) patchCur({ ents, d, R: R.err ? null : R });
+  },
+  cw: () => inSheet() ? sheet.turn(1) : draft.turn('cw'), ccw: () => inSheet() ? sheet.turn(3) : draft.turn('ccw'), mx: () => draft.turn('mx'), my: () => draft.turn('my'),
+  del: () => inSheet() ? sheet.remove() : draft.remove(),
+  dup: () => {
+    if (!inSheet()) { draft.paste(draft.chosen()); return; }
+    const add = []; const old = S;
+    for (const i of S.items.filter(q => sheet.sel.has(q.id))) { const { out, ...n } = sheet.place(i.did, i.r); add.push(n); S = { ...S, items: [...S.items, n] }; }
+    const items = S.items; S = old; if (add.length) { sheet.sel = new Set(add.map(i => i.id)); commit({ items }); }
+  },
+  type: id => draft.apply(e => e.k === 'm' ? e : { ...e, t: id }),
+  siteReload: () => loadSiteData(true),
+  siteOpen: id => siteOpenDie(id, false).catch(e => say(e.message)),
+  sitePlace: id => siteOpenDie(id, true).catch(e => say(e.message)),
+  siteSave: () => siteSave().catch(e => say('Сохранение на сайт не удалось: ' + e.message))
+};
+function addDesign(d) { draft.sel.clear(); commit({ designs: [...S.designs, d], cur: d.id }); refit(); }
+
+document.addEventListener('click', e => {
+  const m = e.target.closest('.tabs [data-mode]'); if (m) { setMode(m.dataset.mode); return; }
+  const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act](b.dataset.id);
+});
+document.addEventListener('change', e => onChange(e.target));
+$('T').addEventListener('input', e => { stop(); setT(e.target.value / 100); });
+$('O').addEventListener('input', e => { view.open = +e.target.value; $('oO').textContent = view.open + '°'; show3(); });
+$('lines').addEventListener('change', e => { view.lines = e.target.checked; show3(); });
+
+document.addEventListener('keydown', e => {
+  const t = e.target, typing = /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) && !/^(range|checkbox|file)$/.test(t.type);
+  if (typing) {
+    if (t.id === 'exact' && e.key === 'Enter') { if (draft.exact(t.value)) { t.value = ''; t.defaultValue = ''; } e.preventDefault(); }
+    else if (t.id === 'exact' && e.key === 'Escape') { t.value = ''; $('cad').focus(); draft.esc(); render(); }
+    else if (e.key === 'Enter' && t.tagName === 'INPUT') t.blur();
+    return;
+  }
+  const ctrl = e.ctrlKey || e.metaKey, c = e.code, V = inSheet() ? sheet : draft; let done = true;
+  if (ctrl && c === 'KeyZ') e.shiftKey ? ACT.redo() : ACT.undo();
+  else if (ctrl && c === 'KeyY') ACT.redo();
+  else if (ctrl && c === 'KeyS') ACT.save();
+  else if (mode === '3d') done = false;
+  else if (ctrl && c === 'KeyD') ACT.dup();
+  else if (ctrl && c === 'KeyA') V.select((inSheet() ? S.items : cur().ents).map(i => i.id));
+  else if (ctrl && c === 'KeyC' && !inSheet()) { clip = draft.chosen(); if (clip.length) say(`Скопировано: ${clip.length}`); }
+  else if (ctrl && c === 'KeyV') inSheet() ? ACT.dup() : draft.paste(clip);
+  else if (ctrl) done = false;
+  else if (c === 'Delete' || c === 'Backspace') ACT.del();
+  else if (c === 'Escape') { inSheet() ? sheet.select([]) : draft.esc(); render(); }
+  else if (c === 'KeyR') e.shiftKey ? ACT.ccw() : ACT.cw();
+  else if (c === 'Space' && t.tagName !== 'BUTTON') V.v.space = true;
+  else if (c.startsWith('Arrow') && t.type !== 'range') { const k = e.shiftKey ? 10 : 1; V.nudge({ ArrowLeft: -k, ArrowRight: k }[c] || 0, { ArrowUp: -k, ArrowDown: k }[c] || 0); }
+  else if (!inSheet() && /^[0-9-]$/.test(e.key) && $('exact')) { $('exact').focus(); done = false; }
+  else { const q = !inSheet() && !e.altKey && TOOLS.find(x => 'Key' + x[2] === c); if (q) ACT.tool(q[0]); else done = false; }
+  if (done) e.preventDefault();
+});
+document.addEventListener('keyup', e => { if (e.code === 'Space') draft.v.space = sheet.v.space = false; });
+
+async function importEps(f) {
+  try {
+    const r = parseEps(await f.text());
+    const q = prepare(r.ents, data(r.ents).an), ents = q ? q.ents : r.ents, d = q?.d || cur().d;
+    const R = detect(ents, data(ents).an, d);
+    addDesign({ id: uid(), name: f.name.replace(/\.\w+$/, '').slice(0, 60), ents, d, P: null, R: R.err ? null : R }); setMode('draft');
+    say(r.note || R.err || `Размер по биговкам: ${fmt(R.L)} × ${fmt(R.W)} × ${fmt(R.H)} мм. Новый можно задать слева.`);
+  } catch (e) { say(e.message); }
+}
+async function openProject(f) {
+  try {
+    const j = JSON.parse(await f.text()), N = Number.isFinite, size = { l: 4, c: 8, m: 2 };
+    if (j.app !== 'cartonlab' || !Array.isArray(j.designs) || !j.designs.length) throw 0;
+    const designs = j.designs.map(d => ({ id: String(d.id), name: String(d.name).slice(0, 60), d: clamp(+d.d || 3, 0.2, 12), edited: !!d.edited, R: cleanR(d.R), P: d.P && STYLES[d.P.style] ? { ...DEFAULTS, ...Object.fromEntries(Object.entries(d.P).filter(([k, v]) => FIELDS[k] && N(v))), style: d.P.style } : null,
+      ents: d.ents.filter(e => size[e.k] === e.p?.length && e.p.every(N) && ['cut', 'crease', 'guide'].includes(e.t)).map(e => ({ ...e, id: uid() })) }));
+    const ids = new Set(designs.map(d => d.id)), q = j.sheet || {}, z = (v, d, a, b) => N(v) ? clamp(v, a, b) : d;
+    draft.sel.clear(); sheet.sel.clear();
+    commit({ designs, cur: ids.has(j.cur) ? j.cur : designs[0].id, sheet: { w: z(q.w, 1600, 50, 10000), h: z(q.h, 1200, 50, 10000), m: z(q.m, 10, 0, 200), gap: z(q.gap, 5, 0, 200) },
+      items: (j.items || []).filter(i => ids.has(i.did) && N(i.x) && N(i.y) && [0, 1, 2, 3].includes(i.r)).map(i => ({ id: uid(), did: i.did, x: i.x, y: i.y, r: i.r })) });
+    refit(); sheet.v.fit({ x: 0, y: 0, ...S.sheet }); say('Проект открыт');
+  } catch { say('Это не файл проекта CartonLab или он повреждён'); }
+}
+for (const [id, fn] of [['eps', importEps], ['open', openProject]]) $(id).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) fn(f); });
+
+// ── Сайт внутри CAD: штанцы, листы картона, цены и сохранение ──
+// Всё перечисленное живёт прямо в редакторе (панель «Сайт» слева и цена
+// в панели справа): сохранённые штанцы сайта открываются чертежом и
+// кладутся на лист, лист картона выбирается из базы сайта с ценой,
+// текущий чертёж сохраняется обратно в базу. Данные — теми же API
+// админки (same-origin, кука сессии); вне админки панель покажет ошибку,
+// сам CAD при этом работает как раньше.
+const site = { dies: [], formats: [], products: [], loaded: false, loading: false, error: '', query: '', prodQuery: '', fefco: '', work: '', productIds: new Set(), formatId: '' };
+const siteParams = new URLSearchParams(location.search);
+
+async function siteFetch(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', ...opts });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((body && body.error) || `Сайт ответил ${r.status}`);
+  return body || {};
+}
+function siteFormat() { return site.formats.find(f => f.id === site.formatId) || null; }
+function siteWorkOf(design = cur()) {
+  const w = design?.siteWork;
+  if (Number.isFinite(w) && w > 0) return w;
+  const n = parseFloat(String(site.work).replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function siteApplyFormat(id) {
+  site.formatId = id;
+  const f = siteFormat();
+  if (!f) return;
+  commit({ sheet: { ...S.sheet, w: f.w, h: f.l } });
+  sheet.v.fit({ x: 0, y: 0, ...S.sheet });
+}
+// Путь чертежа базы (M/L/C/Z) → сущности CAD — так же, как parseEps при
+// прямом импорте EPS: кривые остаются кривыми Безье, команды Z замыкают
+// подпуть, отдельные подпути НЕ соединяются отрезком между собой.
+function drawingToEnts(drawing, scale = 1) {
+  const ents = [];
+  (drawing.lines || []).forEach((line, li) => {
+    const role = drawing.styles?.[line.s]?.role || 'skip';
+    if (role === 'skip') return;
+    const t = role === 'crease' ? 'crease' : 'cut';
+    let cur = null, start = null, seq = 0;
+    const seg = (k, q) => { if (k === 'c' || Math.hypot(q[2] - q[0], q[3] - q[1]) > 1e-4) ents.push({ id: uid(), k, t, p: q.map(v => v * scale) }); };
+    for (const m of String(line.d).matchAll(/([MLCZ])([^MLCZ]*)/g)) {
+      const cmd = m[1], n = m[2].trim() ? m[2].trim().split(/\s+/).map(Number) : [];
+      if (cmd === 'M') { cur = start = [n[0], n[1]]; }
+      else if (cmd === 'L' && cur && n.length >= 2) { seg('l', [...cur, n[0], n[1]]); cur = [n[0], n[1]]; }
+      else if (cmd === 'C' && cur && n.length >= 6) { seg('c', [...cur, ...n.slice(0, 6)]); cur = [n[4], n[5]]; }
+      else if (cmd === 'Z' && cur && start) { seg('l', [...cur, ...start]); cur = start; }
+      seq++;
+    }
+  });
+  if (!ents.length) return ents;
+  if (Array.isArray(drawing.creaseMeta) && drawing.creaseMeta.length) {
+    const segKey = (x1, y1, x2, y2) => {
+      const a = [rnd(x1), rnd(y1)], b = [rnd(x2), rnd(y2)];
+      const [p, q] = (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) ? [a, b] : [b, a];
+      return p.join(',') + '|' + q.join(',');
+    };
+    const byKey = new Map(drawing.creaseMeta.map(m => [segKey(m.x1 * scale, m.y1 * scale, m.x2 * scale, m.y2 * scale), m]));
+    for (const e of ents) {
+      if (e.t !== 'crease' || e.k !== 'l') continue;
+      const m = byKey.get(segKey(e.p[0], e.p[1], e.p[2], e.p[3]));
+      if (!m) continue;
+      if (typeof m.angle === 'number') e.angle = m.angle;
+      if (typeof m.stage === 'number') e.stage = m.stage;
+      if (typeof m.lid === 'boolean') e.lid = m.lid;
+    }
+  }
+  const b = solidBox(ents);
+  return (!b.empty && (b.x || b.y)) ? ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [x - b.x, y - b.y]) })) : ents;
+}
+// Как importEps при прямом импорте файла: prepare() ставит дно и углы
+// сгибов, detect() определяет размеры L×W×H по биговкам.
+function sitePrepareEnts(ents) {
+  const q = prepare(ents, data(ents).an), fin = q ? q.ents : ents, d = q?.d || 3;
+  const R = detect(fin, data(fin).an, d);
+  return { ents: fin, d, R: R.err ? null : R };
+}
+// Сущности CAD → чертёж базы сайта (guide и метки не переносятся).
+function entsToDrawing(ents) {
+  const styles = [], idx = {}, lines = [], creaseMeta = [];
+  const roleStyle = {
+    cut: { color: '#e23b3b', spot: '', width: 0.25, dash: [], fill: false, role: 'cut' },
+    crease: { color: '#2674d9', spot: '', width: 0.25, dash: [3, 1.8], fill: false, role: 'crease' },
+  };
+  for (const e of ents) {
+    if (e.k === 'm' || e.t === 'guide') continue;
+    const role = e.t === 'cut' ? 'cut' : e.t === 'crease' ? 'crease' : null;
+    if (!role) continue;
+    const q = e.p;
+    if (e.k !== 'c' && Math.hypot(q[2] - q[0], q[3] - q[1]) < 1e-9) continue;
+    let si = idx[role];
+    if (si === undefined) { si = styles.length; idx[role] = si; styles.push({ ...roleStyle[role] }); }
+    // Формат базы: без пробела перед L/C, иначе серверный parseDieDrawing
+    // отклоняет чертёж целиком.
+    lines.push({ s: si, d: e.k === 'c' ? `M${rnd(q[0])} ${rnd(q[1])}C${q.slice(2, 8).map(rnd).join(' ')}` : `M${rnd(q[0])} ${rnd(q[1])}L${rnd(q[2])} ${rnd(q[3])}` });
+    // Ручные угол/очередь/крышку биговки храним рядом с чертежом,
+    // иначе сохранение на сайт их теряло.
+    if (role === 'crease' && e.k === 'l' && (typeof e.angle === 'number' || typeof e.stage === 'number' || typeof e.lid === 'boolean')) {
+      creaseMeta.push({
+        x1: rnd(q[0]), y1: rnd(q[1]), x2: rnd(q[2]), y2: rnd(q[3]),
+        ...(typeof e.angle === 'number' ? { angle: e.angle } : {}),
+        ...(typeof e.stage === 'number' ? { stage: e.stage } : {}),
+        ...(typeof e.lid === 'boolean' ? { lid: e.lid } : {})
+      });
+    }
+  }
+  return { version: 1, styles, lines, ...(creaseMeta.length ? { creaseMeta } : {}) };
+}
+async function loadSiteData(force) {
+  if (site.loading) return;
+  site.loading = true;
+  try {
+    const [diesBody, calcBody] = await Promise.all([siteFetch('/api/admin/eps-dies'), siteFetch('/api/admin/carton-calc')]);
+    site.dies = diesBody.dies || [];
+    site.formats = calcBody.database?.formats || [];
+    if (!site.formats.some(f => f.id === site.formatId)) site.formatId = site.formats[0]?.id || '';
+    try { const pb = await siteFetch('/api/admin/products?limit=5000'); site.products = pb.products || []; } catch { site.products = []; }
+    site.loaded = true; site.error = '';
+    const productId = siteParams.get('product');
+    if (productId && !force) {
+      const own = site.dies.find(d => (d.summary?.productIds || []).includes(productId));
+      if (own) await siteOpenDie(own.id, true);
+    }
+    const dieId = siteParams.get('die');
+    if (dieId && !force) await siteOpenDie(dieId, siteParams.get('mode') === 'sheet').catch(e => say(e.message));
+  } catch (e) {
+    site.error = 'Не удалось загрузить базу сайта: ' + (e.message || 'ошибка') + '. Откройте CAD из админки под своей учётной записью.';
+  } finally { site.loading = false; render(); }
+}
+async function siteOpenDie(id, toSheet) {
+  if (!site.loaded) await loadSiteData();
+  const body = await siteFetch(`/api/admin/eps-dies/${id}`);
+  const die = body.die;
+  const rawEnts = drawingToEnts(die.drawing, Number(die.scale) || 1);
+  if (!rawEnts.length) throw new Error('У этого штанца нет линий реза и биговки');
+  const prep = sitePrepareEnts(rawEnts), ents = prep.ents;
+  let design = S.designs.find(d => d.siteDieId === die.id);
+  if (!design) {
+    design = { id: uid(), name: die.name.slice(0, 60), ents, d: prep.d, P: null, R: prep.R, siteDieId: die.id, siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' };
+    addDesign(design);
+  } else { S = { ...S, cur: design.id, designs: S.designs.map(d => d.id === design.id ? { ...d, ents, d: prep.d, R: prep.R, name: die.name.slice(0, 60), siteWork: die.summary?.work || 0, siteFefco: die.summary?.fefco || '' } : d) }; refit(); }
+  const savedOpen = Number(die.drawing?.viewOpen);
+  if (Number.isFinite(savedOpen)) {
+    view.open = clamp(savedOpen, 0, 120);
+    const slider = $('O'), out = $('oO');
+    if (slider) slider.value = String(view.open);
+    if (out) out.textContent = view.open + '°';
+  }
+  site.fefco = die.summary?.fefco || '';
+  site.work = die.summary?.work ? String(die.summary.work) : '';
+  site.productIds = new Set(die.summary?.productIds || []);
+  if (toSheet) {
+    if (data(design.ents).box.empty) throw new Error('У штанца пустой контур — на лист класть нечего');
+    const { out, ...item } = sheet.place(design.id);
+    sheet.sel = new Set([item.id]);
+    commit({ items: [...S.items, item] });
+    setMode('sheet');
+    if (out) say('Свободного места по габаритам нет — заготовка положена рядом с листом');
+  } else { setMode('draft'); refit(); }
+  say(`Штанц с сайта: ${die.name}`);
+}
+// После сохранения на сайте: товары есть — пишем реестр FEFCO (PUT сам
+// выгружает штанцформы в калькулятор), товаров нет — штанцформу в калькулятор.
+async function siteSyncAssignment(die) {
+  const fefco = die.summary?.fefco || '', ids = die.summary?.productIds || [];
+  const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (ids.length) {
+    const { registry } = await siteFetch('/api/admin/box-die-registry');
+    const entries = (registry.entries || []).map(e => ({ ...e }));
+    for (const pid of ids) {
+      const p = site.products.find(x => x.id === pid);
+      const ix = entries.findIndex(e => e.target === 'product' && e.targetId === pid);
+      const ex = ix >= 0 ? entries[ix] : null;
+      const marker = `Развёртка: ${die.name}`;
+      const note = !ex?.note ? marker : ex.note.includes(marker) ? ex.note : `${ex.note} · ${marker}`.slice(0, 200);
+      const entry = { id: ex?.id || uid(), target: 'product', targetId: pid, title: p?.name || ex?.title || die.name, lengthMm: ex?.lengthMm || 0, widthMm: ex?.widthMm || 0, heightMm: ex?.heightMm || 0, fefco: fefco || ex?.fefco || '', dieA: Math.round(die.w), dieB: Math.round(die.h), note };
+      if (ix >= 0) entries[ix] = entry; else entries.push(entry);
+    }
+    await siteFetch('/api/admin/box-die-registry', json('PUT', { registry: { version: 1, entries } }));
+    try {
+      const calc = await siteFetch('/api/admin/carton-calc');
+      const db = calc.database, kept = (db.dies || []).filter(d => d.id !== `cad-${die.id}`);
+      if (kept.length !== (db.dies || []).length) await siteFetch('/api/admin/carton-calc', json('PUT', { database: { ...db, dies: kept } }));
+    } catch { /* дублирование в калькуляторе не критично */ }
+    return;
+  }
+  try {
+    const { registry } = await siteFetch('/api/admin/box-die-registry');
+    const marker = `Развёртка: ${die.name}`;
+    const kept = (registry.entries || []).filter(e => !(e.target === 'product' && String(e.note || '').includes(marker)));
+    if (kept.length !== (registry.entries || []).length) await siteFetch('/api/admin/box-die-registry', json('PUT', { registry: { ...registry, entries: kept } }));
+  } catch { /* реестр догонит следующее сохранение */ }
+  const calc = await siteFetch('/api/admin/carton-calc');
+  const db = calc.database || { dies: [], formats: [] };
+  const cartonDie = { id: `cad-${die.id}`, name: (fefco ? `FEFCO ${fefco} · ` : '') + die.name, a: Math.round(die.w), b: Math.round(die.h), note: [`Развёртка ${Math.round(die.w)}×${Math.round(die.h)} мм`, fefco ? `FEFCO ${fefco}` : '', `eps:${die.id}`].filter(Boolean).join(' · ').slice(0, 240), ...(fefco ? { fefco } : {}), epsDieId: die.id };
+  const dies = [...(db.dies || []).filter(d => d.id !== cartonDie.id), cartonDie];
+  await siteFetch('/api/admin/carton-calc', json('PUT', { database: { ...db, dies } }));
+}
+async function siteSave() {
+  const c = cur();
+  if (!c) return;
+  const drawing = entsToDrawing(c.ents);
+  drawing.viewOpen = clamp(view.open, 0, 120);
+  if (!drawing.lines.some(l => drawing.styles[l.s].role === 'cut')) { say('В чертеже нет линий реза — сохранять на сайт нечего'); return; }
+  const fefco = String(site.fefco || c.siteFefco || '').trim().slice(0, 24);
+  const work = parseFloat(String(site.work).replace(',', '.')) || 0;
+  const body = { name: c.name, fileName: (c.name || 'cad').replace(/[\\/:*?"<>|]+/g, '_') + '.cad', scale: 1, drawing, productIds: [...site.productIds], work, fefco };
+  const id = c.siteDieId || null;
+  const resp = await siteFetch(id ? `/api/admin/eps-dies/${id}` : '/api/admin/eps-dies', { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const die = resp.die;
+  patchCur({ siteDieId: die.id, siteWork: work, siteFefco: fefco });
+  try { await siteSyncAssignment(die); }
+  catch (e) { say(`Штанц сохранён, но до реестра и калькулятора не доведён: ${e.message}`); await loadSiteData(true); return; }
+  await loadSiteData(true);
+  say(`Сохранено на сайт: ${die.name}, ${fmt(die.w)}×${fmt(die.h)} мм`);
+}
+function siteSectionHtml() {
+  let h = `<section><h2>Сайт СибГофроТорг</h2>`;
+  if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
+  if (!site.loaded) return h + `<p>Загружаю штанцы и листы с сайта…</p></section>`;
+  h += `<details data-d="siteDies"><summary>Штанцы с сайта (${site.dies.length})</summary><div class="siteblock">`;
+  const q = site.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = site.dies.filter(d => {
+    const text = `${d.name} ${d.summary?.fefco || ''} ${d.w}×${d.h} ${(d.summary?.productIds || []).map(pid => site.products.find(p => p.id === pid)?.name || '').join(' ')}`.toLowerCase();
+    return q.every(w => text.includes(w));
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru', { numeric: true }));
+  h += `<label class="f">Найти штанц с сайта<input type="text" data-key="siteQuery" value="${esc(site.query)}" placeholder="название, FEFCO, размер"></label><div class="sitedies" style="margin-top:8px">`;
+  h += found.map(d => {
+    const prodNames = (d.summary?.productIds || []).map(pid => site.products.find(p => p.id === pid)?.name).filter(Boolean);
+    const meta = [
+      d.fileName ? `файл: ${d.fileName}` : '',
+      prodNames.length ? `товаров: ${prodNames.length}${prodNames.length <= 3 ? ' (' + prodNames.join(', ') + ')' : ''}` : '',
+      d.summary?.work ? `работа: ${fmt(d.summary.work)} ₽` : ''
+    ].filter(Boolean).join(' · ');
+    return `<details class="sitedie" data-d="sitedie:${esc(d.id)}"><summary><span class="sitedie__name">${esc(d.name)}</span><small>${fmt(d.w)} × ${fmt(d.h)} мм${d.summary?.fefco ? ` · FEFCO ${esc(d.summary.fefco)}` : ''}${prodNames.length ? ` · товаров: ${prodNames.length}` : ''}</small></summary><div class="sitedie__body"><div class="row">${act('siteOpen', 'Открыть', '', `data-id="${esc(d.id)}"`)}${act('sitePlace', 'На лист', '', `data-id="${esc(d.id)}"`)}</div>${meta ? `<p class="sitedie__meta">${esc(meta)}</p>` : ''}</div></details>`;
+  }).join('');
+  h += `</div>`;
+  if (!found.length) h += `<p>Штанцев не найдено — сохрани текущий чертёж на сайт кнопкой ниже.</p>`;
+  h += `</div></details>`;
+  const f = siteFormat();
+  h += `<details data-d="siteSheets"><summary>Картон и листы (${site.formats.length})${f ? ' — ' + esc(f.name) : ''}</summary><div class="siteblock">`;
+  h += `<label class="f" style="margin-top:10px">Лист картона<select data-key="siteFormat">`;
+  h += site.formats.map(x => `<option value="${x.id}" ${x.id === site.formatId ? 'selected' : ''}>${esc(x.name)}${x.boardName ? ' · ' + esc(x.boardName) : ''} — ${fmt(x.w)}×${fmt(x.l)}${x.price ? ', ' + fmt(x.price) + ' ₽' : ', цена не задана'}</option>`).join('') || '<option value="">Листов в базе нет</option>';
+  h += `</select></label>`;
+  if (f && f.price > 0 && f.w > 0 && f.l > 0) h += `<p>${fmt(f.price / ((f.w * f.l) / 1e6))} ₽/м²</p>`;
+  h += `</div></details>`;
+  h += `<div class="grid" style="margin-top:10px"><label class="f">FEFCO для сохранения<input type="text" data-key="siteFefco" maxlength="24" value="${esc(site.fefco || cur()?.siteFefco || cur()?.P?.style || '')}" placeholder="0427"></label>${field('Работа за коробку, ₽', 'siteWork', site.work)}</div>`;
+  if (site.products.length) {
+    h += `<details data-d="siteProducts"><summary>Товары для развёртки${site.productIds.size ? ` (${site.productIds.size} выбрано)` : ''}</summary><div class="siteblock">`;
+    const pq = site.prodQuery.toLowerCase();
+    const prods = site.products.filter(p => !pq || p.name.toLowerCase().includes(pq)).slice(0, 8);
+    h += `<label class="f" style="margin-top:10px">Товары для этой развёртки<input type="text" data-key="siteProdQuery" value="${esc(site.prodQuery)}" placeholder="найти товар"></label><div class="siteprods">`;
+    h += prods.map(p => `<label><input type="checkbox" data-site-prod="${p.id}" ${site.productIds.has(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('') || '<p>Товары не найдены</p>';
+    h += `</div></div></details>`;
+  }
+  h += `<div class="row">${act('siteSave', 'Сохранить на сайт')}</div><p>Текущий чертёж уйдёт в базу штанцев; с товарами — ещё и в реестр FEFCO и калькулятор картона.</p></section>`;
+  return h;
+}
+function sitePriceHtml() {
+  let h = `<section><h2>Цена с сайта</h2>`;
+  if (site.error) return h + `<p class="warn">${esc(site.error)}</p></section>`;
+  if (!site.loaded) return h + `<p>Загружаю листы с сайта…</p></section>`;
+  const f = siteFormat();
+  if (!f) return h + `<p>Выбери лист картона в панели «Сайт» слева.</p></section>`;
+  const c = cur(), b = c ? data(c.ents).box : null;
+  let capacity = 0;
+  try { if (b && !b.empty) capacity = pack(b.w, b.h, S.sheet).length; } catch { capacity = 0; }
+  h += kv('Лист', `${esc(f.name)}${f.boardName ? ' · ' + esc(f.boardName) : ''}`);
+  h += kv('Цена листа', f.price > 0 ? fmt(f.price) + ' ₽' : 'не задана');
+  if (S.items.length) h += kv('Размещено заготовок', S.items.length);
+  if (capacity) h += kv('Помещается на лист', capacity + ' шт.');
+  if (f.price > 0 && capacity) {
+    const material = f.price / capacity, work = siteWorkOf(c);
+    h += kv('Картон за заготовку', fmt(material) + ' ₽') + kv('Работа', fmt(work) + ' ₽') + kv('Итого за коробку', fmt(material + work) + ' ₽');
+  } else if (f.price > 0 && !capacity) h += `<p>Заготовка не помещается на выбранный лист по габаритам.</p>`;
+  else h += `<p>Укажи цену листа в базе сайта — здесь появится цена коробки.</p>`;
+  return h + `</section>`;
+}
+document.addEventListener('change', e => {
+  const p = e.target.closest?.('[data-site-prod]');
+  if (!p) return;
+  if (p.checked) site.productIds.add(p.dataset.siteProd); else site.productIds.delete(p.dataset.siteProd);
+});
+if (siteParams.get('mode') === 'sheet') mode = 'sheet';
+loadSiteData();
+
+// ── Мост с сайтом СибГофроТорг (добавлен при интеграции, логику CAD не меняет) ──
+// Родительская страница админки встраивает CAD в iframe того же origin и шлёт:
+//   {type:'carton-cad:get-design', requestId, designId?} — текущий чертёж ей;
+//   {type:'carton-cad:load-design', design}               — открыть её чертёж.
+// Ответ: {type:'carton-cad:design', requestId, design, designs, sheet}.
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
+  const reply = payload => e.source?.postMessage(payload, location.origin);
+  if (e.data.type === 'carton-cad:get-design') {
+    const d = S.designs.find(x => x.id === e.data.designId) || cur();
+    const replyDesign = d ? { id: d.id, name: d.name, d: d.d, P: d.P || null, R: d.R || null, edited: !!d.edited, ents: d.ents } : null;
+    reply({ type: 'carton-cad:design', requestId: e.data.requestId ?? null, design: replyDesign,
+      designs: S.designs.map(x => { const b = data(x.ents).box; return { id: x.id, name: x.name, w: b.w, h: b.h }; }),
+      sheet: S.sheet, mode });
+    return;
+  }
+  if (e.data.type === 'carton-cad:load-design') {
+    const src = e.data.design;
+    const size = { l: 4, c: 8, m: 2 };
+    if (!src || !Array.isArray(src.ents)) { say('Некорректный чертёж для CAD'); return; }
+    const ents = src.ents.filter(en => size[en.k] === en.p?.length && en.p.every(Number.isFinite) && ['cut', 'crease', 'guide'].includes(en.t))
+      .map(en => ({ ...en, id: uid() }));
+    if (!ents.length) { say('В чертеже нет линий для CAD'); return; }
+    draft.sel.clear();
+    addDesign({ id: uid(), name: String(src.name || 'Штанц из базы').slice(0, 60), d: clamp(+src.d || 3, 0.2, 12),
+      edited: !!src.edited, P: null, R: null, ents });
+    setMode('draft');
+    say('Штанц загружен в CAD');
+  }
+});
+
+render();
+requestAnimationFrame(() => requestAnimationFrame(() => show3(true)));
+
+======================================================================
+FILE: public/carton-cad/src/canvasview.js
+======================================================================
+// Общая основа 2D-полей: масштаб, сдвиг, сетка, линейки, жесты
+import { clamp, rnd } from './geom.js';
+
+const RUL = 22;
+
+export class CanvasView {
+  constructor(cv, h) {
+    this.cv = cv; this.h = h; this.s = 0.5; this.ox = 40; this.oy = 40; this.w = 0; this.hg = 0; this.space = false;
+    this.ctx = cv.getContext('2d');
+    new ResizeObserver(() => {
+      const r = cv.getBoundingClientRect(); if (!r.width) return;
+      const first = !this.w; this.w = r.width; this.hg = r.height;
+      this.k = Math.min(2, devicePixelRatio || 1); cv.width = r.width * this.k; cv.height = r.height * this.k;
+      if (first || this.pending) this.fit(this.pending || h.box());
+      this.redraw();
+    }).observe(cv);
+    this.input();
+  }
+  world(e) {
+    const r = this.cv.getBoundingClientRect();
+    return [(e.clientX - r.left - this.ox) / this.s, (e.clientY - r.top - this.oy) / this.s];
+  }
+  px(x, y) { return [x * this.s + this.ox, y * this.s + this.oy]; }
+  fit(b) {
+    if (!this.w || !this.cv.getBoundingClientRect().width) { this.pending = b; return; }
+    this.pending = null;
+    const w = Math.max(b.w, 50), h = Math.max(b.h, 50);
+    this.s = clamp(Math.min((this.w - RUL - 60) / w, (this.hg - RUL - 70) / h), 0.02, 60);
+    this.ox = (this.w + RUL - w * this.s) / 2 - b.x * this.s;
+    this.oy = (this.hg + RUL - h * this.s) / 2 - b.y * this.s;
+    this.redraw();
+  }
+  zoomAt(x, y, k) {
+    const s = clamp(this.s * k, 0.02, 60); k = s / this.s;
+    this.ox = x - (x - this.ox) * k; this.oy = y - (y - this.oy) * k; this.s = s; this.redraw();
+  }
+  input() {
+    const cv = this.cv, P = new Map();
+    let mode = null, moved = 0, btn = 0;
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    cv.addEventListener('wheel', e => {
+      e.preventDefault();
+      const r = cv.getBoundingClientRect(); this.zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0014));
+    }, { passive: false });
+    cv.addEventListener('pointerdown', e => {
+      cv.focus({ preventScroll: true }); cv.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; btn = e.button;
+      if (P.size === 2) { if (mode === 'tool') this.h.cancel(); mode = 'pinch'; return; }
+      if (e.button || this.space) { mode = 'pan'; return; }
+      mode = 'tool'; this.h.down(this.world(e), e);
+    });
+    cv.addEventListener('pointermove', e => {
+      const o = P.get(e.pointerId);
+      if (o && mode === 'pan') {
+        const dx = e.clientX - o[0], dy = e.clientY - o[1]; moved += Math.abs(dx) + Math.abs(dy);
+        this.ox += dx; this.oy += dy; this.redraw();
+      } else if (o && mode === 'pinch' && P.size === 2) {
+        const q = [...P.entries()].find(([k]) => k !== e.pointerId)[1], r = cv.getBoundingClientRect();
+        const a = Math.hypot(o[0] - q[0], o[1] - q[1]), b = Math.hypot(e.clientX - q[0], e.clientY - q[1]);
+        this.ox += (e.clientX - o[0]) / 2; this.oy += (e.clientY - o[1]) / 2;
+        this.zoomAt((e.clientX + q[0]) / 2 - r.left, (e.clientY + q[1]) / 2 - r.top, b / Math.max(1, a));
+      } else if (!mode || mode === 'tool') this.h.move(this.world(e), e);
+      if (o) P.set(e.pointerId, [e.clientX, e.clientY]);
+    });
+    const end = (e, ok) => {
+      if (!P.delete(e.pointerId)) return;
+      if (mode === 'tool') ok ? this.h.up(this.world(e), e) : this.h.cancel();
+      else if (mode === 'pan' && btn === 2 && moved < 5) this.h.alt?.();
+      if (!P.size) mode = null;
+    };
+    cv.addEventListener('pointerup', e => end(e, true));
+    cv.addEventListener('pointercancel', e => end(e, false));
+    cv.addEventListener('dblclick', e => this.h.dbl?.(this.world(e), e));
+  }
+  redraw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.paint(); }); }
+  steps() {
+    const all = [1, 5, 10, 50, 100, 500, 1000, 5000], i = Math.max(0, all.findIndex(v => v * this.s >= 9));
+    return [all[i], all.find(v => v * this.s >= 55) || 5000];
+  }
+  lines(step, color) {
+    const c = this.ctx, x0 = Math.floor(-this.ox / this.s / step), x1 = Math.ceil((this.w - this.ox) / this.s / step);
+    const y0 = Math.floor(-this.oy / this.s / step), y1 = Math.ceil((this.hg - this.oy) / this.s / step);
+    c.beginPath(); c.strokeStyle = color; c.lineWidth = 1;
+    for (let i = x0; i <= x1; i++) { const x = Math.round(i * step * this.s + this.ox) + 0.5; c.moveTo(x, 0); c.lineTo(x, this.hg); }
+    for (let i = y0; i <= y1; i++) { const y = Math.round(i * step * this.s + this.oy) + 0.5; c.moveTo(0, y); c.lineTo(this.w, y); }
+    c.stroke();
+  }
+  paint() {
+    const c = this.ctx; if (!this.w) return;
+    c.setTransform(this.k, 0, 0, this.k, 0, 0); c.fillStyle = '#0f1115'; c.fillRect(0, 0, this.w, this.hg);
+    const [a, b] = this.steps(); this.lines(a, 'rgba(255,255,255,.035)'); this.lines(b, 'rgba(255,255,255,.07)');
+    c.save(); this.h.draw(c); c.restore();
+    // Линейки
+    c.fillStyle = '#171a1f'; c.fillRect(0, 0, this.w, RUL); c.fillRect(0, 0, RUL, this.hg);
+    c.strokeStyle = '#2f333a'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, RUL + 0.5); c.lineTo(this.w, RUL + 0.5); c.moveTo(RUL + 0.5, 0); c.lineTo(RUL + 0.5, this.hg);
+    c.fillStyle = '#9aa3b2'; c.font = '11px Arial'; c.textAlign = 'left'; c.textBaseline = 'middle';
+    for (let i = Math.floor((RUL - this.ox) / this.s / b); i * b * this.s + this.ox < this.w; i++) {
+      const x = i * b * this.s + this.ox; if (x < RUL) continue; c.moveTo(x, 12); c.lineTo(x, RUL); c.fillText(rnd(i * b), x + 3, 10);
+    }
+    for (let i = Math.floor((RUL - this.oy) / this.s / b); i * b * this.s + this.oy < this.hg; i++) {
+      const y = i * b * this.s + this.oy; if (y < RUL) continue; c.moveTo(12, y); c.lineTo(RUL, y);
+      c.save(); c.translate(10, y + 3); c.rotate(Math.PI / 2); c.fillText(rnd(i * b), 0, 0); c.restore();
+    }
+    c.stroke(); c.fillStyle = '#171a1f'; c.fillRect(0, 0, RUL, RUL);
+  }
+  label(x, y, text, color = '#dbe4ef') { // экранные координаты
+    const c = this.ctx; c.font = 'bold 12px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const w = c.measureText(text).width + 10;
+    c.fillStyle = 'rgba(15,17,21,.92)'; c.fillRect(x - w / 2, y - 9, w, 18); c.fillStyle = color; c.fillText(text, x, y);
+  }
+}
+
+======================================================================
+FILE: public/carton-cad/src/draft.js
+======================================================================
+// CAD-редактор заготовки
+import { CanvasView } from './canvasview.js';
+import { uid, flat, bez, bbox, solidBox, mapPts, segInt, entDist, subEnt, corner, arcCurves, arc3, rnd, fmt } from './geom.js';
+
+export const COL = { cut: '#ff5459', crease: '#5aa2ff', guide: '#7d8aa0' };
+export const HINTS = {
+  select: 'Клик — выбрать, рамка — несколько, Shift — добавить. Тяни линию или её вершину (Alt — оторвать вершину от соседей).',
+  line: 'Клик — точка, Shift — под 45°/90°, Esc или правый клик — закончить. Точный ввод: 100 · 100<45 · 50;20',
+  rect: 'Два противоположных угла. Точный ввод: ширина;высота',
+  circle: 'Центр, затем радиус. Точный ввод: радиус',
+  arc: 'Начало, конец, затем точка на дуге',
+  fillet: 'Кликни угол, где сходятся две линии. Радиус задаётся в панели',
+  trim: 'Кликни кусок линии между пересечениями — он удалится',
+  split: 'Кликни место, где разделить линию',
+  measure: 'Две точки — расстояние',
+  base: 'Кликни панель, которая останется на столе как дно в 3D'
+};
+
+export class Draft {
+  constructor(cv, api) {
+    this.api = api; this.tool = 'select'; this.type = 'cut'; this.sel = new Set(); this.pts = []; this.grid = 1; this.snapOn = true; this.radius = 10;
+    this.v = new CanvasView(cv, {
+      box: () => bbox(this.ents()), draw: c => this.draw(c), down: (w, e) => this.down(w, e), move: (w, e) => this.move(w, e),
+      up: (w, e) => this.up(w, e), cancel: () => { this.drag = this.tmp = null; this.v.redraw(); }, alt: () => this.esc()
+    });
+  }
+  ents() { return this.tmp || this.api.ents(); }
+  setTool(t) { this.tool = t; this.pts = []; this.meas = null; this.drag = this.tmp = null; this.v.cv.style.cursor = t === 'select' ? 'default' : 'crosshair'; this.v.redraw(); }
+  esc() {
+    if (this.drag) { this.drag = this.tmp = null; } else if (this.pts.length || this.meas) { this.pts = []; this.meas = null; }
+    else if (this.tool !== 'select') { this.setTool('select'); this.api.tool(); } else this.select([]);
+    this.v.redraw();
+  }
+  select(ids) { this.sel = new Set(ids); this.api.sel(); this.v.redraw(); }
+  chosen() { return this.api.ents().filter(e => this.sel.has(e.id)); }
+  clean() { const ids = new Set(this.api.ents().map(e => e.id)); for (const i of this.sel) if (!ids.has(i)) this.sel.delete(i); this.v.redraw(); }
+
+  snap(w, { skip, from, ev } = {}) {
+    const [x, y] = w, tol = 10 / this.v.s; let best = null;
+    if (this.snapOn) {
+      const near = [];
+      for (const e of this.api.ents()) if (!skip?.has(e.id) && e.k !== 'm') { const r = entDist(e, x, y); if (r.d < tol) near.push([e, r]); }
+      const add = (p, kind, pen) => { const d = Math.hypot(p[0] - x, p[1] - y); if (d < tol && (!best || d + pen * tol < best.q)) best = { p, kind, q: d + pen * tol }; };
+      for (const [e] of near) {
+        const p = e.p; add([p[0], p[1]], 'конец', 0); add(p.slice(-2), 'конец', 0);
+        add(e.k === 'c' ? bez(p, 0.5) : [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2], 'середина', 0.3);
+      }
+      for (let i = 0; i < Math.min(8, near.length); i++) for (let j = i + 1; j < Math.min(8, near.length); j++) for (const h of hits(near[i][0], near[j][0])) add(h.p, 'пересечение', 0.1);
+      if (this.pts[0]) add(this.pts[0], 'точка', 0);
+      if (!best) {
+        const n = near.filter(q => q[1].d < tol * 0.6).sort((a, b) => a[1].d - b[1].d)[0];
+        if (n) { const p = subEnt(n[0], 0, n[1].t || 1e-9).slice(-2); best = { p, kind: 'на линии' }; }
+        else best = { p: [Math.round(x / this.grid) * this.grid, Math.round(y / this.grid) * this.grid], kind: '' };
+      }
+    } else best = { p: [x, y], kind: '' };
+    let p = best.p;
+    if (from && ev?.shiftKey) {
+      const dx = p[0] - from[0], dy = p[1] - from[1], a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, l = dx * Math.cos(a) + dy * Math.sin(a);
+      p = [from[0] + l * Math.cos(a), from[1] + l * Math.sin(a)];
+    }
+    return { p: p.map(v => rnd(v, 4)), kind: best.kind };
+  }
+  pick(w, tol) {
+    let best = null;
+    for (const e of this.api.ents()) { const r = entDist(e, w[0], w[1]); if (r.d < tol / this.v.s && (!best || r.d < best.d)) best = { e, ...r }; }
+    return best;
+  }
+  verts(e) { const o = []; for (let i = 0; i < e.p.length; i += 2) o.push([e.p[i], e.p[i + 1], i / 2]); return o; }
+
+  down(w, ev) {
+    const tol = ev.pointerType === 'touch' ? 16 : 7, t = this.tool;
+    if (t === 'select') {
+      if (this.sel.size && this.sel.size <= 12) for (const e of this.chosen()) for (const [x, y, i] of this.verts(e)) {
+        if (e.k !== 'm' && Math.hypot(x - w[0], y - w[1]) * this.v.s < tol + 1) { this.drag = { m: 'v', id: e.id, i, from: [x, y], w, ctl: e.k === 'c' && (i === 1 || i === 2) }; return; }
+      }
+      const h = this.pick(w, tol);
+      if (!h) { this.drag = { m: 'box', w, to: w, add: ev.shiftKey }; return; }
+      if (ev.shiftKey) { const s = new Set(this.sel); s.has(h.e.id) ? s.delete(h.e.id) : s.add(h.e.id); this.select(s); if (!s.has(h.e.id)) return; }
+      else if (!this.sel.has(h.e.id)) this.select([h.e.id]);
+      let g = w, d = 12 / this.v.s; // захват за ближайшую вершину выбранного
+      for (const e of this.chosen()) for (const [x, y] of this.verts(e)) { const q = Math.hypot(x - w[0], y - w[1]); if (q < d) { d = q; g = [x, y]; } }
+      this.drag = { m: 'move', w, g }; return;
+    }
+    if (['line', 'rect', 'circle', 'arc', 'measure'].includes(t)) { this.point(this.snap(w, { from: this.pts.at(-1), ev }).p); return; }
+    if (t === 'base') {
+      const all = this.api.ents(), old = all.find(e => e.k === 'm' && e.role !== 'lid');
+      this.api.commit([...all.filter(e => e !== old), { id: uid(), k: 'm', t: 'guide', role: 'base', p: [...w] }]); return;
+    }
+    if (t === 'fillet') { this.fillet(w, tol + 5); return; }
+    const h = this.pick(w, tol + 2);
+    if (!h || h.e.k === 'm') { this.api.say('Здесь нет линии'); return; }
+    const cuts = [0];
+    if (t === 'trim') {
+      for (const o of this.api.ents()) if (o !== h.e && o.k !== 'm') for (const q of hits(h.e, o)) cuts.push(q.t);
+      cuts.push(1); cuts.sort((a, b) => a - b);
+      let a = 0, b = 1; for (const c of cuts) { if (c <= h.t) a = c; if (c > h.t) { b = c; break; } }
+      this.replace(h.e, [[0, a], [b, 1]]);
+    } else this.replace(h.e, [[0, h.t], [h.t, 1]]);
+  }
+  replace(e, spans) {
+    const parts = spans.filter(([a, b]) => b - a > 1e-4).map(([a, b]) => ({ ...e, id: uid(), p: subEnt(e, a, b) }));
+    this.api.commit(this.api.ents().flatMap(x => x === e ? parts : [x]));
+  }
+  add(list) { this.api.commit([...this.api.ents(), ...list.map(([k, p]) => ({ id: uid(), k, t: this.type, p: p.map(v => rnd(v, 4)) }))]); }
+  point(p) {
+    const a = this.pts, t = this.tool, l = a.at(-1);
+    if (l && Math.hypot(p[0] - l[0], p[1] - l[1]) < 0.01) return;
+    if (t === 'line') {
+      if (!l) this.pts = [p];
+      else { const closed = a.length > 1 && Math.hypot(p[0] - a[0][0], p[1] - a[0][1]) < 0.05; this.add([['l', [...l, ...p]]]); this.pts = closed ? [] : [...a, p]; }
+    } else if (t === 'rect') {
+      if (!l) this.pts = [p];
+      else if (Math.abs(p[0] - l[0]) > 0.01 && Math.abs(p[1] - l[1]) > 0.01) {
+        const [x, y] = l, [X, Y] = p; this.pts = [];
+        this.add([['l', [x, y, X, y]], ['l', [X, y, X, Y]], ['l', [X, Y, x, Y]], ['l', [x, Y, x, y]]]);
+      }
+    } else if (t === 'circle') {
+      if (!l) this.pts = [p]; else { this.pts = []; this.add(arcCurves(l[0], l[1], Math.hypot(p[0] - l[0], p[1] - l[1]), 0, Math.PI * 2).map(c => ['c', c])); }
+    } else if (t === 'arc') {
+      if (a.length < 2) this.pts = [...a, p];
+      else { const r = arc3(a[0], a[1], p); this.pts = []; this.add(r ? r.map(c => ['c', c]) : [['l', [...a[0], ...a[1]]]]); }
+    } else if (!l) { this.pts = [p]; this.meas = null; } else { this.meas = [l, p]; this.pts = []; }
+    this.v.redraw();
+  }
+  exact(text) { // 100 | 100<45 | 50;20
+    const n = text.trim().replace(/,/g, '.'), l = this.pts.at(-1);
+    if (!l) { const q = n.split(/[;\s]+/).map(Number); if (q.length === 2 && q.every(Number.isFinite)) { this.point(q); return true; } this.api.say('Сначала поставь точку или введи её координаты: X;Y'); return false; }
+    let p = null;
+    if (n.includes('<')) { const [r, a] = n.split('<').map(Number); p = [l[0] + r * Math.cos(a * Math.PI / 180), l[1] - r * Math.sin(a * Math.PI / 180)]; }
+    else {
+      const q = n.split(/[;\s]+/).map(Number);
+      if (q.length === 2) p = [l[0] + q[0], l[1] + q[1]];
+      else { const c = this.cur?.p || [l[0] + 1, l[1]], d = Math.hypot(c[0] - l[0], c[1] - l[1]); p = d ? [l[0] + (c[0] - l[0]) / d * q[0], l[1] + (c[1] - l[1]) / d * q[0]] : [l[0] + q[0], l[1]]; }
+    }
+    if (!n || !p.every(Number.isFinite)) { this.api.say('Формат: 100 · 100<45 · 50;20'); return false; }
+    this.point(p.map(v => rnd(v, 4))); return true;
+  }
+  fillet(w, tol) {
+    const all = this.api.ents(); let v = null, bd = tol * 1.5 / this.v.s;
+    for (const e of all) if (e.k === 'l') for (const [x, y] of this.verts(e)) { const d = Math.hypot(x - w[0], y - w[1]); if (d < bd) { bd = d; v = [x, y]; } }
+    const L = v ? all.filter(e => e.k === 'l' && this.verts(e).some(([x, y]) => Math.hypot(x - v[0], y - v[1]) < 0.1)) : [];
+    if (L.length !== 2) { this.api.say(v ? 'Скругление работает, где сходятся ровно две прямые' : 'Рядом нет угла'); return; }
+    const side = e => Math.hypot(e.p[0] - v[0], e.p[1] - v[1]) < 0.1 ? 0 : 2, far = e => side(e) ? [e.p[0], e.p[1]] : [e.p[2], e.p[3]];
+    const A = far(L[0]), B = far(L[1]), q = corner(A[0], A[1], v[0], v[1], B[0], B[1], this.radius);
+    if (!q) { this.api.say('Эти линии нельзя скруглить'); return; }
+    const fix = (e, x, y) => { const p = [...e.p], i = side(e); p[i] = x; p[i + 1] = y; return { ...e, p }; };
+    this.api.commit([...all.map(e => e === L[0] ? fix(e, q[0], q[1]) : e === L[1] ? fix(e, q[6], q[7]) : e), { id: uid(), k: 'c', t: L[0].t, p: q }]);
+  }
+
+  move(w, ev) {
+    const d = this.drag;
+    if (d) {
+      if (!d.on && Math.hypot(w[0] - d.w[0], w[1] - d.w[1]) * this.v.s < 3) return;
+      d.on = true;
+      if (d.m === 'box') d.to = w;
+      else if (d.m === 'move') {
+        const c = this.snap([d.g[0] + w[0] - d.w[0], d.g[1] + w[1] - d.w[1]], { skip: this.sel, from: d.g, ev }), dx = c.p[0] - d.g[0], dy = c.p[1] - d.g[1];
+        this.cur = c; d.delta = [dx, dy];
+        this.tmp = this.api.ents().map(e => this.sel.has(e.id) ? { ...e, p: mapPts(e.p, (x, y) => [x + dx, y + dy]) } : e);
+      } else {
+        const same = (x, y) => Math.hypot(x - d.from[0], y - d.from[1]) < 0.05, all = this.api.ents();
+        const hit = new Set(all.filter(e => e.k !== 'm' && (e.id === d.id || (!d.ctl && !ev.altKey && (same(e.p[0], e.p[1]) || same(...e.p.slice(-2)))))).map(e => e.id));
+        const c = this.snap(w, { skip: hit, from: d.from, ev }), dx = c.p[0] - d.from[0], dy = c.p[1] - d.from[1]; this.cur = c;
+        this.tmp = all.map(e => {
+          if (!hit.has(e.id)) return e;
+          const p = [...e.p], n = p.length, sh = i => { p[i] += dx; p[i + 1] += dy; };
+          if (d.ctl) sh(d.i * 2);
+          else { const s = same(e.p[0], e.p[1]), f = same(e.p[n - 2], e.p[n - 1]); if (s) { sh(0); if (n === 8) sh(2); } if (f) { sh(n - 2); if (n === 8) sh(4); } }
+          return { ...e, p };
+        });
+      }
+    } else this.cur = this.tool === 'select' ? null : this.snap(w, { from: this.pts.at(-1), ev });
+    const q = this.cur?.p || w; this.api.coord(`X ${fmt(q[0])}  Y ${fmt(q[1])}` + (this.cur?.kind ? ' · ' + this.cur.kind : ''));
+    this.v.redraw();
+  }
+  up() {
+    const d = this.drag, t = this.tmp; this.drag = this.tmp = null; if (!d) return;
+    if (d.m === 'box') {
+      const x0 = Math.min(d.w[0], d.to[0]), x1 = Math.max(d.w[0], d.to[0]), y0 = Math.min(d.w[1], d.to[1]), y1 = Math.max(d.w[1], d.to[1]), full = d.to[0] >= d.w[0];
+      const R = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ins = q => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
+      const ids = !d.on ? [] : this.api.ents().filter(e => { const f = flat(e); return full ? f.every(ins) : f.some(ins) || f.some((q, i) => i && R.some((r, j) => segInt(f[i - 1], q, r, R[(j + 1) % 4]))); }).map(e => e.id);
+      this.select(d.add ? [...this.sel, ...ids] : ids);
+    } else if (t) this.api.commit(t.map(e => ({ ...e, p: e.p.map(v => rnd(v, 4)) })));
+    this.cur = null; this.v.redraw();
+  }
+
+  apply(fn) { if (this.sel.size) this.api.commit(this.api.ents().map(e => this.sel.has(e.id) ? fn(e) : e)); }
+  nudge(dx, dy) { this.apply(e => ({ ...e, p: mapPts(e.p, (x, y) => [rnd(x + dx, 4), rnd(y + dy, 4)]) })); }
+  turn(kind) {
+    const b = bbox(this.chosen()); if (b.empty) return;
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    const f = { cw: (x, y) => [cx - (y - cy), cy + (x - cx)], ccw: (x, y) => [cx + (y - cy), cy - (x - cx)], mx: (x, y) => [2 * cx - x, y], my: (x, y) => [x, 2 * cy - y] }[kind];
+    this.apply(e => ({ ...e, p: mapPts(e.p, f).map(v => rnd(v, 4)) }));
+  }
+  remove() { if (this.sel.size) this.api.commit(this.api.ents().filter(e => !this.sel.has(e.id))); }
+  paste(list, off = 10) {
+    const n = list.map(e => ({ ...e, id: uid(), p: e.p.map(v => v + off) })); if (!n.length) return;
+    this.sel = new Set(n.map(e => e.id)); this.api.commit([...this.api.ents(), ...n]);
+  }
+
+  draw(c) {
+    const v = this.v, E = this.ents(), s = v.s;
+    const tr = () => { c.save(); c.translate(v.ox, v.oy); c.scale(s, s); };
+    if (!this.tmp) { tr(); c.fillStyle = 'rgba(214,170,110,.16)'; c.fill(this.api.shape(), 'evenodd'); c.restore(); }
+    const path = list => { c.beginPath(); for (const e of list) { const p = e.p; c.moveTo(...v.px(p[0], p[1])); e.k === 'c' ? c.bezierCurveTo(...v.px(p[2], p[3]), ...v.px(p[4], p[5]), ...v.px(p[6], p[7])) : c.lineTo(...v.px(p[2], p[3])); } };
+    c.lineCap = 'round';
+    for (const t of ['guide', 'crease', 'cut']) { path(E.filter(e => e.t === t && e.k !== 'm')); c.strokeStyle = COL[t]; c.lineWidth = t === 'guide' ? 1 : 1.5; c.setLineDash(t === 'crease' ? [7, 4] : t === 'guide' ? [2, 4] : []); c.stroke(); }
+    c.setLineDash([]);
+    const S = E.filter(e => this.sel.has(e.id));
+    path(S.filter(e => e.k !== 'm')); c.strokeStyle = 'rgba(255,146,0,.75)'; c.lineWidth = 4; c.stroke();
+    for (const e of E) if (e.k === 'm') {
+      const [x, y] = v.px(...e.p); c.beginPath(); c.arc(x, y, 5, 0, 7); c.fillStyle = this.sel.has(e.id) ? '#ff9200' : '#3fb68b'; c.fill();
+      v.label(x, y + 17, e.role === 'lid' ? 'КРЫШКА' : e.stand ? 'ОПОРА' : 'ДНО', '#3fb68b');
+    }
+    if (S.length && S.length <= 12) for (const e of S) if (e.k !== 'm') {
+      if (e.k === 'c') { c.beginPath(); c.strokeStyle = '#ffb95c'; c.lineWidth = 1; c.moveTo(...v.px(e.p[0], e.p[1])); c.lineTo(...v.px(e.p[2], e.p[3])); c.moveTo(...v.px(e.p[6], e.p[7])); c.lineTo(...v.px(e.p[4], e.p[5])); c.stroke(); }
+      for (const [x, y] of this.verts(e)) { const q = v.px(x, y); c.fillStyle = '#0f1115'; c.strokeStyle = '#ffa53d'; c.lineWidth = 1.5; c.fillRect(q[0] - 4, q[1] - 4, 8, 8); c.strokeRect(q[0] - 4, q[1] - 4, 8, 8); }
+    }
+    const tag = (a, b, text) => { const p = v.px((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); v.label(p[0], p[1] - 14, text); };
+    if (S.length === 1 && S[0].k === 'l') { const p = S[0].p; tag([p[0], p[1]], [p[2], p[3]], fmt(Math.hypot(p[2] - p[0], p[3] - p[1])) + ' мм'); }
+    const b = solidBox(E);
+    if (!b.empty) {
+      const [x0, y0] = v.px(b.x, b.y), [x1, y1] = v.px(b.x + b.w, b.y + b.h);
+      c.strokeStyle = '#8492a4'; c.lineWidth = 1; c.beginPath(); c.moveTo(x0, y1 + 14); c.lineTo(x1, y1 + 14); c.moveTo(x1 + 14, y0); c.lineTo(x1 + 14, y1); c.stroke();
+      v.label((x0 + x1) / 2, y1 + 14, fmt(b.w)); c.save(); c.translate(x1 + 14, (y0 + y1) / 2); c.rotate(Math.PI / 2); v.label(0, 0, fmt(b.h)); c.restore();
+    }
+    const d = this.drag;
+    if (d?.m === 'box' && d.on) { const a = v.px(...d.w), q = v.px(...d.to); c.fillStyle = 'rgba(90,162,255,.12)'; c.strokeStyle = '#5aa2ff'; c.lineWidth = 1; c.setLineDash(q[0] < a[0] ? [4, 3] : []); c.fillRect(a[0], a[1], q[0] - a[0], q[1] - a[1]); c.strokeRect(a[0], a[1], q[0] - a[0], q[1] - a[1]); c.setLineDash([]); }
+    if (d?.delta) { const q = v.px(d.g[0] + d.delta[0], d.g[1] + d.delta[1]); v.label(q[0], q[1] - 20, `ΔX ${fmt(d.delta[0])}  ΔY ${fmt(d.delta[1])}`); }
+    const m = this.cur?.p, a = this.pts, l = a.at(-1);
+    c.strokeStyle = this.tool === 'measure' ? '#b18cff' : COL[this.type]; c.lineWidth = 1.5;
+    if (m && l) {
+      const L = Math.hypot(m[0] - l[0], m[1] - l[1]); c.beginPath();
+      if (this.tool === 'rect') { const p = v.px(...l), q = v.px(...m); c.strokeRect(p[0], p[1], q[0] - p[0], q[1] - p[1]); tag(l, m, `${fmt(Math.abs(m[0] - l[0]))} × ${fmt(Math.abs(m[1] - l[1]))}`); }
+      else if (this.tool === 'circle') { c.arc(...v.px(...l), L * s, 0, 7); c.stroke(); tag(l, m, 'R ' + fmt(L)); }
+      else if (this.tool === 'arc' && a.length === 2) { const r = arc3(a[0], a[1], m); if (r) { path(r.map(p => ({ k: 'c', p }))); c.stroke(); } }
+      else { c.moveTo(...v.px(...l)); c.lineTo(...v.px(...m)); c.stroke(); tag(l, m, `${fmt(L)} мм · ${fmt((Math.atan2(l[1] - m[1], m[0] - l[0]) * 180 / Math.PI + 360) % 360)}°`); }
+    }
+    if (this.meas) { const [p, q] = this.meas; c.beginPath(); c.moveTo(...v.px(...p)); c.lineTo(...v.px(...q)); c.stroke(); tag(p, q, `${fmt(Math.hypot(q[0] - p[0], q[1] - p[1]))} мм · ΔX ${fmt(Math.abs(q[0] - p[0]))} · ΔY ${fmt(Math.abs(q[1] - p[1]))}`); }
+    if (this.cur?.kind) { const q = v.px(...m); c.strokeStyle = '#2ecc8f'; c.lineWidth = 2; c.strokeRect(q[0] - 6, q[1] - 6, 12, 12); }
+  }
+}
+
+function hits(a, b) { // пересечения a с b: параметр на a и точка
+  const A = flat(a), B = flat(b), n = A.length - 1, out = [];
+  for (let i = 0; i < n; i++) for (let j = 1; j < B.length; j++) { const r = segInt(A[i], A[i + 1], B[j - 1], B[j]); if (r) out.push({ t: (i + r.t) / n, p: [r.x, r.y] }); }
+  return out;
+}
+
+======================================================================
+FILE: public/carton-cad/src/fold.js
+======================================================================
+// Чертёж → панели → дерево сгибов → положение каждой панели в 3D.
+import { flat, segDist, segInt, inRing, clamp } from './geom.js';
+
+const TOL = 0.2, MERGE = 0.1;
+
+export function analyze(ents) {
+  // Y переворачивается: внутренняя сторона картона (+Z) смотрит на зрителя
+  const segs = [];
+  for (const e of ents) {
+    if (e.k === 'm' || e.t === 'guide') continue;
+    const f = flat(e);
+    for (let i = 1; i < f.length; i++) {
+      const a = [f[i - 1][0], -f[i - 1][1]], b = [f[i][0], -f[i][1]];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) continue;
+      segs.push({ a, b, c: e.t === 'crease' ? e : null, x0: Math.min(a[0], b[0]) - TOL, x1: Math.max(a[0], b[0]) + TOL, y0: Math.min(a[1], b[1]) - TOL, y1: Math.max(a[1], b[1]) + TOL });
+    }
+  }
+    // Биговка, не дошедшая до линии до 3 мм, продлевается до неё
+  for (const s of segs) {
+    if (!s.c || s.c.k !== 'l') continue;
+    for (const [end, other] of [['a', 'b'], ['b', 'a']]) {
+      const p = s[end], o = s[other], l = Math.hypot(p[0] - o[0], p[1] - o[1]);
+      if (segs.some(q => q !== s && segDist(p[0], p[1], q.a[0], q.a[1], q.b[0], q.b[1]).d < TOL)) continue;
+      const far = [p[0] + (p[0] - o[0]) / l * 3, p[1] + (p[1] - o[1]) / l * 3];
+      let best = null;
+      for (const q of segs) {
+        const x = q !== s && segInt(p, far, q.a, q.b);
+        if (x && (!best || x.t < best.t)) best = x;
+      }
+      if (best) s[end] = [best.x, best.y];
+    }
+    s.x0 = Math.min(s.a[0], s.b[0]) - TOL; s.x1 = Math.max(s.a[0], s.b[0]) + TOL;
+    s.y0 = Math.min(s.a[1], s.b[1]) - TOL; s.y1 = Math.max(s.a[1], s.b[1]) + TOL;
+  }
+  const N = [], grid = new Map(); 
+
+  const node = p => {
+    const cx = Math.round(p[0] / MERGE), cy = Math.round(p[1] / MERGE);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      for (const n of grid.get((cx + i) + '_' + (cy + j)) || []) if (Math.hypot(N[n][0] - p[0], N[n][1] - p[1]) < MERGE) return n;
+    }
+    N.push([p[0], p[1]]);
+    const key = cx + '_' + cy;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(N.length - 1);
+    return N.length - 1;
+  };
+  for (const s of segs) { s.na = node(s.a); s.nb = node(s.b); s.sp = [{ t: 0, n: s.na }, { t: 1, n: s.nb }]; }
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+    const s = segs[i], q = segs[j];
+    if (s.x0 > q.x1 || q.x0 > s.x1 || s.y0 > q.y1 || q.y0 > s.y1) continue;
+    let near = false;
+    const touch = (S, p, n) => {
+      const r = segDist(p[0], p[1], S.a[0], S.a[1], S.b[0], S.b[1]);
+      if (r.d < TOL) { near = true; if (n !== S.na && n !== S.nb) S.sp.push({ t: r.t, n }); }
+    };
+    touch(s, q.a, q.na); touch(s, q.b, q.nb); touch(q, s.a, s.na); touch(q, s.b, s.nb);
+    if (!near) {
+      const x = segInt(s.a, s.b, q.a, q.b);
+      if (x) { const n = node([x.x, x.y]); s.sp.push({ t: x.t, n }); q.sp.push({ t: x.u, n }); }
+    }
+  }
+  const emap = new Map();
+  for (const s of segs) {
+    s.sp.sort((a, b) => a.t - b.t);
+    for (let i = 1; i < s.sp.length; i++) {
+      const u = s.sp[i - 1].n, v = s.sp[i].n;
+      if (u === v) continue;
+      const key = Math.min(u, v) + '_' + Math.max(u, v), old = emap.get(key);
+      if (!old) emap.set(key, { u, v, c: s.c }); else if (!s.c) old.c = null;
+    }
+  }
+  // Отсечение висячих линий (надрезы, незамкнутые концы)
+  let edges = [...emap.values()];
+  const inc = N.map(() => new Set());
+  edges.forEach(e => { inc[e.u].add(e); inc[e.v].add(e); });
+  const loose = [], queue = N.map((_, i) => i).filter(i => inc[i].size === 1);
+  while (queue.length) {
+    const n = queue.pop();
+    if (inc[n].size !== 1) continue;
+    const e = [...inc[n]][0], m = e.u === n ? e.v : e.u;
+    inc[n].delete(e); inc[m].delete(e); e.dead = true; loose.push(e);
+    if (inc[m].size === 1) queue.push(m);
+  }
+  edges = edges.filter(e => !e.dead);
+  // Полурёбра и обход граней
+  const from = h => h & 1 ? edges[h >> 1].v : edges[h >> 1].u, to = h => from(h ^ 1);
+  const out = N.map(() => []);
+  for (let h = 0; h < edges.length * 2; h++) out[from(h)].push(h);
+  const ang = h => { const a = N[from(h)], b = N[to(h)]; return Math.atan2(b[1] - a[1], b[0] - a[0]); };
+  const pos = new Int32Array(edges.length * 2);
+  out.forEach(l => { l.sort((a, b) => ang(a) - ang(b)); l.forEach((h, i) => { pos[h] = i; }); });
+  const next = h => { const l = out[to(h)]; return l[(pos[h ^ 1] - 1 + l.length) % l.length]; };
+  const comp = N.map((_, i) => i), find = i => { while (comp[i] !== i) i = comp[i] = comp[comp[i]]; return i; };
+  edges.forEach(e => { comp[find(e.u)] = find(e.v); });
+  const seen = new Uint8Array(edges.length * 2), hf = new Array(edges.length * 2).fill(null), faces = [], outers = [];
+  for (let h0 = 0; h0 < seen.length; h0++) {
+    if (seen[h0]) continue;
+    const hs = [];
+    let h = h0, area = 0;
+    do {
+      seen[h] = 1; hs.push(h);
+      const a = N[from(h)], b = N[to(h)];
+      area += (a[0] * b[1] - b[0] * a[1]) / 2;
+      h = next(h);
+    } while (h !== h0);
+    const ring = { pts: hs.map(x => N[from(x)]), cre: hs.map(x => !!edges[x >> 1].c) }, g = find(from(h0));
+    if (area > 0.05) {
+      const f = { rings: [ring], area, hs, g, links: [], cuts: [], nested: false };
+      hs.forEach(x => { hf[x] = f; });
+      faces.push(f);
+    } else if (area < -0.05) outers.push({ ring, g, area });
+  }
+  const container = (p, g) => {
+    let best = null;
+    for (const f of faces) if (f.g !== g && (!best || f.area < best.area) && inRing(f.rings[0].pts, p[0], p[1])) best = f;
+    return best;
+  };
+  const nested = new Set();
+  const homes = outers.map(o => container(o.ring.pts[0], o.g));
+  outers.forEach((o, i) => { if (homes[i]) { homes[i].rings.push(o.ring); homes[i].hole = (homes[i].hole || 0) - o.area; nested.add(o.g); } });
+  faces.forEach(f => { f.net = f.area - (f.hole || 0); f.nested = nested.has(f.g); });
+  // Связи через биговки
+  edges.forEach((e, i) => {
+    const A = hf[2 * i], B = hf[2 * i + 1];
+    if (!e.c || !A || !B || A === B) return;
+    A.links.push({ f: B, h: 2 * i + 1, c: e.c });
+    B.links.push({ f: A, h: 2 * i, c: e.c });
+  });
+  const contains = (f, x, y) => inRing(f.rings[0].pts, x, y) && !f.rings.slice(1).some(r => inRing(r.pts, x, y));
+  const marks = ents.filter(e => e.k === 'm'), parts = [], waste = [], used = new Set();
+  for (const f0 of faces) {
+    if (used.has(f0)) continue;
+    const group = [f0]; used.add(f0);
+    for (let i = 0; i < group.length; i++) for (const l of group[i].links) if (!used.has(l.f)) { used.add(l.f); group.push(l.f); }
+    if (group.length === 1 && (f0.nested || f0.hs.every(h => hf[h ^ 1]))) { waste.push(f0); f0.waste = true; continue; }
+    let root = null, mark = null;
+    for (const m of marks) { const f = group.find(x => contains(x, m.p[0], -m.p[1])); if (f) { root = f; mark = m; break; } }
+    if (!root) root = group.reduce((a, b) => b.net > a.net ? b : a);
+    parts.push(tree(root, mark, group, N, from, to));
+  }
+  for (const e of loose) if (!e.c) {
+    const a = N[e.u], b = N[e.v], f = faces.find(x => !x.waste && contains(x, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2));
+    if (f) f.cuts.push([a, b]);
+  }
+  const outline = [];
+  edges.forEach((e, i) => {
+    const A = hf[2 * i], B = hf[2 * i + 1];
+    if ((A && !A.waste && !B) || (B && !B.waste && !A)) outline.push([N[e.u][0], -N[e.u][1], N[e.v][0], -N[e.v][1]]);
+  });
+  const warnings = [], len = e => Math.hypot(N[e.u][0] - N[e.v][0], N[e.u][1] - N[e.v][1]);
+  const badFold = new Set(loose.filter(e => e.c && len(e) > 1).map(e => e.c.id)).size;
+  const onEdge = new Set(edges.filter((e, i) => e.c && len(e) > 1 && (!hf[2 * i] || !hf[2 * i + 1])).map(e => e.c.id)).size;
+  if (!parts.length && segs.length) warnings.push('Внешний контур не замкнут — панели не найдены.');
+  if (badFold) warnings.push(`Биговок, не доходящих до контура: ${badFold}. Они не сгибаются в 3D.`);
+  if (onEdge) warnings.push(`Биговок на внешнем крае без реза: ${onEdge}.`);
+  return { faces: faces.filter(f => !f.waste), parts, waste, outline, area: faces.reduce((s, f) => s + (f.waste ? 0 : f.net), 0), warnings };
+}
+
+function tree(root, mark, group, N, from, to) {
+  root.parent = null; root.depth = 0;
+  const order = [root], seen = new Set(order);
+  for (let i = 0; i < order.length; i++) {
+    const p = order[i], kids = new Map();
+    for (const l of p.links) if (!seen.has(l.f)) { if (!kids.has(l.f)) kids.set(l.f, []); kids.get(l.f).push(l); }
+    for (const [f, ls] of kids) {
+      seen.add(f); order.push(f);
+      const es = ls.map(l => [N[from(l.h)], N[to(l.h)], l.c]);
+      const len = e => Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]);
+      const m = es.reduce((a, b) => len(b) > len(a) ? b : a), q = len(m);
+      f.parent = p; f.depth = p.depth + 1; f.strip = null;
+      f.hinge = { a: m[0], u: [(m[1][0] - m[0][0]) / q, (m[1][1] - m[0][1]) / q], es, c: m[2] };
+      const ph = p.hinge;
+      if (p.parent && Math.abs(ph.u[0] * f.hinge.u[1] - ph.u[1] * f.hinge.u[0]) < 0.02) {
+        let vx = ph.a[0] - m[0][0], vy = ph.a[1] - m[0][1];
+        const k = vx * ph.u[0] + vy * ph.u[1]; vx -= ph.u[0] * k; vy -= ph.u[1] * k;
+        const s = Math.hypot(vx, vy);
+        if (s > 0.01) f.strip = { s, x: vx / s, y: vy / s };
+      }
+    }
+  }
+  // Очередь: из свойств биговки, иначе по удалённости от дна; большая панель за стенкой — крышка
+  let max = 1;
+  for (const f of order.slice(1)) max = Math.max(max, f.depth);
+  for (const f of order.slice(1)) {
+    const c = f.hinge.c, auto = c.stage == null;
+    f.lid = c.lid ?? (auto && f.depth === 2 && f.net > 0.6 * root.net);
+    f.stage = c.stage ?? (f.lid ? max + 1 : f.depth);
+  }
+  const xs = root.rings[0].pts.map(p => p[0]), ys = root.rings[0].pts.map(p => p[1]);
+  return { root, mark, order, role: mark?.role || 'base', center: [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] };
+}
+
+// Матрицы 3×4, построчно
+export const app = (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]];
+function mul(a, b) {
+  const r = new Array(12);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) {
+    r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] + (j === 3 ? a[i * 4 + 3] : 0);
+  }
+  return r;
+}
+const move = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
+function rot(p, u, a) { // вокруг прямой через p вдоль u (в плоскости листа)
+  const c = Math.cos(a), s = Math.sin(a), k = 1 - c, [x, y] = u;
+  const r = [c + x * x * k, x * y * k, y * s, 0, x * y * k, c + y * y * k, -x * s, 0, -y * s, x * s, c, 0];
+  const q = app(r, p[0], p[1], 0);
+  r[3] = p[0] - q[0]; r[7] = p[1] - q[1]; r[11] = -q[2];
+  return r;
+}
+
+export function stages(an) {
+  let n = 1;
+  for (const p of an.parts) { n = Math.max(n, p.mark?.stage || 1); for (const f of p.order.slice(1)) n = Math.max(n, f.stage); }
+  return n;
+}
+
+export function pose(an, { T, open, d }) {
+  const n = stages(an), RAD = Math.PI / 180;
+  const st = s => { const t = clamp(T * n - (s - 1), 0, 1); return t * t * (3 - 2 * t); };
+  const base = an.parts.find(p => p.role !== 'lid');
+  let top = 0;
+  for (const part of [...an.parts].sort((a, b) => (a.role === 'lid') - (b.role === 'lid'))) {
+    let M = move(0, 0, 0);
+    const c = part.center;
+    if (part.mark?.stand) M = rot(c, [1, 0], 90 * RAD * st(1));
+    if (part.role === 'lid' && base) {
+      const s = st(part.mark.stage || 1), b = base.center;
+      const lift = s * (top + 0.3 + open / 120 * 1.6 * top) + Math.sin(Math.PI * s) * top;
+      M = mul(move((b[0] - c[0]) * s, (b[1] - c[1]) * s, lift), rot(c, [0, 1], Math.PI * s));
+    }
+    part.root.M = M;
+    for (const f of part.order.slice(1)) {
+      const full = (f.hinge.c.angle ?? 90) - (f.lid ? open : 0), th = full * st(f.stage);
+      f.th = th * RAD; f.shift = 0;
+      let P = f.parent.M;
+      // Двойная биговка: возврат ложится вплотную к клапану толщиной d
+      if (f.strip && f.strip.s < 3 * d && full > 60 && (f.parent.hinge.c.angle ?? 90) > 60) {
+        f.shift = Math.max(0, f.strip.s - d) * clamp(th / 90, 0, 1);
+        P = mul(P, move(f.strip.x * f.shift, f.strip.y * f.shift, 0));
+      }
+      const slide = (f.hinge.c.slide || 0) * clamp(th / 90, 0, 1);
+      if (slide) P = mul(P, move(-f.hinge.u[1] * slide, f.hinge.u[0] * slide, 0));
+      f.M = mul(P, rot(f.hinge.a, f.hinge.u, f.th));
+    }
+    if (part === base) for (const f of part.order) for (const p of f.rings[0].pts) top = Math.max(top, app(f.M, p[0], p[1], 0)[2]);
+  }
+}
+
+export function bounds(an, d) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const part of an.parts) for (const f of part.order) for (const p of f.rings[0].pts) for (const z of [0, -d]) {
+    const q = app(f.M, p[0], p[1], z);
+    for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); }
+  }
+  if (lo[0] === Infinity) return { lo: [0, 0, 0], hi: [100, 100, 10], empty: true };
+  return { lo, hi };
+}
+
+// Триангуляция полосами: устойчива к вырезам и невыпуклым контурам
+export function tris(f) {
+  if (f.tris) return f.tris;
+  const es = [], ys = [];
+  for (const r of f.rings) r.pts.forEach((a, i) => {
+    const b = r.pts[(i + 1) % r.pts.length];
+    ys.push(a[1]);
+    if (Math.abs(a[1] - b[1]) > 1e-7) es.push(a[1] < b[1] ? [a, b] : [b, a]);
+  });
+  ys.sort((a, b) => a - b);
+  const res = [];
+  let y0 = ys[0];
+  for (const y1 of ys) {
+    if (y1 - y0 < 1e-6) continue;
+    const mid = (y0 + y1) / 2, X = (e, y) => e[0][0] + (e[1][0] - e[0][0]) * (y - e[0][1]) / (e[1][1] - e[0][1]);
+    const act = es.filter(e => e[0][1] < mid && e[1][1] > mid).map(e => [X(e, mid), X(e, y0), X(e, y1)]).sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < act.length; i += 2) {
+      const l = act[i], r = act[i + 1], A = [l[1], y0], B = [r[1], y0], C = [r[2], y1], D = [l[2], y1];
+      res.push([A, B, C], [A, C, D]);
+    }
+    y0 = y1;
+  }
+  return (f.tris = res);
+}
+
+======================================================================
+FILE: public/carton-cad/src/geom.js
+======================================================================
+// Базовая 2D-геометрия. Единицы — миллиметры, ось Y направлена вниз (как на экране).
+// Сущность: {id, k:'l'|'c'|'m', t:'cut'|'crease'|'guide', p:[x,y,...]}
+// l — отрезок, c — кубическая кривая Безье, m — метка дна.
+export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+export const rnd = (n, d = 3) => { const k = 10 ** d; return Math.round(n * k) / k || 0; };
+export const uid = () => Math.random().toString(36).slice(2, 10);
+export const fmt = n => String(rnd(n, 2)).replace('.', ',');
+
+export function bez(p, t) {
+  const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+  return [a * p[0] + b * p[2] + c * p[4] + d * p[6], a * p[1] + b * p[3] + c * p[5] + d * p[7]];
+}
+
+export function flat(e) {
+  const p = e.p;
+  if (e.k === 'm') return [[p[0], p[1]]];
+  if (e.k !== 'c') return [[p[0], p[1]], [p[2], p[3]]];
+  let len = 0;
+  for (let i = 2; i < 8; i += 2) len += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+  const n = clamp(Math.ceil(1.6 * Math.sqrt(len)), 5, 60), out = [];
+  for (let i = 0; i <= n; i++) out.push(bez(p, i / n));
+  return out;
+}
+
+export function bbox(ents) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const e of ents) {
+    if (e.k === 'm') continue;
+    for (const [x, y] of flat(e)) {
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  if (x0 === Infinity) return { x: 0, y: 0, w: 0, h: 0, empty: true };
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+// Габарит готовой заготовки: без вспомогательных линий
+export const solidBox = ents => bbox(ents.filter(e => e.t !== 'guide'));
+
+export function mapPts(p, fn) {
+  const out = [];
+  for (let i = 0; i < p.length; i += 2) { const q = fn(p[i], p[i + 1]); out.push(q[0], q[1]); }
+  return out;
+}
+
+export function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+  const t = l ? clamp(((px - ax) * dx + (py - ay) * dy) / l, 0, 1) : 0;
+  return { t, d: Math.hypot(px - ax - t * dx, py - ay - t * dy) };
+}
+
+export function segInt(a, b, c, d) {
+  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const qx = c[0] - a[0], qy = c[1] - a[1];
+  const t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
+  if (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) return null;
+  return { t, u, x: a[0] + t * rx, y: a[1] + t * ry };
+}
+
+export function entDist(e, x, y) {
+  const f = flat(e);
+  if (e.k === 'm') return { d: Math.hypot(x - f[0][0], y - f[0][1]), t: 0 };
+  let best = { d: Infinity, t: 0 };
+  const n = f.length - 1;
+  for (let i = 0; i < n; i++) {
+    const r = segDist(x, y, f[i][0], f[i][1], f[i + 1][0], f[i + 1][1]);
+    if (r.d < best.d) best = { d: r.d, t: (i + r.t) / n };
+  }
+  return best;
+}
+
+export function subBez(p, t0, t1) {
+  const split = (q, t) => {
+    const L = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const P = [[q[0], q[1]], [q[2], q[3]], [q[4], q[5]], [q[6], q[7]]];
+    const a = L(P[0], P[1]), b = L(P[1], P[2]), c = L(P[2], P[3]), d = L(a, b), e = L(b, c), f = L(d, e);
+    return [[...P[0], ...a, ...d, ...f], [...f, ...e, ...c, ...P[3]]];
+  };
+  const right = t0 > 0 ? split(p, t0)[1] : p;
+  return t1 < 1 ? split(right, (t1 - t0) / (1 - t0))[0] : right;
+}
+
+export function subEnt(e, t0, t1) {
+  if (e.k === 'c') return subBez(e.p, t0, t1);
+  const [a, b, c, d] = e.p;
+  return [a + (c - a) * t0, b + (d - b) * t0, a + (c - a) * t1, b + (d - b) * t1];
+}
+
+// Скругление угла C между направлениями на A и B; возвращает 8 чисел кривой Безье
+export function corner(ax, ay, cx, cy, bx, by, r) {
+  const la = Math.hypot(ax - cx, ay - cy), lb = Math.hypot(bx - cx, by - cy);
+  if (la < 1e-6 || lb < 1e-6) return null;
+  const v1 = [(ax - cx) / la, (ay - cy) / la], v2 = [(bx - cx) / lb, (by - cy) / lb];
+  const phi = Math.acos(clamp(v1[0] * v2[0] + v1[1] * v2[1], -1, 1));
+  if (phi < 0.02 || phi > Math.PI - 0.02) return null;
+  const t = Math.min(r / Math.tan(phi / 2), la * 0.98, lb * 0.49), rr = t * Math.tan(phi / 2);
+  const h = 4 / 3 * Math.tan((Math.PI - phi) / 4) * rr, k = t - h;
+  return [cx + v1[0] * t, cy + v1[1] * t, cx + v1[0] * k, cy + v1[1] * k, cx + v2[0] * k, cy + v2[1] * k, cx + v2[0] * t, cy + v2[1] * t];
+}
+
+// Дуга окружности набором кривых (не более 90° каждая)
+export function arcCurves(cx, cy, r, a0, a1) {
+  const n = Math.max(1, Math.ceil(Math.abs(a1 - a0) / (Math.PI / 2) - 1e-9)), s = (a1 - a0) / n, k = 4 / 3 * Math.tan(s / 4) * r, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = a0 + s * i, b = a + s, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+    out.push([cx + r * ca, cy + r * sa, cx + r * ca - k * sa, cy + r * sa + k * ca, cx + r * cb + k * sb, cy + r * sb - k * cb, cx + r * cb, cy + r * sb]);
+  }
+  return out;
+}
+
+export function arc3(a, b, m) { // начало, конец, точка на дуге
+  const d = 2 * (a[0] * (b[1] - m[1]) + b[0] * (m[1] - a[1]) + m[0] * (a[1] - b[1]));
+  if (Math.abs(d) < 1e-6) return null;
+  const A = a[0] ** 2 + a[1] ** 2, Bq = b[0] ** 2 + b[1] ** 2, C = m[0] ** 2 + m[1] ** 2;
+  const cx = (A * (b[1] - m[1]) + Bq * (m[1] - a[1]) + C * (a[1] - b[1])) / d;
+  const cy = (A * (m[0] - b[0]) + Bq * (a[0] - m[0]) + C * (b[0] - a[0])) / d;
+  const ang = q => Math.atan2(q[1] - cy, q[0] - cx), T = Math.PI * 2, norm = x => ((x % T) + T) % T;
+  const s = ang(a), e = norm(ang(b) - s), k = norm(ang(m) - s);
+  return arcCurves(cx, cy, Math.hypot(a[0] - cx, a[1] - cy), s, k <= e ? s + e : s + e - T);
+}
+
+export function inRing(ring, x, y) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+
+======================================================================
+FILE: public/carton-cad/src/io.js
+======================================================================
+// Импорт EPS, экспорт SVG и DXF
+import { uid, rnd, flat, bbox, mapPts } from './geom.js';
+
+const MM = 25.4 / 72;
+
+function readOps(body, t) {
+  const out = [];
+  let st = [], cur = null, start = null;
+  const seg = (k, p) => { if (k === 'c' || Math.hypot(p[2] - p[0], p[3] - p[1]) > 1e-4) out.push({ id: uid(), k, t, p }); };
+  const close = () => { if (cur && start) { seg('l', [...cur, ...start]); cur = start; } };
+  for (const raw of body.split(/\r\n|\r|\n/)) {
+    for (const w of raw.split('%')[0].trim().split(/\s+/)) {
+      if (!w) continue;
+      if (/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(w)) { st.push(Number(w) * MM); continue; }
+      const a = (n) => st.slice(-n), n = st.length;
+      if (/^(m|mo|moveto)$/.test(w) && n >= 2) { cur = start = a(2); }
+      else if (/^(l|L|li|lineto)$/.test(w) && n >= 2 && cur) { const p = a(2); seg('l', [...cur, ...p]); cur = p; }
+      else if (/^(c|C|cv|curveto)$/.test(w) && n >= 6 && cur) { const p = a(6); seg('c', [...cur, ...p]); cur = p.slice(4); }
+      else if (/^[vV]$/.test(w) && n >= 4 && cur) { const p = a(4); seg('c', [...cur, ...cur, ...p]); cur = p.slice(2); }
+      else if (/^[yY]$/.test(w) && n >= 4 && cur) { const p = a(4); seg('c', [...cur, ...p, p[2], p[3]]); cur = p.slice(2); }
+      else if (/^(s|b|f|h|cp|closepath)$/.test(w)) close();
+      st = [];
+    }
+  }
+  return out;
+}
+
+export function parseEps(text) {
+  const re = /%AI5_BeginLayer[\s\S]*?\(([^)]+)\)\s*Ln\s([\s\S]*?)%AI5_EndLayer/g, names = [];
+  let ents = [], m, cut = 0, note = '';
+  while ((m = re.exec(text))) {
+    const n = m[1].trim().toUpperCase(); names.push(n);
+    const t = /^(R|CUT.*|РЕЗ.*|НОЖ.*)$/.test(n) ? 'cut' : /^(B|CREASE.*|SCORE.*|БИГ.*)$/.test(n) ? 'crease' : null;
+    if (!t) continue;
+    const e = readOps(m[2], t); if (t === 'cut') cut += e.length;
+    ents.push(...e);
+  }
+  if (!cut) {
+    if (names.length) throw new Error('Не найден слой реза R. Слои в файле: ' + names.join(', '));
+    ents = readOps(text.slice(Math.max(0, text.indexOf('%%EndPageSetup'))), 'cut');
+    if (!ents.length) throw new Error('В EPS нет читаемых векторных линий. Экспортируй файл со слоями R и B.');
+    note = 'Слои R/B не найдены: все линии загружены как рез. Выдели сгибы и переведи их в биговку.';
+  }
+  const b = bbox(ents);
+  return { note, ents: ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [x - b.x, b.y + b.h - y]) })) };
+}
+
+// Стыкующиеся линии объединяются в один путь
+function paths(ents) {
+  const out = [];
+  let d = '', x = null, y = null;
+  for (const e of ents) {
+    const p = e.p.map(v => rnd(v));
+    if (p[0] !== x || p[1] !== y) { if (d) out.push(d); d = `M${p[0]} ${p[1]}`; }
+    d += e.k === 'c' ? ` C${p.slice(2).join(' ')}` : ` L${p[2]} ${p[3]}`;
+    x = p[p.length - 2]; y = p[p.length - 1];
+  }
+  if (d) out.push(d);
+  return out.map(s => `<path d="${s}"/>`).join('');
+}
+
+export function toSvg(ents, w, h, sheet) {
+  const L = t => paths(ents.filter(e => e.t === t && e.k !== 'm'));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${rnd(w)}mm" height="${rnd(h)}mm" viewBox="0 0 ${rnd(w)} ${rnd(h)}" fill="none">` +
+    (sheet ? `<rect id="SHEET" width="${rnd(w)}" height="${rnd(h)}" stroke="#8a94a3" stroke-width="0.5"/>` : '') +
+    `<g id="CUT" stroke="#e23b3b" stroke-width="0.25">${L('cut')}</g><g id="CREASE" stroke="#2674d9" stroke-width="0.25" stroke-dasharray="3 1.8">${L('crease')}</g></svg>`;
+}
+
+export function toDxf(ents, h, sheet) {
+  const o = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'];
+  const line = (a, b, c, d, l, col) => o.push('0', 'LINE', '8', l, '62', col, '10', rnd(a, 4), '20', rnd(h - b, 4), '30', 0, '11', rnd(c, 4), '21', rnd(h - d, 4), '31', 0);
+  if (sheet) { const { w } = sheet; line(0, 0, w, 0, 'SHEET', 8); line(w, 0, w, h, 'SHEET', 8); line(w, h, 0, h, 'SHEET', 8); line(0, h, 0, 0, 'SHEET', 8); }
+  for (const e of ents) {
+    if (e.k === 'm' || e.t === 'guide') continue;
+    const l = e.t === 'cut' ? 'CUT' : 'CREASE', col = e.t === 'cut' ? 1 : 5;
+    if (e.k === 'l') { line(...e.p, l, col); continue; }
+    o.push('0', 'POLYLINE', '8', l, '62', col, '66', 1, '70', 0, '10', 0, '20', 0, '30', 0);
+    for (const [x, y] of flat(e)) o.push('0', 'VERTEX', '8', l, '10', rnd(x, 4), '20', rnd(h - y, 4), '30', 0);
+    o.push('0', 'SEQEND', '8', l);
+  }
+  o.push('0', 'ENDSEC', '0', 'EOF');
+  return o.join('\r\n') + '\r\n';
+}
+
+export function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type })), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+======================================================================
+FILE: public/carton-cad/src/resize.js
+======================================================================
+// Изменение размеров импортированной коробки: зоны между биговками привязаны к L, W, H
+import { solidBox, mapPts, rnd } from './geom.js';
+import { wrapDetect, wrapResize } from './wrap.js';
+
+export const KINDS = [['', 'не менять'], ['L', 'длина L'], ['W', 'ширина W'], ['H', 'высота H'], ['L2', 'L / 2'], ['W2', 'W / 2']];
+const size = z => z.b - z.a;
+const near = (a, b, k = 0.1) => Math.abs(a - b) <= Math.max(8, k * Math.max(a, b));
+
+function axis(ents, box, i, thr) {
+  const lo = i ? box.y : box.x, hi = lo + (i ? box.h : box.w), other = i ? box.w : box.h, lines = [];
+  for (const e of ents) {
+    if (e.t !== 'crease' || e.k !== 'l' || Math.abs(e.p[i] - e.p[i + 2]) > 0.5) continue;
+    lines.push({ v: (e.p[i] + e.p[i + 2]) / 2, len: Math.abs(e.p[1 - i] - e.p[3 - i]) });
+  }
+  lines.sort((a, b) => a.v - b.v);
+  const sum = [];
+  for (const l of lines) {
+    const q = sum.at(-1);
+    if (q && l.v - q.v < 0.5) q.len += l.len; else sum.push({ ...l });
+  }
+  const pts = [lo, ...sum.filter(l => l.len >= other * 0.08).map(l => l.v), hi].sort((a, b) => a - b);
+  // Близкие биговки образуют один сгиб, его ширина не меняется
+  const bands = [];
+  for (const v of pts) {
+    const q = bands.at(-1);
+    if (q && v - q.b < thr) q.b = v; else bands.push({ a: v, b: v });
+  }
+  return bands.slice(1).map((q, n) => ({ a: bands[n].b, b: q.a, k: '' }));
+}
+
+export function detect(ents, an, d) {
+  const box = solidBox(ents);
+  if (box.empty || !an.parts.length) return { err: 'Контур не замкнут, размеры коробки не определить.' };
+  const wrap = wrapDetect(an);
+  if (wrap) return wrap;
+  const area = p => p.order.reduce((s, f) => s + f.net, 0);
+  const parts = [...an.parts].sort((a, b) => area(b) - area(a));
+  if (parts[1] && area(parts[1]) > area(parts[0]) * 0.05) return { err: 'В чертеже несколько деталей. Оставь одну и нажми «Определить размеры».' };
+  const thr = Math.max(6, 3.2 * d), X = axis(ents, box, 0, thr), Y = axis(ents, box, 1, thr);
+  if (X.length < 2 && Y.length < 2) return { err: 'Биговки не найдены. Переведи линии сгиба в тип «Биговка» и нажми «Определить размеры».' };
+
+  // Клапанная коробка: стенки L, W, L, W и клапаны W/2
+  for (const [A, B] of [[X, Y], [Y, X]]) {
+    if (B.length !== 3) continue;
+    for (let s = 0; s + 3 < A.length; s++) {
+      const [a, b, c, e] = A.slice(s, s + 4).map(size), half = Math.min(a, b) / 2;
+      if (!near(a, c, 0.05) || !near(b, e, 0.05) || !near(size(B[0]), half) || !near(size(B[2]), half)) continue;
+      const q = a >= b ? ['L', 'W'] : ['W', 'L'];
+      for (let n = 0; n < 4; n++) A[s + n].k = q[n % 2];
+      B[0].k = B[2].k = 'W2'; B[1].k = 'H';
+      return { L: rnd(Math.max(a, b), 2), W: rnd(Math.min(a, b), 2), H: rnd(size(B[1]), 2), X, Y };
+    }
+  }
+
+  // Лоток или коробка с крышкой: дно и стенки вокруг него
+  const c = parts[0].center;
+  const find = (Z, v) => {
+    const dist = z => Math.max(z.a - v, v - z.b, 0);
+    return Z.reduce((m, z, i) => dist(z) < dist(Z[m]) ? i : m, 0);
+  };
+  const ix = find(X, c[0]), iy = find(Y, -c[1]), sx = size(X[ix]), sy = size(Y[iy]);
+  const kx = sx > sy ? 'L' : 'W', ky = sx > sy ? 'W' : 'L';
+  const walls = [X[ix - 1], X[ix + 1], Y[iy - 1], Y[iy + 1]].filter(Boolean).map(size).sort((a, b) => a - b);
+  const H = walls[Math.floor(walls.length / 2)];
+  const mark = (Z, base, k, s) => Z.forEach((z, i) => {
+    const v = size(z);
+    if (i === base) z.k = k;
+    else if (Math.abs(i - base) === 1 && near(v, H, 0.15)) z.k = 'H';
+    else {
+      const best = Math.abs(v - s) < Math.abs(v - H) ? [k, s] : ['H', H];
+      z.k = near(v, best[1]) ? best[0] : '';
+    }
+  });
+  mark(X, ix, kx, sx); mark(Y, iy, ky, sy);
+  return { L: rnd(Math.max(sx, sy), 2), W: rnd(Math.min(sx, sy), 2), H: rnd(H, 2), X, Y };
+}
+
+export function resize(ents, R, dim, value) {
+  if (R.box) return wrapResize(ents, R, dim, value);
+  const delta = value - R[dim];
+  const add = z => z.k === dim ? delta : z.k === dim + '2' ? delta / 2 : 0;
+  const all = [...R.X, ...R.Y];
+  if (!all.some(z => z.k === dim || z.k === dim + '2')) return { err: `Размер ${dim} не привязан ни к одной зоне. Открой «Настроить зоны».` };
+  if (all.some(z => add(z) && size(z) + add(z) < 5)) return { err: 'Размер слишком мал для этой заготовки.' };
+  const map = Z => v => Z.reduce((s, z) => s + (v >= z.b ? add(z) : v > z.a ? add(z) * (v - z.a) / size(z) : 0), v);
+  const fx = map(R.X), fy = map(R.Y);
+  const move = (Z, f) => Z.map(z => ({ ...z, a: f(z.a), b: f(z.b) }));
+  return {
+    ents: ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [rnd(fx(x), 4), rnd(fy(y), 4)]) })),
+    R: { ...R, [dim]: value, X: move(R.X, fx), Y: move(R.Y, fy) }
+  };
+}
+
+export function cleanR(R) {
+  const N = Number.isFinite, ks = KINDS.map(k => k[0]);
+  const ok = Z => Array.isArray(Z) && Z.every(z => z && N(z.a) && N(z.b) && z.b > z.a && ks.includes(z.k));
+  if (!R || ![R.L, R.W, R.H].every(N) || !ok(R.X) || !ok(R.Y)) return null;
+  const copy = Z => Z.map(({ a, b, k }) => ({ a, b, k }));
+    return {
+    L: R.L, W: R.W, H: R.H, X: copy(R.X), Y: copy(R.Y), box: !!R.box,
+    tray: ['L', 'W'].includes(R.tray) ? R.tray : undefined,
+    low: N(R.low) ? R.low : undefined,
+    ear: Array.isArray(R.ear) && R.ear.every(N) ? R.ear : undefined
+  };
+}
+
+======================================================================
+FILE: public/carton-cad/src/sheet.js
+======================================================================
+// Раскладка заготовок на листе. Поворот — только шагами по 90°.
+import { CanvasView } from './canvasview.js';
+import { uid, segDist, rnd, fmt, mapPts } from './geom.js';
+
+// Матрица canvas [a,b,c,d,e,f] для заготовки с габаритом b, повёрнутой r раз по часовой
+export function matrix(it, b) {
+  const { x: X, y: Y, r } = it;
+  if (r === 1) return [0, 1, -1, 0, b.h + b.y + X, Y - b.x];
+  if (r === 2) return [-1, 0, 0, -1, b.w + b.x + X, b.h + b.y + Y];
+  if (r === 3) return [0, -1, 1, 0, X - b.y, b.w + b.x + Y];
+  return [1, 0, 0, 1, X - b.x, Y - b.y];
+}
+export const placed = (ents, it, b) => { const m = matrix(it, b); return ents.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]) })); };
+
+// Лучшая сетка из двух блоков разной ориентации (по габаритам)
+export function pack(w, h, S) {
+  const W = S.w - 2 * S.m + S.gap, H = S.h - 2 * S.m + S.gap, g = S.gap; let best = [];
+  const block = (x, y, bw, bh, r, cw, ch) => { const o = []; for (let j = 0; (j + 1) * ch <= bh + 1e-6; j++) for (let i = 0; (i + 1) * cw <= bw + 1e-6; i++) o.push({ x: S.m + x + i * cw, y: S.m + y + j * ch, r }); return o; };
+  for (const r of [0, 1]) {
+    const cw = (r ? h : w) + g, ch = (r ? w : h) + g;
+    for (let n = 0; n * cw <= W + 1e-6; n++) { const o = [...block(0, 0, n * cw, H, r, cw, ch), ...block(n * cw, 0, W - n * cw, H, 1 - r, ch, cw)]; if (o.length > best.length) best = o; }
+    for (let n = 0; n * ch <= H + 1e-6; n++) { const o = [...block(0, 0, W, n * ch, r, cw, ch), ...block(0, n * ch, W, H - n * ch, 1 - r, ch, cw)]; if (o.length > best.length) best = o; }
+  }
+  return best;
+}
+
+export class Sheet {
+  constructor(cv, api) { // api: state(), info(did) → {box, outline, path, inner, name}, commit(items), sel(), coord()
+    this.api = api; this.sel = new Set(); this.snapOn = true; this.bad = new Map();
+    this.v = new CanvasView(cv, { box: () => ({ x: 0, y: 0, w: api.state().sheet.w, h: api.state().sheet.h }), draw: c => this.draw(c), down: (w, e) => this.down(w, e), move: (w, e) => this.move(w, e), up: () => this.up(), cancel: () => { this.drag = this.tmp = null; this.check(); this.v.redraw(); } });
+  }
+  items() { return this.tmp || this.api.state().items; }
+  dim(it) { const b = this.api.info(it.did).box; return it.r % 2 ? { w: b.h, h: b.w } : { w: b.w, h: b.h }; }
+  segs(it) {
+    const f = this.api.info(it.did), m = matrix(it, f.box), P = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+    return { s: f.outline.map(o => [...P(o[0], o[1]), ...P(o[2], o[3])]), inner: f.inner && P(...f.inner) };
+  }
+  check() {
+    const I = this.items(), { sheet: S } = this.api.state(), bad = new Map(), cache = new Map();
+    const G = it => { if (!cache.has(it)) cache.set(it, this.segs(it)); return cache.get(it); };
+    I.forEach((a, i) => {
+      const A = this.dim(a), e = 0.01;
+      if (a.x < S.m - e || a.y < S.m - e || a.x + A.w > S.w - S.m + e || a.y + A.h > S.h - S.m + e) bad.set(a.id, a.x < -e || a.y < -e || a.x + A.w > S.w + e || a.y + A.h > S.h + e ? 'выходит за лист' : 'заходит на поле');
+      for (let j = 0; j < i; j++) {
+        const b = I[j], B = this.dim(b);
+        if (a.x + A.w <= b.x + e || b.x + B.w <= a.x + e || a.y + A.h <= b.y + e || b.y + B.h <= a.y + e) continue;
+        if (overlap(G(a), G(b))) { bad.set(a.id, 'пересекается'); bad.set(b.id, 'пересекается'); }
+      }
+    });
+    this.bad = bad;
+  }
+  select(ids) { this.sel = new Set(ids); this.api.sel(); this.v.redraw(); }
+  clean() { const ids = new Set(this.api.state().items.map(i => i.id)); for (const i of this.sel) if (!ids.has(i)) this.sel.delete(i); this.check(); this.v.redraw(); }
+  pick([x, y]) {
+    const L = [...this.items()].reverse().filter(it => { const d = this.dim(it); return x >= it.x && y >= it.y && x <= it.x + d.w && y <= it.y + d.h; });
+    return L.find(it => inside(this.segs(it).s, x, y)) || L[0];
+  }
+  down(w, ev) {
+    const h = this.pick(w);
+    if (!h) { if (!ev.shiftKey) this.select([]); return; }
+    if (ev.shiftKey) { const s = new Set(this.sel); s.has(h.id) ? s.delete(h.id) : s.add(h.id); this.select(s); if (!s.has(h.id)) return; }
+    else if (!this.sel.has(h.id)) this.select([h.id]);
+    this.drag = { w, h };
+  }
+  move(w, ev) {
+    this.api.coord(`X ${fmt(w[0])}  Y ${fmt(w[1])}`);
+    const d = this.drag; if (!d) return;
+    if (!d.on && Math.hypot(w[0] - d.w[0], w[1] - d.w[1]) * this.v.s < 3) return;
+    d.on = true;
+    let dx = w[0] - d.w[0], dy = w[1] - d.w[1];
+    const { sheet: S, items } = this.api.state();
+    if (this.snapOn && !ev.altKey) {
+      const D = this.dim(d.h), tol = 9 / this.v.s, xs = [S.m, S.w - S.m - D.w], ys = [S.m, S.h - S.m - D.h];
+      for (const o of items) if (!this.sel.has(o.id)) { const q = this.dim(o); xs.push(o.x, o.x + q.w + S.gap, o.x - S.gap - D.w, o.x + q.w - D.w); ys.push(o.y, o.y + q.h + S.gap, o.y - S.gap - D.h, o.y + q.h - D.h); }
+      const near = (v, l) => { const b = l.reduce((a, c) => Math.abs(c - v) < Math.abs(a - v) ? c : a); return Math.abs(b - v) < tol ? b : Math.round(v); };
+      dx = near(d.h.x + dx, xs) - d.h.x; dy = near(d.h.y + dy, ys) - d.h.y;
+    }
+    this.tmp = items.map(i => this.sel.has(i.id) ? { ...i, x: rnd(i.x + dx), y: rnd(i.y + dy) } : i);
+    this.check(); this.v.redraw();
+  }
+  up() { const t = this.tmp; this.drag = this.tmp = null; if (t) this.api.commit(t); this.v.redraw(); }
+  apply(fn) { if (this.sel.size) this.api.commit(this.api.state().items.map(i => this.sel.has(i.id) ? fn(i) : i)); }
+  nudge(dx, dy) { this.apply(i => ({ ...i, x: rnd(i.x + dx), y: rnd(i.y + dy) })); }
+  turn(q) { // q = 1 по часовой, 3 против
+    const L = this.items().filter(i => this.sel.has(i.id)); if (!L.length) return;
+    const B = L.map(i => ({ ...this.dim(i), x: i.x, y: i.y })), x0 = Math.min(...B.map(b => b.x)), y0 = Math.min(...B.map(b => b.y));
+    const cx = (x0 + Math.max(...B.map(b => b.x + b.w))) / 2, cy = (y0 + Math.max(...B.map(b => b.y + b.h))) / 2;
+    this.apply(i => {
+      const d = this.dim(i), ux = i.x + d.w / 2 - cx, uy = i.y + d.h / 2 - cy, nx = cx + (q === 1 ? -uy : uy), ny = cy + (q === 1 ? ux : -ux);
+      return { ...i, r: (i.r + q) % 4, x: rnd(nx - d.h / 2), y: rnd(ny - d.w / 2) };
+    });
+  }
+  remove() { if (this.sel.size) this.api.commit(this.api.state().items.filter(i => !this.sel.has(i.id))); }
+  // Первое свободное по габаритам место; если его нет — рядом с листом
+  place(did, r = 0) {
+    const { sheet: S, items } = this.api.state(), O = items.map(i => ({ ...this.dim(i), x: i.x, y: i.y }));
+    for (const rot of [r, (r + 1) % 4]) {
+      const D = this.dim({ did, r: rot }), xs = [S.m, ...O.map(o => o.x + o.w + S.gap)].sort((a, b) => a - b), ys = [S.m, ...O.map(o => o.y + o.h + S.gap)].sort((a, b) => a - b);
+      for (const y of ys) for (const x of xs) {
+        if (x + D.w > S.w - S.m + 0.01 || y + D.h > S.h - S.m + 0.01) continue;
+        if (!O.some(o => x < o.x + o.w + S.gap - 0.01 && o.x < x + D.w + S.gap - 0.01 && y < o.y + o.h + S.gap - 0.01 && o.y < y + D.h + S.gap - 0.01)) return { id: uid(), did, r: rot, x: rnd(x), y: rnd(y) };
+      }
+    }
+    return { id: uid(), did, r, x: rnd(Math.max(S.w, ...O.map(o => o.x + o.w)) + 30), y: 0, out: true };
+  }
+  draw(c) {
+    const v = this.v, { sheet: S } = this.api.state(), s = v.s;
+    c.save(); c.translate(v.ox, v.oy); c.scale(s, s);
+    c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 14; c.fillStyle = '#e9e1cd'; c.fillRect(0, 0, S.w, S.h); c.shadowBlur = 0; c.shadowColor = 'transparent';
+    c.lineWidth = 1.5 / s; c.strokeStyle = '#8a7f68'; c.strokeRect(0, 0, S.w, S.h);
+    if (S.m) { c.lineWidth = 1 / s; c.setLineDash([5 / s, 4 / s]); c.strokeStyle = '#b3a687'; c.strokeRect(S.m, S.m, S.w - 2 * S.m, S.h - 2 * S.m); c.setLineDash([]); }
+    for (const it of this.items()) {
+      const f = this.api.info(it.did), bad = this.bad.has(it.id), on = this.sel.has(it.id), d = this.dim(it);
+      c.save(); c.transform(...matrix(it, f.box));
+      c.fillStyle = bad ? 'rgba(220,51,56,.22)' : on ? 'rgba(255,170,50,.3)' : 'rgba(214,170,110,.28)'; c.fill(f.path.fill, 'evenodd');
+      c.lineWidth = 1.3 / s; c.strokeStyle = '#2f6fd0'; c.setLineDash([6 / s, 4 / s]); c.stroke(f.path.crease); c.setLineDash([]); c.strokeStyle = '#d92b31'; c.stroke(f.path.cut); c.restore();
+      if (on) { c.strokeStyle = '#ff9200'; c.lineWidth = 2 / s; c.strokeRect(it.x, it.y, d.w, d.h); }
+    }
+    c.restore();
+    for (const it of this.items()) { const d = this.dim(it), q = v.px(it.x + d.w / 2, it.y + d.h / 2), b = this.bad.get(it.id); if (d.w * s > 90) v.label(q[0], q[1], b ? b : `${this.api.info(it.did).name} · ${it.r * 90}°`, b ? '#c0262b' : '#263445'); }
+    const a = v.px(S.w / 2, S.h), b = v.px(S.w, S.h / 2); v.label(a[0], a[1] + 16, fmt(S.w) + ' мм');
+    c.save(); c.translate(b[0] + 16, b[1]); c.rotate(Math.PI / 2); v.label(0, 0, fmt(S.h) + ' мм'); c.restore();
+  }
+}
+
+function inside(S, x, y) { let c = false; for (const [a, b, d, e] of S) if ((b > y) !== (e > y) && x < (d - a) * (y - b) / (e - b) + a) c = !c; return c; }
+function deep(S, x, y) { return inside(S, x, y) && S.every(q => segDist(x, y, ...q).d > 0.05); }
+function overlap(A, B) {
+  const side = (a, b, c, d, x, y) => ((c - a) * (y - b) - (d - b) * (x - a)) / (Math.hypot(c - a, d - b) || 1), E = 0.01;
+  for (const p of A.s) for (const q of B.s) {
+    if (Math.max(p[0], p[2]) < Math.min(q[0], q[2]) || Math.max(q[0], q[2]) < Math.min(p[0], p[2]) || Math.max(p[1], p[3]) < Math.min(q[1], q[3]) || Math.max(q[1], q[3]) < Math.min(p[1], p[3])) continue;
+    const a = side(...p, q[0], q[1]), b = side(...p, q[2], q[3]), c = side(...q, p[0], p[1]), d = side(...q, p[2], p[3]);
+    if (((a > E && b < -E) || (a < -E && b > E)) && ((c > E && d < -E) || (c < -E && d > E))) return true;
+  }
+  const mid = (X, Y) => X.s.some(q => deep(Y.s, (q[0] + q[2]) / 2, (q[1] + q[3]) / 2)) || (X.inner && deep(Y.s, ...X.inner));
+  return mid(A, B) || mid(B, A);
+}
+
+======================================================================
+FILE: public/carton-cad/src/templates.js
+======================================================================
+// Параметрические развёртки. Каждая биговка знает угол и очередь сгиба,
+// поэтому 3D складывается прямо по этим линиям.
+import { uid, corner, bbox, mapPts, clamp } from './geom.js';
+
+class Builder {
+  constructor() { this.e = []; this.x = 0; this.y = 0; }
+  at(x, y) { this.x = x; this.y = y; return this; }
+  to(x, y) {
+    if (Math.hypot(x - this.x, y - this.y) > 1e-6) this.e.push({ id: uid(), k: 'l', t: 'cut', p: [this.x, this.y, x, y] });
+    return this.at(x, y);
+  }
+  cu(a, b, c, d, x, y) {
+    this.e.push({ id: uid(), k: 'c', t: 'cut', p: [this.x, this.y, a, b, c, d, x, y] });
+    return this.at(x, y);
+  }
+  round(cx, cy, nx, ny, r) { // дойти до угла (cx,cy) и скруглить его в сторону (nx,ny)
+    const q = corner(this.x, this.y, cx, cy, nx, ny, r);
+    if (!q) return this.to(cx, cy);
+    return this.to(q[0], q[1]).cu(q[2], q[3], q[4], q[5], q[6], q[7]);
+  }
+  fold(x1, y1, x2, y2, stage, o = {}) {
+    if (Math.hypot(x2 - x1, y2 - y1) > 0.01) this.e.push({ id: uid(), k: 'l', t: 'crease', p: [x1, y1, x2, y2], angle: 90, stage, ...o });
+    return this;
+  }
+  mark(x, y, o = {}) { this.e.push({ id: uid(), k: 'm', t: 'guide', p: [x, y], role: 'base', ...o }); return this; }
+  mirrorY() {
+    this.e.push(...this.e.map(e => ({ ...e, id: uid(), p: mapPts(e.p, (x, y) => [x, -y]) })));
+    return this;
+  }
+  done() {
+    const b = bbox(this.e);
+    return this.e.map(e => ({ ...e, p: mapPts(e.p, (x, y) => [x - b.x, y - b.y]) }));
+  }
+}
+
+function f0427({ L, W, H, d, adj, cal, cl }) {
+  // Габаритная модель и привязка к двум образцам заказчика:
+  // 150×120×60 → 417×405 мм и 400×350×140 (d=2) → 1130×993 мм.
+  const wall = H + d + adj, base = W + d + adj, lid = base + d, body = L + 9 * d + 2 * adj;
+  const hf = clamp((140 - H) / 80, 0, 1), tf = d / cal;
+  const lockTrim = (3 * (60 + cal) + 2 * (120 + cal) - 417) * hf * tf;
+  const endTrim = (150 + 240 + 16.5 * cal - 405) * hf * tf;
+  const band = Math.max(20, wall - d - lockTrim);
+  const total = 2 * H + 3.75 * d + 2 * adj - endTrim / 2;
+  const k = Math.max(0.5, d / 2); // отступы замков в эталонном EPS заданы для d ≈ 2 мм
+  const X1 = band, X2 = X1 + lid, X3 = X2 + wall, X4 = X3 + base, X5 = X4 + wall;
+  const Y = body / 2, avail = total - 10.5 * k;
+  const hE = Math.max(5, avail / 2 + 0.5 * k), hR = Math.max(5, avail - hE);
+  const yW = Y + 3 * k, r1 = yW + hE, r2 = r1 + 4.5 * k, yR = r2 + hR, yT = yR + 3 * k, yA = Y + 1.5 * k;
+  const b = new Builder();
+
+  // Передний клапан крышки: округлые уши-замки
+  const xe = X1 - 2 * k, R2 = 0.2 * xe, R1 = xe - R2, q = 0.5523;
+  b.at(0, yA).cu(0, yA + q * R1, R1 - q * R1, yA + R1, R1, yA + R1)
+    .cu(R1 + q * R2, yA + R1, xe, yA + R1 - R2 + q * R2, xe, yA + R1 - R2)
+    .to(xe, Y - k).cu(xe, Y - 2.105 * k, xe + 0.895 * k, Y - 3 * k, X1, Y - 3 * k)
+    .to(X1 + 2.5 * k, Y - 3 * k)
+    .cu(X1 + 3.405 * k, Y - 3 * k, X1 + 4.198 * k, Y - 2.392 * k, X1 + 4.432 * k, Y - 1.518 * k);
+  // Боковые крылья крышки
+  const wh = 0.95 * H, yw = Y - 2 * k + wh, sx = X1 + 4.432 * k, ex = X2 - 2.932 * k, sy = Y - 1.518 * k;
+  const taper = Math.min(0.268 * (yw - sy), (ex - sx) * 0.25), c1 = sx + taper, c2 = ex - taper;
+  b.round(c1, yw, c2, yw, 32).round(c2, yw, ex, sy, 32).to(ex, sy)
+    .cu(X2 - 2.646 * k, Y - 2.584 * k, X2 - 1.549 * k, Y - 3.218 * k, X2 - 0.482 * k, Y - 2.932 * k)
+    .cu(X2 + 0.392 * k, Y - 2.698 * k, X2 + k, Y - 1.905 * k, X2 + k, Y - k);
+  // Угловые клапаны задней и передней стенок
+  const ear = Math.max(8, Math.min(H, base / 2 - 3 * k)), yE = Y + ear, ys = Y + Math.min(35.5, ear * 0.4);
+  const c = Math.min(Math.max(3, 2.5 * k), ear * 0.3), sl = 0.0922 * Math.max(0, yE - ys - 0.9 * c), xr = X3 - 0.5 * k, xf = X4 + 0.5 * k;
+  b.to(X2 + k, yE).to(xr - c - sl, yE).to(xr - 0.996 * c, ys + 0.913 * c)
+    .cu(xr - 0.95 * c, ys + 0.396 * c, xr - 0.519 * c, ys, xr, ys);
+  b.at(xf, ys).cu(xf + 0.519 * c, ys, xf + 0.95 * c, ys + 0.396 * c, xf + 0.996 * c, ys + 0.913 * c)
+    .to(xf + c + sl, yE).to(X5, yE);
+  // Двойная торцевая стенка с шипами
+  const ins = Math.min(36, base * 0.17), sw = Math.min(35, base * 0.17), cc = Math.min(cl, sw * 0.2);
+  const s = [[X3 + ins, X3 + ins + sw], [X4 - ins - sw, X4 - ins]];
+  b.at(X3 + k, Y + 0.5 * k).to(xr, Y + 2 * k).to(xr, r1).to(X3 + 1.5 * k, r2).to(X3 + 1.5 * k, yR);
+  for (const [u, v] of s) b.to(u + cc, yR).to(u + cc + 1, yT).to(v - cc - 1, yT).to(v - cc, yR);
+  b.to(X4 - 1.5 * k, yR).to(X4 - 1.5 * k, r2).to(xf, r1).to(xf, Y + k).to(X4 - k, Y - 2 * k);
+  // Прорези в дне под шипы
+  for (const [u, v] of s) {
+    b.at(u, Y + 4.5 * k).to(u, Y - k).to(v, Y - k).to(v, Y + 4.5 * k);
+    b.at(u, yW).to(v, yW);
+  }
+  b.fold(X2 + k, yA, X3, yA, 1).fold(X4, Y, X5, Y, 1)
+    .fold(xr, yW, s[0][0], yW, 2).fold(s[0][1], yW, s[1][0], yW, 2).fold(s[1][1], yW, xf, yW, 2)
+    .fold(xr, r1, xf, r1, 3).fold(X3 + 1.5 * k, r2, X4 - 1.5 * k, r2, 3)
+    .fold(0, yA, xe, yA, 4).fold(X1 + 4.232 * k, Y - 2 * k, X2 - 2.732 * k, Y - 2 * k, 4);
+  b.mirrorY();
+  b.at(0, -yA).to(0, yA).at(X5, -yE).to(X5, yE);
+  b.fold(X3, -yA, X3, yA, 1).fold(X4, -Y, X4, Y, 1)
+    .fold(X1, -(Y - 3 * k), X1, Y - 3 * k, 5)
+    .fold(X2, -(Y - 2.732 * k), X2, Y - 2.732 * k, 6, { lid: true });
+  return b.mark((X3 + X4) / 2, 0).done();
+}
+
+function f0201({ L, W, H, d, adj, glue, slot }) {
+  const l = L + adj, w = W + adj, h = H + 2 * d + adj, g = glue, s = Math.max(3, 1.5 * d);
+  const xs = [g, g + l, g + l + w, g + 2 * l + w + d, g + 2 * l + 2 * w + d];
+  const yT = h / 2, yM = yT - d, yF = yT + w / 2, yG = yM - Math.min(slot, yM * 0.8);
+  const b = new Builder();
+  b.at(0, yG).to(g, yM);
+  for (let i = 0; i < 4; i++) {
+    const a = xs[i] + s / 2, c = xs[i + 1] - s / 2;
+    b.to(a, yM).to(a, yF).to(c, yF).to(c, yM);
+  }
+  b.to(xs[4], yM).mirrorY();
+  b.at(0, -yG).to(0, yG).at(xs[4], -yM).to(xs[4], yM);
+  for (let i = 0; i < 4; i++) {
+    b.fold(xs[i], -yM, xs[i], yM, 1);
+    const y = i % 2 ? yM : yT, a = xs[i] + s / 2, c = xs[i + 1] - s / 2;
+    b.fold(a, y, c, y, i % 2 ? 2 : 3).fold(a, -y, c, -y, i % 2 ? 4 : 5, { lid: true });
+  }
+  return b.mark(g + l / 2, 0, { stand: true }).done();
+}
+
+function tray(b, cx, cy, l, w, h, tab, d, role) {
+  const a = l / 2, c = w / 2, x = a - d, t = Math.min(tab, c - 2);
+  const X = v => cx + v, Y = v => cy + v;
+  for (const i of [1, -1]) for (const j of [1, -1]) {
+    b.at(X(i * x), Y(j * (c + h))).to(X(i * (x + t)), Y(j * (c + h * 0.9))).to(X(i * (x + t)), Y(j * (c + h * 0.12)))
+      .to(X(i * x), Y(j * c)).to(X(i * a), Y(j * c)).to(X(i * (a + h)), Y(j * c));
+    b.fold(X(i * x), Y(j * c), X(i * x), Y(j * (c + h)), 1);
+  }
+  for (const j of [1, -1]) {
+    b.at(X(-x), Y(j * (c + h))).to(X(x), Y(j * (c + h))).at(X(j * (a + h)), Y(-c)).to(X(j * (a + h)), Y(c));
+    b.fold(X(-x), Y(j * c), X(x), Y(j * c), 1).fold(X(j * a), Y(-c), X(j * a), Y(c), 2);
+  }
+  b.mark(cx, cy, { role, ...(role === 'lid' ? { stage: 3 } : {}) });
+}
+
+function f0300({ L, W, H, d, lidH, cl }) {
+  const b = new Builder(), l = L + 2 * d, w = W;
+  const ll = l + 4 * d + 2 * cl, lw = w + 2 * d + 2 * cl;
+  tray(b, 0, 0, l, w, H, Math.max(12, H * 0.6), d, 'base');
+  tray(b, 0, (w / 2 + H) + 25 + (lw / 2 + lidH), ll, lw, lidH, Math.max(12, lidH * 0.8), d, 'lid');
+  return b.done();
+}
+
+function f0470({ L, W, H, d, slot }) {
+  const t = Math.max(15, H * 0.5), X1 = t, X2 = X1 + W - d, X3 = X2 + H + 0.5, X4 = X3 + W, X5 = X4 + H;
+  const Y = L / 2 + d, yw = Y - d - 0.5, ear = Math.max(8, Math.min(H * 0.95, W / 2 - 2)), yE = Y + ear, yH = Y + d + H;
+  const sl = Math.min(slot, yw * 0.3), wh = Math.min(H * 0.8, 90), b = new Builder();
+  b.at(0, yw * 0.5).round(0, yw, X1, yw, Math.min(t * 0.7, 25)).to(X1, yw).to(X1 + 2, yw)
+    .round(X1 + 2 + wh * 0.15, yw + wh, X2 - 2, yw + wh, 15).round(X2 - 2 - wh * 0.15, yw + wh, X2 - 2, yw, 15).to(X2 - 2, yw)
+    .to(X2, yw).to(X2, yE).to(X3 - 5, yE).to(X3, Y + ear * 0.3);
+  b.at(X3, Y).to(X3, yH).to(X4, yH).to(X4, Y).at(X4, Y + ear * 0.3).to(X4 + 5, yE).to(X5, yE);
+  b.at(X1, yw - sl).to(X1, yw);
+  b.fold(X2, Y, X3, Y, 1).fold(X4, Y, X5, Y, 1).fold(X3, Y + d, X4, Y + d, 2).fold(X1 + 2, yw, X2 - 2, yw, 3);
+  b.mirrorY();
+  b.at(0, -yw * 0.5).to(0, yw * 0.5).at(X5, -yE).to(X5, yE);
+  b.fold(X3, -Y, X3, Y, 1).fold(X4, -Y, X4, Y, 1).fold(X1, sl - yw, X1, yw - sl, 4).fold(X2, -yw, X2, yw, 5, { lid: true });
+  return b.mark((X3 + X4) / 2, 0).done();
+}
+
+export const DEFAULTS = { L: 400, W: 350, H: 140, d: 4, adj: 0, cal: 2, cl: 0.8, glue: 35, slot: 10, lidH: 65 };
+export const FIELDS = {
+  L: ['Длина L', 30, 5000], W: ['Ширина W', 30, 5000], H: ['Высота H', 20, 3000], d: ['Толщина картона', 0.2, 12],
+  adj: ['Поправка на материал', -10, 20], cal: ['Толщина образца 417×405', 0.5, 12], cl: ['Зазор', 0, 10],
+  glue: ['Клеевой клапан', 12, 100], slot: ['Прорезь / срез', 0, 60], lidH: ['Высота крышки', 15, 1000]
+};
+export const STYLES = {
+  '0427': { name: 'Самосборная с откидной крышкой', fn: f0427, extra: ['adj', 'cal', 'cl'], hint: 'По твоему EPS: уши-замки крышки, боковые крылья, двойные торцевые стенки с шипами и прорези в дне.' },
+  '0201': { name: 'Четырёхклапанная', fn: f0201, extra: ['adj', 'glue', 'slot'], hint: 'Все клапаны длиной W/2. Биговка внутренних клапанов смещена на толщину картона.' },
+  '0300': { name: 'Крышка-дно', fn: f0300, extra: ['lidH', 'cl'], hint: 'Две детали. Угловые уши на биговках, крышка рассчитана с учётом двух слоёв картона и зазора.' },
+  '0470': { name: 'С откидной крышкой (упрощённая)', fn: f0470, extra: ['slot'], hint: 'Упрощённая схема, не точная копия каталога: крышка с язычком и щелевыми замками, угловые клапаны под склейку.' }
+};
+export const build = P => STYLES[P.style].fn({ ...DEFAULTS, ...P });
+
+======================================================================
+FILE: public/carton-cad/src/tray.js
+======================================================================
+// Коробка «под пиццу»: дно, четыре стенки, крышка на задней стенке, угловые клапаны.
+// Тип A: уголки на боковых стенках, передняя стенка двойная.
+// Тип B (0427): уголки на передней и задней стенках, боковые двойные.
+import { analyze } from './fold.js';
+import { uid, rnd, clamp } from './geom.js';
+
+const hor = c => Math.abs(c.p[2] - c.p[0]) > Math.abs(c.p[3] - c.p[1]);
+const area = p => p.order.reduce((s, f) => s + f.net, 0);
+const at = (q, n) => (q.cs[0].p[n] + q.cs[0].p[n + 2]) / 2;
+function nb(f) {
+  const m = new Map();
+  for (const l of f.links) { if (!m.has(l.f)) m.set(l.f, new Set()); m.get(l.f).add(l.c); }
+  return [...m].map(([g, s]) => ({ f: g, cs: [...s], h: hor([...s][0]) }));
+}
+function box(f) {
+  const x = f.rings[0].pts.map(p => p[0]), y = f.rings[0].pts.map(p => -p[1]);
+  return { lo: [Math.min(...x), Math.min(...y)], hi: [Math.max(...x), Math.max(...y)] };
+}
+const far = (f, a, s) => s > 0 ? box(f).hi[a] : box(f).lo[a];
+const mid = (f, a) => { const b = box(f); return (b.lo[a] + b.hi[a]) / 2; };
+
+// Второй слой стенки: узкая полоска между двумя биговками и внутренняя панель
+function roll(q, parent, a) {
+  const n = nb(q.f).find(z => z.f !== parent && z.h === q.h);
+  if (!n) return null;
+  const b = box(n.f), m = nb(n.f).find(z => z.f !== q.f && z.h === q.h);
+  if (m && b.hi[a] - b.lo[a] < 12) return { strip: n, inner: m, w: Math.abs(at(m, a) - at(n, a)) };
+  return { strip: null, inner: n, w: 0 };
+}
+
+export function tray(part) {
+  for (const B of [...part.order].sort((a, b) => b.net - a.net)) {
+    const N = nb(B);
+    if (N.length !== 4) continue;
+    for (const h of [true, false]) {
+      const i = h ? 1 : 0, j = 1 - i;
+      const P = N.filter(n => n.h === h), S = N.filter(n => n.h !== h).sort((a, b) => at(a, j) - at(b, j));
+      if (P.length !== 2) continue;
+      for (const k of [0, 1]) {
+        const K = P[k], F = P[1 - k], extI = Math.abs(at(K, i) - at(F, i)), extJ = Math.abs(at(S[0], j) - at(S[1], j));
+        const T = nb(K.f).find(z => z.f !== B && z.h === h);
+        if (!T) continue;
+        const dir = Math.sign(at(K, i) - at(F, i));
+        const tf = nb(T.f).find(z => z.f !== K.f && z.h === h);
+        const te = tf ? at(tf, i) : far(T.f, i, dir);
+        if (Math.abs(te - at(T, i)) < extI * 0.6) continue;
+
+        const sub = q => nb(q.f).filter(z => z.f !== B && z.h !== q.h);
+        const onS = S.map(sub), onP = [K, F].map(sub);
+        const rF = roll(F, B, i), rS = S.map(s => roll(s, B, j));
+        const strips = S.some((s, n) => onS[n].some(e => {
+          const b = box(e.f);
+          return b.hi[i] - b.lo[i] < 12 && nb(e.f).some(z => z.f !== s.f && z.h === h);
+        }));
+        const A = onS.every(e => e.length === 2) && !!rF?.strip && !strips;
+        const C = onP.every(e => e.length === 2) && rS.every(Boolean);
+        if (!A && !C) continue;
+
+        const a = A ? i : j, c = 1 - a, near = A ? [K, F] : S;
+        const ears = (A ? onS : onP).flatMap(l => [...l].sort((p, q) => at(p, a) - at(q, a)).map(q => {
+          const hinge = at(q, a), s = Math.sign(mid(q.f, a) - hinge);
+          const adj = near.reduce((m, n) => Math.abs(at(n, a) - hinge) < Math.abs(at(m, a) - hinge) ? n : m);
+          const up = mid(q.f, c) > mid(adj.f, c), end = far(q.f, a, s);
+          return {
+            q, a, c, s, hinge, end, len: Math.abs(end - hinge),
+            gap: (at(adj, a) - hinge) * s,
+            level: far(adj.f, c, up ? 1 : -1), edge: far(q.f, c, up ? 1 : -1)
+          };
+        }));
+        const w = A ? rF.w : Math.max(...rS.map(r => r.w));
+        return {
+          B, K, F, T, S, tf, te, rF, rS, ears, A, i, j, dir, extI, extJ,
+          dep: Math.abs(at(T, i) - at(K, i)), d: w >= 1 ? clamp(Math.floor(w + 0.01) / 2, 0.5, 6) : null
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function single(an) {
+  if (!an.parts.length) return null;
+  const max = Math.max(...an.parts.map(area)), L = an.parts.filter(p => area(p) > max * 0.05);
+  return L.length === 1 ? tray(L[0]) : null;
+}
+
+export function trayPrepare(ents, an) {
+  const g = single(an);
+  if (!g) return null;
+  const M = new Map();
+  const set = (q, stage, o = {}) => q && q.cs.forEach(c => M.set(c.id, {
+    angle: typeof c.angle === 'number' ? c.angle : 90,
+    stage: typeof c.stage === 'number' ? c.stage : stage,
+    lid: typeof c.lid === 'boolean' ? c.lid : false,
+    slide: 0, ...o
+  }));
+  const P = [g.K, g.F];
+  (g.A ? g.S : P).forEach(q => set(q, 1));
+  // Уголок прижимается к соседней стенке, чтобы второй слой не проходил сквозь него
+  g.ears.forEach(e => set(e.q, 2, { slide: g.d ? rnd(clamp(e.gap - g.d, -3, 3), 2) : 0 }));
+  (g.A ? P : g.S).forEach(q => set(q, 3));
+  for (const r of [g.rF, ...g.rS]) if (r) { set(r.strip, 4); set(r.inner, 4); }
+  nb(g.T.f).filter(q => q.f !== g.K.f && q.f !== g.tf?.f).forEach(q => set(q, 5));
+  if (g.tf) {
+    nb(g.tf.f).filter(q => q.f !== g.T.f).forEach(q => set(q, 5));
+    set(g.tf, 6);
+  }
+  set(g.T, 7, { lid: true });
+  const b = box(g.B);
+  const mark = { id: uid(), k: 'm', t: 'guide', role: 'base', p: [0, 1].map(n => (b.lo[n] + b.hi[n]) / 2) };
+  const rest = ents.filter(e => e.k !== 'm').map(e => M.has(e.id) ? { ...e, ...M.get(e.id) } : e);
+  return { ents: [...rest, mark], d: g.d };
+}
+
+export function trayDetect(an) {
+  const g = single(an);
+  if (!g) return null;
+  const d = g.d || 2;
+  const I = g.extI - (g.A ? 4 : 1) * d, J = g.extJ - (g.A ? 1 : 11) * d, name = I > J ? 'L' : 'W';
+  return {
+    box: true, tray: name, X: [], Y: [],
+    L: rnd(Math.max(I, J), 1), W: rnd(Math.min(I, J), 1), H: rnd(g.dep - d, 1),
+    ear: g.ears.map(e => e.len / ((g.A ? g.extI : g.extJ) * g.dep))
+  };
+}
+
+// Растягивается середина панели; края, прорези и отверстия сохраняют размер
+function stretch(z, rigid) {
+  const n = z.b - z.a, inset = Math.min(6, n * 0.25), end = z.b - inset;
+  let pos = z.a + inset, free = [];
+  for (const [lo, hi] of rigid) {
+    if (hi < z.a || lo > z.b || hi - lo > n * 0.6) continue;
+    const q = Math.min(lo, end);
+    if (q > pos) free.push([pos, q]);
+    pos = Math.max(pos, hi);
+  }
+  if (pos < end) free.push([pos, end]);
+  let total = free.reduce((s, q) => s + q[1] - q[0], 0);
+  if (!free.length || total + z.add < 2) { free = [[z.a, z.b]]; total = n; }
+  return v => z.add * free.reduce((s, q) => s + clamp(v - q[0], 0, q[1] - q[0]), 0) / total;
+}
+
+export function trayResize(ents, R, dim, value) {
+  const an = analyze(ents), g = single(an);
+  if (!g) return { err: 'Конструкция больше не распознаётся. Проверь контур и биговки.' };
+  const { i, j, dir } = g, delta = value - R[dim];
+  const dH = dim === 'H' ? delta : 0, dI = dim === R.tray ? delta : 0, dJ = dim !== 'H' && dim !== R.tray ? delta : 0;
+  const zone = (p, q, add) => ({ a: Math.min(p, q), b: Math.max(p, q), add });
+  const high = (p, q) => { const k = Math.abs(p - q) / g.dep; return zone(p, q, dH * (k > 0.8 ? 1 : k)); };
+  const wall = (q, r, a, s) => r
+    ? [high(at(q, a), at(r.strip || r.inner, a)), high(at(r.inner, a), far(r.inner.f, a, s))]
+    : [high(at(q, a), far(q.f, a, s))];
+
+  const Z = [];
+  Z[i] = [
+    zone(g.te, at(g.T, i), dI), high(at(g.T, i), at(g.K, i)),
+    zone(at(g.K, i), at(g.F, i), dI), ...wall(g.F, g.rF, i, -dir)
+  ];
+  if (g.tf) Z[i].push(high(g.te, far(g.tf.f, i, dir)));
+  Z[j] = [zone(at(g.S[0], j), at(g.S[1], j), dJ), ...wall(g.S[0], g.rS[0], j, -1), ...wall(g.S[1], g.rS[1], j, 1)];
+  if ([...Z[0], ...Z[1]].some(z => z.add < 0 && z.b - z.a + z.add < 8)) return { err: 'Размер слишком мал для этой заготовки.' };
+
+  const holes = an.waste.map(box);
+  const f = [0, 1].map(a => {
+    const rigid = holes.map(q => [q.lo[a] - 0.5, q.hi[a] + 0.5]).sort((p, q) => p[0] - q[0]);
+    const list = Z[a].map(z => stretch(z, rigid));
+    return v => list.reduce((s, fn) => s + fn(v), v);
+  });
+
+  // Новая длина уголков: пропорционально коробке, но не дальше середины и соседних деталей
+  const faces = an.parts.flatMap(p => p.order), ext0 = g.A ? g.extI : g.extJ, ext = ext0 + (g.A ? dI : dJ), dep = g.dep + dH;
+  const keep = Array.isArray(R.ear) && R.ear.length === g.ears.length ? R.ear : g.ears.map(e => e.len / (ext0 * g.dep));
+  const active = [];
+  g.ears.forEach((e, n) => {
+    const { a, c, s, level, edge } = e, start = f[a](e.hinge), now = Math.abs(f[a](e.end) - start);
+    const lo = Math.min(level, edge) + 0.5, hi = Math.max(level, edge) - 0.5;
+    const touch = ents.some(q => {
+      if (q.k !== 'l' || q.t !== 'cut' || Math.abs(q.p[a] - e.end) > 0.3 || Math.abs(q.p[a + 2] - e.end) > 0.3) return false;
+      const u = q.p[c] - level, v = q.p[c + 2] - level;
+      return u * v < 0 || Math.min(Math.abs(u), Math.abs(v)) <= 0.3;
+    });
+    let room = touch ? now : Infinity;
+    if (!touch) for (const q of faces) {
+      if (q === e.q.f) continue;
+      const b = box(q), edgeA = s > 0 ? b.lo[a] : b.hi[a];
+      if (b.hi[c] > lo && b.lo[c] < hi && (edgeA - e.end) * s > -0.5) room = Math.min(room, Math.max(now, Math.abs(f[a](edgeA) - start) - 3));
+    }
+    let len = Math.max(5, Math.min(keep[n] * ext * dep, ext / 2 - 1, room));
+    if (touch && now <= ext / 2 - 1 && Math.abs(len - now) < Math.max(2, now * 0.05)) len = now;
+    if (Math.abs(len - now) > 0.01) active.push({ ...e, start, to: len });
+  });
+
+  const side = (e, v) => (v - e.level) * Math.sign(e.edge - e.level), along = (e, v) => (v - e.hinge) * e.s;
+  const inside = (e, p, eps) => side(e, p[e.c]) > eps && side(e, p[e.c]) < Math.abs(e.edge - e.level) + 0.3 &&
+    along(e, p[e.a]) > eps && along(e, p[e.a]) < e.len + 0.3;
+
+  // Общий торец уголка и стенки делится, чтобы они двигались независимо
+  const src = ents.flatMap(q => {
+    if (q.k !== 'l' || q.t !== 'cut') return [q];
+    for (const { a, c, end, level } of active) {
+      if (Math.abs(q.p[a] - end) > 0.3 || Math.abs(q.p[a + 2] - end) > 0.3) continue;
+      const u = q.p[c] - level, v = q.p[c + 2] - level;
+      if (u * v >= 0 || Math.min(Math.abs(u), Math.abs(v)) <= 0.3) continue;
+      const m = []; m[a] = (q.p[a] + q.p[a + 2]) / 2; m[c] = level;
+      return [{ ...q, p: [q.p[0], q.p[1], ...m] }, { ...q, id: uid(), p: [...m, q.p[2], q.p[3]] }];
+    }
+    return [q];
+  });
+
+  const out = src.map(q => {
+    const n = q.p.length, ends = [[q.p[0], q.p[1]], [q.p[n - 2], q.p[n - 1]]];
+    const mine = q.k === 'm' ? [] : active.filter(e => ends.some(p => inside(e, p, 0.3)));
+    const p = [];
+    for (let k = 0; k < n; k += 2) {
+      const pt = [q.p[k], q.p[k + 1]], r = [f[0](pt[0]), f[1](pt[1])];
+      const e = mine.find(x => inside(x, pt, -0.3));
+      if (e) r[e.a] = e.start + e.s * along(e, pt[e.a]) / e.len * e.to;
+      p.push(rnd(r[0], 4), rnd(r[1], 4));
+    }
+    return { ...q, p };
+  });
+  return { ents: out, R: { ...R, [dim]: value, ear: keep } };
+}
+
+======================================================================
+FILE: public/carton-cad/src/view3d.js
+======================================================================
+// Просмотр 3D на чистом WebGL (без библиотек)
+import { app, tris, pose, bounds } from './fold.js';
+import { clamp } from './geom.js';
+
+const DEF_IN = [0.93, 0.79, 0.58], DEF_OUT = [0.80, 0.61, 0.38], DEF_EDGE = [0.60, 0.43, 0.25];
+const VS = 'attribute vec3 p;attribute vec3 n;attribute vec3 c;uniform mat4 m;varying vec3 vn;varying vec3 vc;varying vec3 vp;void main(){vn=n;vc=c;vp=p;gl_Position=m*vec4(p,1.);}';
+const FS = 'precision mediump float;varying vec3 vn;varying vec3 vc;varying vec3 vp;uniform vec3 eye;uniform float lit;void main(){if(lit<.5){gl_FragColor=vec4(vc,1.);return;}vec3 N=normalize(vn);if(dot(N,eye-vp)<0.)N=-N;float l=.62+.32*max(dot(N,normalize(vec3(.35,-.5,.85))),0.)+.14*max(dot(N,normalize(vec3(.8,.4,.1))),0.);gl_FragColor=vec4(vc*l,1.);}';
+
+export class View3D {
+  constructor(cv, onError) {
+    this.cv = cv; this.yaw = -0.75; this.pitch = 0.6; this.dist = 1500; this.pan = [0, 0, 0]; this.center = [0, 0, 0];
+    const gl = this.gl = cv.getContext('webgl', { antialias: true });
+    if (!gl) { onError('Браузер не поддерживает WebGL — 3D недоступно.'); return; }
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+    const pr = this.pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { onError('Не удалось запустить 3D: ' + gl.getProgramInfoLog(pr)); this.gl = null; return; }
+    gl.useProgram(pr);
+    this.loc = { p: gl.getAttribLocation(pr, 'p'), n: gl.getAttribLocation(pr, 'n'), c: gl.getAttribLocation(pr, 'c'), m: gl.getUniformLocation(pr, 'm'), eye: gl.getUniformLocation(pr, 'eye'), lit: gl.getUniformLocation(pr, 'lit') };
+    this.bt = gl.createBuffer(); this.bl = gl.createBuffer(); this.nt = this.nl = 0;
+    new ResizeObserver(() => {
+      const r = cv.getBoundingClientRect(); if (!r.width) return;
+      const k = Math.min(2, devicePixelRatio || 1); cv.width = r.width * k; cv.height = r.height * k; this.redraw();
+    }).observe(cv);
+    this.input();
+  }
+  input() {
+    const P = new Map(), cv = this.cv;
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); });
+    const end = e => P.delete(e.pointerId);
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    cv.addEventListener('pointermove', e => {
+      const o = P.get(e.pointerId); if (!o) return;
+      const dx = e.clientX - o[0], dy = e.clientY - o[1];
+      if (P.size === 2) {
+        const q = [...P.entries()].find(([k]) => k !== e.pointerId)[1];
+        const a = Math.hypot(o[0] - q[0], o[1] - q[1]), b = Math.hypot(e.clientX - q[0], e.clientY - q[1]);
+        this.zoom(a / Math.max(1, b)); this.shift(dx / 2, dy / 2);
+      } else if (e.buttons & 6 || e.shiftKey) this.shift(dx, dy);
+      else { this.yaw -= dx * 0.008; this.pitch = clamp(this.pitch + dy * 0.008, -1.5, 1.5); }
+      P.set(e.pointerId, [e.clientX, e.clientY]); this.redraw();
+    });
+    cv.addEventListener('wheel', e => { e.preventDefault(); this.zoom(Math.exp(e.deltaY * 0.001)); this.redraw(); }, { passive: false });
+  }
+  zoom(k) { this.dist = clamp(this.dist * k, 30, 60000); }
+  shift(dx, dy) {
+    const { r, u } = this.axes(), k = this.dist * 0.75 / Math.max(1, this.cv.clientHeight);
+    for (let i = 0; i < 3; i++) this.pan[i] += (-dx * r[i] + dy * u[i]) * k;
+  }
+  axes() {
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch), cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    return { back: [cp * cy, cp * sy, sp], r: [-sy, cy, 0], u: [-sp * cy, -sp * sy, cp] };
+  }
+  fit(b) {
+    this.pan = [0, 0, 0];
+    this.dist = Math.max(100, Math.hypot(...b.hi.map((v, i) => v - b.lo[i])) * 1.55);
+    this.redraw();
+  }
+  show(an, o) { // o: {T, open, d, lines, inCol, outCol, edgeCol}
+    const IN = o.inCol || DEF_IN, OUT = o.outCol || DEF_OUT, EDGE = o.edgeCol || DEF_EDGE;
+    pose(an, o);
+    const b = bounds(an, o.d); this.center = b.lo.map((v, i) => (v + b.hi[i]) / 2);
+    if (!this.gl) return b;
+    const V = [], Ln = [], d = o.d;
+    const tri = (a, p, q, c) => {
+      const ux = p[0] - a[0], uy = p[1] - a[1], uz = p[2] - a[2], vx = q[0] - a[0], vy = q[1] - a[1], vz = q[2] - a[2];
+      const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n) || 1;
+      for (const w of [a, p, q]) V.push(w[0], w[1], w[2], n[0] / l, n[1] / l, n[2] / l, c[0], c[1], c[2]);
+    };
+    const quad = (a, p, q, w, c) => { tri(a, p, q, c); tri(a, q, w, c); };
+    const line = (a, p, c) => Ln.push(...a, 0, 0, 1, ...c, ...p, 0, 0, 1, ...c);
+    const CUT = [0.36, 0.25, 0.14], FOLD = o.lines ? [0.14, 0.46, 0.82] : [0.62, 0.47, 0.30], cutc = o.lines ? [0.86, 0.2, 0.2] : CUT;
+    for (const part of an.parts) for (const f of part.order) {
+      const m = f.M;
+      for (const [a, p, q] of tris(f)) {
+        tri(app(m, a[0], a[1], 0), app(m, p[0], p[1], 0), app(m, q[0], q[1], 0), IN);
+        tri(app(m, a[0], a[1], -d), app(m, q[0], q[1], -d), app(m, p[0], p[1], -d), OUT);
+      }
+      for (const r of f.rings) r.pts.forEach((a, i) => {
+        const p = r.pts[(i + 1) % r.pts.length], A = app(m, a[0], a[1], 0), B = app(m, p[0], p[1], 0), C = app(m, p[0], p[1], -d), D = app(m, a[0], a[1], -d);
+        if (!r.cre[i]) { quad(A, B, C, D, EDGE); line(D, C, cutc); }
+        line(A, B, r.cre[i] ? FOLD : cutc);
+      });
+      for (const [a, p] of f.cuts) for (const z of [0.1, -d - 0.1]) line(app(m, a[0], a[1], z), app(m, p[0], p[1], z), cutc);
+      // Скругление картона по сгибу
+      if (f.parent && f.th > 0.03 && !f.shift) {
+        const u = f.hinge.u, M = f.parent.M;
+        const dir = t => [-d * u[1] * Math.sin(t), d * u[0] * Math.sin(t), -d * Math.cos(t)];
+        for (const [a, p] of f.hinge.es) for (let i = 0; i < 6; i++) {
+          const g = dir(f.th * i / 6), h = dir(f.th * (i + 1) / 6);
+          const A = app(M, a[0] + g[0], a[1] + g[1], g[2]), B = app(M, p[0] + g[0], p[1] + g[1], g[2]);
+          const C = app(M, p[0] + h[0], p[1] + h[1], h[2]), D = app(M, a[0] + h[0], a[1] + h[1], h[2]);
+          quad(A, B, C, D, OUT);
+          tri(app(M, a[0], a[1], 0), A, D, EDGE); tri(app(M, p[0], p[1], 0), B, C, EDGE);
+        }
+      }
+    }
+    const R = Math.max(b.hi[0] - b.lo[0], b.hi[1] - b.lo[1], 200), G = R > 3000 ? 500 : R > 700 ? 100 : 50, z = b.lo[2] - 1;
+    const gx = Math.round(this.center[0] / G) * G, gy = Math.round(this.center[1] / G) * G, n = Math.ceil(R / G), gc = [0.17, 0.19, 0.23];
+    for (let i = -n; i <= n; i++) { line([gx + i * G, gy - n * G, z], [gx + i * G, gy + n * G, z], gc); line([gx - n * G, gy + i * G, z], [gx + n * G, gy + i * G, z], gc); }
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bt); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(V), gl.DYNAMIC_DRAW); this.nt = V.length / 9;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bl); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Ln), gl.DYNAMIC_DRAW); this.nl = Ln.length / 9;
+    this.redraw();
+    return b;
+  }
+  redraw() { if (!this.raf && this.gl) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
+  draw() {
+    const gl = this.gl, W = this.cv.width, H = this.cv.height; if (!W || !H) return;
+    const { back, r, u } = this.axes(), f = back.map(v => -v), t = this.center.map((v, i) => v + this.pan[i]);
+    const eye = t.map((v, i) => v + back[i] * this.dist), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const k = Math.tan(0.36), asp = W / H, sc = Math.min(1, asp), ky = k / sc, kx = ky * asp, nr = this.dist / 40, fr = this.dist * 12;
+    const a = (fr + nr) / (fr - nr), bb = -2 * fr * nr / (fr - nr), zf = -dot(f, eye);
+    const rows = [[...r.map(v => v / kx), -dot(r, eye) / kx], [...u.map(v => v / ky), -dot(u, eye) / ky], [...f.map(v => v * a), zf * a + bb], [...f, zf]];
+    const m = new Float32Array(16);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) m[j * 4 + i] = rows[i][j];
+    gl.viewport(0, 0, W, H); gl.clearColor(0.059, 0.067, 0.082, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
+    gl.uniformMatrix4fv(this.loc.m, false, m); gl.uniform3fv(this.loc.eye, eye);
+    const pass = (buf, n, mode, lit) => {
+      if (!n) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      [this.loc.p, this.loc.n, this.loc.c].forEach((l, i) => { if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 36, i * 12); });
+      gl.uniform1f(this.loc.lit, lit); gl.drawArrays(mode, 0, n);
+    };
+    pass(this.bt, this.nt, gl.TRIANGLES, 1); pass(this.bl, this.nl, gl.LINES, 0);
+  }
+}
+
+======================================================================
+FILE: public/carton-cad/src/wrap.js
+======================================================================
+// Коробка-обёртка: перед – дно – зад – крышка, двойные боковины на задней стенке.
+// Крышка цельная или из двух половин. Поддерживаются одинаковые коробки в ряд.
+import { analyze } from './fold.js';
+import { tray, trayPrepare, trayDetect, trayResize } from './tray.js';
+import { uid, rnd, clamp } from './geom.js';
+
+const hor = c => Math.abs(c.p[2] - c.p[0]) > Math.abs(c.p[3] - c.p[1]);
+const area = p => p.order.reduce((s, f) => s + f.net, 0);
+function nb(f) {
+  const m = new Map();
+  for (const l of f.links) { if (!m.has(l.f)) m.set(l.f, new Set()); m.get(l.f).add(l.c); }
+  return [...m].map(([g, s]) => ({ f: g, cs: [...s], h: hor([...s][0]) }));
+}
+function box(f) {
+  const x = f.rings[0].pts.map(p => p[0]), y = f.rings[0].pts.map(p => -p[1]);
+  return { lo: [Math.min(...x), Math.min(...y)], hi: [Math.max(...x), Math.max(...y)] };
+}
+
+function recognize(part) {
+  if (tray(part)) return null;
+  for (const B of part.order) {
+    const N = nb(B);
+    if (N.length !== 2 || N[0].h !== N[1].h) continue;
+    const h = N[0].h, i = h ? 1 : 0, j = 1 - i;
+    const sides = N.map(n => nb(n.f).filter(q => q.h !== h));
+    if (sides.some(s => s.length !== 2)) continue;
+    const rich = sides.map(s => s.every(q => nb(q.f).length >= 2));
+    const leaf = sides.map(s => s.every(q => nb(q.f).length === 1));
+    const k = rich[0] && leaf[1] ? 0 : rich[1] && leaf[0] ? 1 : -1;
+    if (k < 0) continue;
+
+    const K = N[k], F = N[1 - k], b = box(B);
+    const at = (q, n) => (q.cs[0].p[n] + q.cs[0].p[n + 2]) / 2;
+    const bk = at(K, i), bf = at(F, i), dir = Math.sign(bk - bf);
+    const far = (f, s) => s > 0 ? box(f).hi[i] : box(f).lo[i];
+    const big = q => q.cs.reduce((s, c) => s + Math.abs(c.p[j] - c.p[j + 2]), 0) > 0.6 * (b.hi[j] - b.lo[j]);
+    const next = n => nb(n.f).filter(q => q.h === h && q.f !== B);
+    const T = next(K).find(big), T2 = next(F).find(big), locks = next(F).filter(q => !big(q));
+    const byJ = (p, q) => at(p, j) - at(q, j);
+    const S = [...sides[k]].sort(byJ), G = [...sides[1 - k]].sort(byJ);
+
+    const walls = S.map(s => {
+      const q = box(s.f), mid = (q.lo[i] + q.hi[i]) / 2;
+      const sub = nb(s.f).filter(z => z.f !== K.f && z.h === h);
+      const top = sub.find(z => (at(z, i) - mid) * dir > 0), low = sub.find(z => (at(z, i) - mid) * dir < 0);
+      let roll = top;
+      if (top) {
+        const t = box(top.f), more = nb(top.f).find(z => z.f !== s.f && z.h === h);
+        if (more && t.hi[i] - t.lo[i] < 12) roll = more;
+      }
+      return { s, top, roll, low };
+    });
+    if (!walls[0].top) continue;
+
+    const end = (lid, own, s) => {
+      const t = nb(lid.f).find(q => q.f !== own.f && q.h === h);
+      return t ? at(t, i) : far(lid.f, s);
+    };
+    const w = walls[0], wing = G[0];
+    const wingPts = wing.f.rings[0].pts.map(p => [p[0], -p[1]]).filter(p => p[j] <= b.lo[j] + 0.3).map(p => p[i]);
+    const gb = G.map(q => box(q.f)), sb = S.map(q => box(q.f));
+    return {
+      B, K, F, T, T2, locks, S, G, walls, i, j, dir, b, bk, bf,
+      kt: T ? at(T, i) : far(K.f, dir),
+      ft: T2 ? at(T2, i) : far(wing.f, -dir),
+      te: T && end(T, K, dir), t2e: T2 && end(T2, F, -dir),
+      lock: locks.length ? at(locks[0], i) : null,
+      low: w.low ? at(w.low, i) : null, lowE: w.low ? far(w.low.f, -dir) : null,
+      top: at(w.top, i), rs: at(w.roll, i), re: far(w.roll.f, dir),
+      wingE: dir > 0 ? Math.max(...wingPts) : Math.min(...wingPts),
+      w0: at(G[0], j), w1: at(G[1], j), s0: at(S[0], j), s1: at(S[1], j),
+      out0: Math.max(gb[0].lo[j], sb[0].lo[j]), out1: Math.min(gb[1].hi[j], sb[1].hi[j])
+    };
+  }
+  return null;
+}
+
+function family(an) {
+  if (!an.parts.length) return null;
+  const max = Math.max(...an.parts.map(area));
+  const list = an.parts.filter(p => area(p) > max * 0.05).map(recognize);
+  if (list.some(g => !g)) return null;
+  const a = list[0], keys = ['bk', 'bf', 'kt', 'ft', 'top', 'rs', 're'];
+  const same = g => g.i === a.i && g.dir === a.dir && !!g.T2 === !!a.T2 &&
+    keys.every(k => Math.abs(g[k] - a[k]) < 1) && Math.abs((g.w1 - g.w0) - (a.w1 - a.w0)) < 1;
+  return list.every(same) ? list : null;
+}
+
+function thickness(g) {
+  const v = g.low == null ? 0 : Math.abs(g.low - g.bk);
+  return v >= 0.5 && v <= 8 ? rnd(v, 1) : null;
+}
+
+// Углы и очередь сгибов записываются в сами биговки, поэтому их можно менять вручную
+export function prepare(ents, an) {
+  const pizza = trayPrepare(ents, an);
+  if (pizza) return pizza;
+  const list = an.parts.map(recognize).filter(Boolean);
+  if (!list.length) return null;
+  const M = new Map(), marks = [];
+  // Ручные значения на самой биговке (после правок пользователя или
+  // загрузки с сайта) не затираем авто-определением.
+  const set = (q, angle, stage, lid = false) => q && q.cs.forEach(c => M.set(c.id, {
+    angle: typeof c.angle === 'number' ? c.angle : angle,
+    stage: typeof c.stage === 'number' ? c.stage : stage,
+    lid: typeof c.lid === 'boolean' ? c.lid : lid
+  }));
+  for (const g of list) {
+    set(g.K, 90, 2); set(g.F, 90, 2);
+    g.G.forEach(q => set(q, 90, 3));
+    g.S.forEach(q => set(q, 90, 4));
+    for (const w of g.walls) {
+      set(w.low, 90, 1); set(w.top, 90, 5);
+      if (w.roll !== w.top) set(w.roll, 90, 5);
+    }
+    for (const [lid, own] of [[g.T, g.K], [g.T2, g.F]]) if (lid) {
+      nb(lid.f).filter(q => q.f !== own.f).forEach(q => set(q, 90, 6));
+      set(lid, 90, 7, true);
+    }
+    for (const q of g.locks) {
+      nb(q.f).filter(z => z.f !== g.F.f).forEach(z => set(z, 0, 6));
+      set(q, 0, 6);
+    }
+    marks.push({ id: uid(), k: 'm', t: 'guide', role: 'base', p: [0, 1].map(n => (g.b.lo[n] + g.b.hi[n]) / 2) });
+  }
+  const rest = ents.filter(e => e.k !== 'm' || e.role === 'lid').map(e => M.has(e.id) ? { ...e, ...M.get(e.id) } : e);
+  return { ents: [...rest, ...marks], d: thickness(list[0]) };
+}
+
+export function wrapDetect(an) {
+  const pizza = trayDetect(an);
+  if (pizza) return pizza;
+  const list = family(an);
+  if (!list) return null;
+  const g = list[0], d = thickness(g) || 2;
+  return {
+    box: true, X: [], Y: [],
+    L: rnd(g.w1 - g.w0 - 2 * d, 1), W: rnd(Math.abs(g.bk - g.bf) - d, 1),
+    H: rnd(Math.abs(g.top - (g.low ?? g.bk)), 1)
+  };
+}
+
+export function wrapResize(ents, R, dim, value) {
+  if (R.tray) return trayResize(ents, R, dim, value);
+  const list = family(analyze(ents));
+  if (!list) return { err: 'Конструкция больше не распознаётся. Проверь контур и биговки.' };
+  const g = list[0], { i, j } = g, delta = value - R[dim];
+  const dL = dim === 'L' ? delta : 0, dW = dim === 'W' ? delta : 0, dH = dim === 'H' ? delta : 0;
+
+  // Растягивается середина панели, края с замками остаются прежними
+  const zone = (p, q, add, ip = 6, iq = 6) => {
+    const n = Math.abs(q - p), s = Math.sign(q - p);
+    const u = p + s * Math.min(ip, n * 0.25), v = q - s * Math.min(iq, n * (iq > 6 ? 0.6 : 0.25));
+    return { a: Math.min(u, v), b: Math.max(u, v), add };
+  };
+  const zK = zone(g.bk, g.kt, dH);
+  const zF = zone(g.bf, g.ft, dH, 6, g.lock == null ? 6 : Math.abs(g.ft - g.lock) + 3);
+  const zB = zone(g.bf, g.bk, dW), lid = g.T && g.T2 ? dW / 2 : dW;
+  const center = [zK, zF, zB], side = [zK, zF, zone(g.rs, g.re, dH)];
+  if (g.T) center.push(zone(g.kt, g.te, lid));
+  if (g.T2) center.push(zone(g.ft, g.t2e, lid));
+  if (g.low != null) {
+    // Клапан двойного дна ложится вдоль L: растёт вместе с L, но не заходит на соседний
+    const old = Math.abs(g.lowE - g.low), l0 = g.s1 - g.s0, l1 = l0 + dL;
+    const room = Math.abs(g.wingE - g.low) + dW - Math.min(3, Math.abs(g.wingE - g.lowE));
+    const add = Math.min((R.low ?? old / l0) * l1, l1 / 2 - 1, room) - old;
+    side.push(zone(g.low, g.lowE, add), zone(g.lowE, g.wingE, dW - add, 0, 0));
+  } else side.push(zB);
+  const cross = list.flatMap(q => [zone(q.w0, q.w1, dL), zone(q.b.lo[j], q.out0, dW), zone(q.b.hi[j], q.out1, dW)]);
+  if ([...center, ...side, ...cross].some(z => z.add < 0 && z.b - z.a + z.add < 1)) return { err: 'Размер слишком мал для этой заготовки.' };
+
+  const part = (z, v) => z.b - z.a < 1e-6 ? +(v > z.a) : clamp((v - z.a) / (z.b - z.a), 0, 1);
+  const map = (Z, r) => v => Z.reduce((s, z) => s + z.add * (part(z, v) - part(z, r)), v);
+  const mc = map(center, g.bk), ms = map(side, g.bk), mx = map(cross, -1e9);
+
+  const info = ents.map(e => {
+    const n = e.p.length, a = e.p[j], z = e.p[n - 2 + j], mid = (a + z) / 2;
+    const q = list.reduce((m, x) => Math.abs(mid - (x.w0 + x.w1) / 2) < Math.abs(mid - (m.w0 + m.w1) / 2) ? x : m);
+    const band = v => v >= q.b.lo[j] - 0.3 && v <= q.w0 + 0.3 ? 1 : v >= q.w1 - 0.3 && v <= q.b.hi[j] + 0.3 ? 2 : 0;
+    const seam = e.k !== 'm' && band(a) > 0 && band(a) === band(z);
+    return {
+      e, a, z, m: seam || (mid > q.b.lo[j] && mid < q.b.hi[j]) ? mc : ms,
+      shared: seam && e.k === 'l' && e.t === 'cut' && Math.abs(a - z) < 0.1
+    };
+  });
+  const ends = info.filter(q => !q.shared && q.e.k !== 'm').flatMap(({ e, a, z, m }) => [
+    { c: a, v: e.p[i], m }, { c: z, v: e.p[e.p.length - 2 + i], m }
+  ]);
+
+  const out = info.map(({ e, a, m, shared }) => {
+    const p = [...e.p];
+    for (let n = 0; n < p.length; n += 2) { p[n + i] = m(e.p[n + i]); p[n + j] = mx(e.p[n + j]); }
+    if (shared) { // общий рез крышки и боковины закрывает обе детали
+      const lo = Math.min(e.p[i], e.p[i + 2]), hi = Math.max(e.p[i], e.p[i + 2]);
+      const hits = ends.filter(q => Math.abs(q.c - a) < 0.2 && q.v > lo - 0.2 && q.v < hi + 0.2);
+      const vals = hits.map(q => q.m(q.v));
+      for (const v of [lo, hi]) if (!hits.some(q => Math.abs(q.v - v) < 0.2)) vals.push(mc(v));
+      const up = e.p[i] < e.p[i + 2], x = Math.min(...vals), y = Math.max(...vals);
+      p[i] = up ? x : y; p[i + 2] = up ? y : x;
+    }
+    return { ...e, p: p.map(v => rnd(v, 4)) };
+  });
+  const low = R.low ?? (g.low == null ? undefined : Math.abs(g.lowE - g.low) / (g.s1 - g.s0));
+  return { ents: out, R: { ...R, [dim]: value, low } };
+}
+
