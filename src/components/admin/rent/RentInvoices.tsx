@@ -13,6 +13,7 @@ import {
   Banknote,
   CheckCircle2,
   FilePlus2,
+  FileText,
   Loader2,
   Pencil,
   Plus,
@@ -36,11 +37,13 @@ import {
   RENT_INVOICE_STATE_LABELS,
   type RentInvoice,
   type RentInvoiceState,
+  type RentMeterReading,
   type RentOrg,
   type RentPayment,
   type RentTenant,
 } from "@/lib/rent-shared";
 import { useEscapeClose } from "@/hooks/use-escape-close";
+import { RentInvoiceDocumentModal } from "./RentInvoiceDocument";
 
 type StatusFilter = "all" | "unpaid" | "overdue" | "paid" | "cancelled";
 type KindFilter = "all" | "rent" | "electricity";
@@ -62,6 +65,7 @@ export function RentInvoices({
   tenants,
   invoices,
   payments,
+  meterReadings,
 }: {
   adminPath: string;
   readOnly: boolean;
@@ -69,6 +73,7 @@ export function RentInvoices({
   tenants: RentTenant[];
   invoices: RentInvoice[];
   payments: RentPayment[];
+  meterReadings?: RentMeterReading[];
 }) {
   void adminPath;
   const router = useRouter();
@@ -80,6 +85,7 @@ export function RentInvoices({
   const [editing, setEditing] = useState<RentInvoice | null>(null);
   const [creating, setCreating] = useState(false);
   const [paying, setPaying] = useState<{ inv: RentInvoice; tenant?: RentTenant } | null>(null);
+  const [docInvoice, setDocInvoice] = useState<{ inv: RentInvoice; tenant?: RentTenant } | null>(null);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -282,7 +288,7 @@ export function RentInvoices({
                 <th>Сумма</th>
                 <th>Счёт</th>
                 <th>Статус</th>
-                {!readOnly && <th />}
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -352,9 +358,18 @@ export function RentInvoices({
                       </div>
                     )}
                   </td>
-                  {!readOnly && (
-                    <td>
+                  <td>
                       <div style={{ display: "flex", gap: 4 }}>
+                        {inv.status !== "cancelled" && (
+                          <button
+                            className="admin-btn admin-btn--icon admin-btn--outline"
+                            title="Счёт на оплату (PDF)"
+                            onClick={() => setDocInvoice({ inv, tenant })}
+                          >
+                            <FileText size={14} />
+                          </button>
+                        )}
+                        {!readOnly && (<>
                         {inv.status === "awaiting" && (
                           <button
                             className="admin-btn admin-btn--icon admin-btn--outline"
@@ -420,9 +435,9 @@ export function RentInvoices({
                             <Trash2 size={14} />
                           </button>
                         )}
+                        </>)}
                       </div>
                     </td>
-                  )}
                 </tr>
                 );
               })}
@@ -449,6 +464,17 @@ export function RentInvoices({
           tenant={paying.tenant}
           paidBefore={paidByInvoice.get(paying.inv.id) || 0}
           onClose={() => setPaying(null)}
+        />
+      )}
+
+      {docInvoice && (
+        <RentInvoiceDocumentModal
+          invoice={docInvoice.inv}
+          tenant={docInvoice.tenant ?? null}
+          orgs={orgs}
+          tenants={tenants}
+          readings={meterReadings}
+          onClose={() => setDocInvoice(null)}
         />
       )}
     </div>

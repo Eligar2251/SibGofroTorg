@@ -247,10 +247,34 @@ test("раздел «Штанцы и CAD»: вкладки CAD и Штанцы (
     "Сохранить на сайт",
     'data-d="siteDies"',
     'data-d="siteSheets"',
+    "siteAddSheet",
+    "Добавить лист в базу",
+    "siteSheetName",
     'data-d="siteProducts"',
   ]) {
     assert.ok(app.includes(marker), `в CAD нет: ${marker}`);
   }
+});
+
+test("CAD: лист картона можно добавить в базу прямо из панели «Сайт»", () => {
+  const app = read("public/carton-cad/src/app.js");
+  for (const marker of [
+    "siteAddSheet",
+    "Новый лист в базу",
+    "Марка картона",
+    "Цена за лист, ₽",
+    "data-key=\"siteSheetName\"",
+    "'siteSheetW'",
+    "'siteSheetL'",
+    "'siteSheetPrice'",
+    "data-key=\"siteSheetBoard\"",
+    "/api/admin/carton-calc",
+  ]) {
+    assert.ok(app.includes(marker), `в CAD нет: ${marker}`);
+  }
+  // Запись идёт полной базой со свежих данных (dies калькулятора не теряем):
+  assert.ok(app.includes("database: { ...db, formats }"), "добавление листа пишет базу целиком с сохранением dies");
+  assert.ok(app.includes("Лист добавлен в базу"), "есть подтверждение добавления");
 });
 
 test("шапка админки: без надписи «живые данные», заявки и уведомления уезжают за край экрана", () => {

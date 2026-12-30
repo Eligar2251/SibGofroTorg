@@ -24,7 +24,9 @@ import {
   rentToIso,
   roundMoney2,
   roundReading1,
+  normalizeRentInvoiceVat,
   type RentInvoice,
+  type RentInvoiceVat,
   type RentMeterReading,
   type RentOrg,
   type RentPayment,
@@ -68,15 +70,99 @@ async function nextNumber(key: string): Promise<number> {
   return Number(data);
 }
 
+// ── Реквизиты для печатных счетов (fallback до миграции) ──
+//
+// Поля legal_name/kpp/address у арендаторов и kpp/address/invoice_resp/
+// invoice_vat у организаций добавляет supabase/migration_rent_invoice_details.sql.
+// Если миграция ещё не применена, значения хранятся в settings
+// (как тариф ЭЭ выше) и подмешиваются при чтении — сайт не ломается.
+
+const INVOICE_DETAILS_FALLBACK_SETTING_KEY = "rent_invoice_details_state";
+
+export interface RentTenantInvoiceDetails {
+  legalName?: string | null;
+  kpp?: string | null;
+  address?: string | null;
+}
+
+export interface RentOrgInvoiceDetails {
+  kpp?: string | null;
+  address?: string | null;
+  invoiceResp?: string | null;
+  invoiceVat?: RentInvoiceVat;
+}
+
+interface RentInvoiceDetailsFallback {
+  tenants?: Record<string, RentTenantInvoiceDetails>;
+  orgs?: Record<string, RentOrgInvoiceDetails>;
+}
+
+async function getRentInvoiceDetailsFallback(): Promise<RentInvoiceDetailsFallback> {
+  try {
+    const db = getAdminDb();
+    const { data, error } = await db
+      .from("settings")
+      .select("value")
+      .eq("key", INVOICE_DETAILS_FALLBACK_SETTING_KEY)
+      .maybeSingle();
+    if (error || !data?.value) return {};
+    const parsed = JSON.parse(data.value);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveRentInvoiceDetailsFallback(
+  next: RentInvoiceDetailsFallback
+): Promise<void> {
+  const db = getAdminDb();
+  await db.from("settings").upsert(
+    {
+      key: INVOICE_DETAILS_FALLBACK_SETTING_KEY,
+      value: JSON.stringify(next),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "key" }
+  );
+}
+
+async function saveTenantInvoiceDetailsFallback(
+  tenantId: string,
+  details: RentTenantInvoiceDetails
+): Promise<void> {
+  const fb = await getRentInvoiceDetailsFallback();
+  await saveRentInvoiceDetailsFallback({
+    ...fb,
+    tenants: { ...(fb.tenants || {}), [tenantId]: details },
+  });
+}
+
+async function saveOrgInvoiceDetailsFallback(
+  orgId: string,
+  details: RentOrgInvoiceDetails
+): Promise<void> {
+  const fb = await getRentInvoiceDetailsFallback();
+  await saveRentInvoiceDetailsFallback({
+    ...fb,
+    orgs: {
+      ...(fb.orgs || {}),
+      [orgId]: { ...(fb.orgs?.[orgId] || {}), ...details },
+    },
+  });
+}
+
 // ── Организации ──────────────────────────────────────────
 
-function mapOrg(row: any): RentOrg {
+function mapOrg(row: any, fb?: RentOrgInvoiceDetails): RentOrg {
   return {
     id: row.id,
     name: row.name,
     shortName: row.short_name || row.name,
     legalName: row.legal_name ?? null,
     inn: row.inn ?? null,
+    kpp: row.kpp ?? fb?.kpp ?? null,
+    address: row.address ?? fb?.address ?? null,
     bankAccount: row.bank_account ?? null,
     bankName: row.bank_name ?? null,
     bik: row.bik ?? null,
@@ -84,15 +170,20 @@ function mapOrg(row: any): RentOrg {
     payDay: Number(row.pay_day) || 3,
     invoiceDay: Number(row.invoice_day) || 25,
     paysToOrgId: row.pays_to_org_id ?? null,
+    invoiceResp: row.invoice_resp ?? fb?.invoiceResp ?? null,
+    invoiceVat: normalizeRentInvoiceVat(row.invoice_vat ?? fb?.invoiceVat),
     comment: row.comment ?? null,
   };
 }
 
 export async function getRentOrgs(): Promise<RentOrg[]> {
   const db = getAdminDb();
-  const { data, error } = await db.from("rent_orgs").select("*").order("id");
+  const [{ data, error }, fb] = await Promise.all([
+    db.from("rent_orgs").select("*").order("id"),
+    getRentInvoiceDetailsFallback(),
+  ]);
   if (error) throw error;
-  return (data || []).map(mapOrg);
+  return (data || []).map((row) => mapOrg(row, fb.orgs?.[row.id]));
 }
 
 export async function updateRentOrg(
@@ -102,12 +193,16 @@ export async function updateRentOrg(
     shortName: string;
     legalName: string | null;
     inn: string | null;
+    kpp: string | null;
+    address: string | null;
     bankAccount: string | null;
     bankName: string | null;
     bik: string | null;
     correspondentAccount: string | null;
     payDay: number;
     invoiceDay: number;
+    invoiceResp: string | null;
+    invoiceVat: RentInvoiceVat;
     comment: string | null;
   }>
 ): Promise<void> {
@@ -124,7 +219,41 @@ export async function updateRentOrg(
   if (data.payDay !== undefined) payload.pay_day = Math.min(31, Math.max(1, Number(data.payDay) || 3));
   if (data.invoiceDay !== undefined) payload.invoice_day = Math.min(31, Math.max(1, Number(data.invoiceDay) || 25));
   if (data.comment !== undefined) payload.comment = cleanText(data.comment);
-  const { error } = await db.from("rent_orgs").update(payload).eq("id", id);
+
+  // Поля печатного счёта (migration_rent_invoice_details.sql). До миграции
+  // их нет в БД — тогда сохраняем в fallback и подмешиваем при чтении.
+  const detailsPayload: Record<string, any> = {};
+  const detailsFallback: RentOrgInvoiceDetails = {};
+  if (data.kpp !== undefined) {
+    detailsPayload.kpp = cleanText(data.kpp, 40);
+    detailsFallback.kpp = detailsPayload.kpp;
+  }
+  if (data.address !== undefined) {
+    detailsPayload.address = cleanText(data.address, 500);
+    detailsFallback.address = detailsPayload.address;
+  }
+  if (data.invoiceResp !== undefined) {
+    detailsPayload.invoice_resp = cleanText(data.invoiceResp, 200);
+    detailsFallback.invoiceResp = detailsPayload.invoice_resp;
+  }
+  if (data.invoiceVat !== undefined) {
+    detailsPayload.invoice_vat = normalizeRentInvoiceVat(data.invoiceVat);
+    detailsFallback.invoiceVat = detailsPayload.invoice_vat;
+  }
+
+  const fullPayload = { ...payload, ...detailsPayload };
+  let { error } = await db.from("rent_orgs").update(fullPayload).eq("id", id);
+  if (
+    error &&
+    Object.keys(detailsPayload).length > 0 &&
+    isMissingColumnOrTableError(error)
+  ) {
+    const retry = await db.from("rent_orgs").update(payload).eq("id", id);
+    error = retry.error;
+    if (!error) {
+      await saveOrgInvoiceDetailsFallback(id, detailsFallback);
+    }
+  }
   if (error) throw error;
   bumpRent();
 }
@@ -181,13 +310,18 @@ function isMissingColumnOrTableError(err: any): boolean {
     msg.includes("schema cache") ||
     msg.includes("electricity_tariff") ||
     msg.includes("rent_meter_readings") ||
+    msg.includes("legal_name") ||
+    msg.includes("invoice_resp") ||
+    msg.includes("invoice_vat") ||
+    msg.includes("kpp") ||
     msg.includes("kind")
   );
 }
 
 function mapTenant(
   row: any,
-  fallbackTariffs?: Record<string, number>
+  fallbackTariffs?: Record<string, number>,
+  invoiceDetails?: RentTenantInvoiceDetails
 ): RentTenant {
   const rawTariff =
     row.electricity_tariff != null
@@ -217,6 +351,9 @@ function mapTenant(
     phone: row.phone ?? null,
     email: row.email ?? null,
     inn: row.inn ?? null,
+    legalName: row.legal_name ?? invoiceDetails?.legalName ?? null,
+    kpp: row.kpp ?? invoiceDetails?.kpp ?? null,
+    address: row.address ?? invoiceDetails?.address ?? null,
     comment: row.comment ?? null,
     status: row.status === "archived" ? "archived" : "active",
   };
@@ -224,12 +361,15 @@ function mapTenant(
 
 export async function getRentTenants(): Promise<RentTenant[]> {
   const db = getAdminDb();
-  const [{ data, error }, fallback] = await Promise.all([
+  const [{ data, error }, fallback, invoiceDetails] = await Promise.all([
     db.from("rent_tenants").select("*").order("name"),
     getElectricityFallbackState(),
+    getRentInvoiceDetailsFallback(),
   ]);
   if (error) throw error;
-  return (data || []).map((row) => mapTenant(row, fallback.tariffs));
+  return (data || []).map((row) =>
+    mapTenant(row, fallback.tariffs, invoiceDetails.tenants?.[row.id])
+  );
 }
 
 export interface RentTenantInput {
@@ -249,13 +389,17 @@ export interface RentTenantInput {
   phone?: string | null;
   email?: string | null;
   inn?: string | null;
+  legalName?: string | null;
+  kpp?: string | null;
+  address?: string | null;
   comment?: string | null;
   status?: "active" | "archived";
 }
 
 function tenantPayload(
   d: RentTenantInput,
-  includeElectricityTariff = true
+  includeElectricityTariff = true,
+  includeInvoiceDetails = true
 ): Record<string, any> {
   const name = String(d.name || "").trim();
   if (!name) throw new Error("Укажите название арендатора");
@@ -291,64 +435,110 @@ function tenantPayload(
   if (includeElectricityTariff) {
     payload.electricity_tariff = electricityTariff;
   }
+  if (includeInvoiceDetails) {
+    payload.legal_name = cleanText(d.legalName, 300);
+    payload.kpp = cleanText(d.kpp, 40);
+    payload.address = cleanText(d.address, 500);
+  }
   return payload;
+}
+
+function tenantInvoiceDetails(d: RentTenantInput): RentTenantInvoiceDetails {
+  return {
+    legalName: cleanText(d.legalName, 300),
+    kpp: cleanText(d.kpp, 40),
+    address: cleanText(d.address, 500),
+  };
+}
+
+/** Сохраняет в fallback-хранилища те поля, которые не попали в БД
+ * (миграции ещё не применены): тариф ЭЭ и/или реквизиты для счёта. */
+async function saveStrippedTenantFallbacks(
+  tenantId: string,
+  data: RentTenantInput,
+  strippedTariff: boolean,
+  strippedInvoiceDetails: boolean
+): Promise<void> {
+  if (strippedTariff && data.electricityTariff != null) {
+    const fb = await getElectricityFallbackState();
+    await saveElectricityFallbackState({
+      ...fb,
+      tariffs: {
+        ...(fb.tariffs || {}),
+        [tenantId]: roundMoney2(Number(data.electricityTariff) || DEFAULT_ELECTRICITY_TARIFF),
+      },
+    });
+  }
+  if (strippedInvoiceDetails) {
+    await saveTenantInvoiceDetailsFallback(tenantId, tenantInvoiceDetails(data));
+  }
 }
 
 export async function createRentTenant(data: RentTenantInput): Promise<{ id: string }> {
   const db = getAdminDb();
-  let { data: result, error } = await db
-    .from("rent_tenants")
-    .insert(tenantPayload(data, true))
-    .select("id")
-    .single();
-  if (error && isMissingColumnOrTableError(error)) {
-    const retry = await db
+  // Попытки от полного payload к урезанным: сначала со всеми новыми
+  // колонками, затем без реквизитов счёта, затем ещё и без тарифа ЭЭ.
+  const attempts: { tariff: boolean; details: boolean }[] = [
+    { tariff: true, details: true },
+    { tariff: true, details: false },
+    { tariff: false, details: false },
+  ];
+  let result: { id: string } | null = null;
+  let error: any = null;
+  let usedAttempt = attempts[0];
+  for (const attempt of attempts) {
+    const res = await db
       .from("rent_tenants")
-      .insert(tenantPayload(data, false))
+      .insert(tenantPayload(data, attempt.tariff, attempt.details))
       .select("id")
       .single();
-    result = retry.data;
-    error = retry.error;
-    if (!error && result?.id && data.electricityTariff != null) {
-      const fb = await getElectricityFallbackState();
-      await saveElectricityFallbackState({
-        ...fb,
-        tariffs: {
-          ...(fb.tariffs || {}),
-          [result.id]: roundMoney2(Number(data.electricityTariff) || DEFAULT_ELECTRICITY_TARIFF),
-        },
-      });
-    }
+    result = res.data;
+    error = res.error;
+    usedAttempt = attempt;
+    if (!error) break;
+    if (!isMissingColumnOrTableError(error)) break;
   }
   if (error || !result) throw error || new Error("Не удалось создать арендатора");
+  if (!usedAttempt.tariff || !usedAttempt.details) {
+    await saveStrippedTenantFallbacks(
+      result.id,
+      data,
+      !usedAttempt.tariff,
+      !usedAttempt.details
+    );
+  }
   bumpRent();
   return { id: result.id };
 }
 
 export async function updateRentTenant(id: string, data: RentTenantInput): Promise<void> {
   const db = getAdminDb();
-  let { error } = await db
-    .from("rent_tenants")
-    .update(tenantPayload(data, true))
-    .eq("id", id);
-  if (error && isMissingColumnOrTableError(error)) {
-    const retry = await db
+  const attempts: { tariff: boolean; details: boolean }[] = [
+    { tariff: true, details: true },
+    { tariff: true, details: false },
+    { tariff: false, details: false },
+  ];
+  let error: any = null;
+  let usedAttempt = attempts[0];
+  for (const attempt of attempts) {
+    const res = await db
       .from("rent_tenants")
-      .update(tenantPayload(data, false))
+      .update(tenantPayload(data, attempt.tariff, attempt.details))
       .eq("id", id);
-    error = retry.error;
-    if (!error && data.electricityTariff != null) {
-      const fb = await getElectricityFallbackState();
-      await saveElectricityFallbackState({
-        ...fb,
-        tariffs: {
-          ...(fb.tariffs || {}),
-          [id]: roundMoney2(Number(data.electricityTariff) || DEFAULT_ELECTRICITY_TARIFF),
-        },
-      });
-    }
+    error = res.error;
+    usedAttempt = attempt;
+    if (!error) break;
+    if (!isMissingColumnOrTableError(error)) break;
   }
   if (error) throw error;
+  if (!usedAttempt.tariff || !usedAttempt.details) {
+    await saveStrippedTenantFallbacks(
+      id,
+      data,
+      !usedAttempt.tariff,
+      !usedAttempt.details
+    );
+  }
   bumpRent();
 }
 

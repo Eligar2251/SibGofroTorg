@@ -181,6 +181,7 @@ export function RentManager({
           tenants={tenants}
           invoices={invoices}
           payments={payments}
+          meterReadings={meterReadings}
         />
       )}
       {tab === "scheme" && (

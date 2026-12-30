@@ -45,6 +45,8 @@ export function RentOrgSettings({
           <div className="admin-modal__desc">
             «Крайний день оплаты» и «День выставления счёта» действуют для всех
             арендаторов организации, если у арендатора не задано исключение.
+            Полное наименование, КПП, адрес, ответственный и НДС используются
+            в печатном счёте на оплату (поставщик/получатель).
           </div>
           <div className="admin-stack" style={{ padding: "0 20px", gap: 14 }}>
             {orgs.map((org) => (
@@ -97,6 +99,11 @@ function OrgSettingsForm({
     bik: org.bik || "",
     correspondentAccount: org.correspondentAccount || "",
     inn: org.inn || "",
+    kpp: org.kpp || "",
+    address: org.address || "",
+    legalName: org.legalName || "",
+    invoiceResp: org.invoiceResp || "",
+    invoiceVat: org.invoiceVat || "none",
     comment: org.comment || "",
   });
   const set = (key: string, value: any) => setForm((f) => ({ ...f, [key]: value }));
@@ -117,6 +124,11 @@ function OrgSettingsForm({
           bik: form.bik || null,
           correspondentAccount: form.correspondentAccount || null,
           inn: form.inn || null,
+          kpp: form.kpp || null,
+          address: form.address || null,
+          legalName: form.legalName || null,
+          invoiceResp: form.invoiceResp || null,
+          invoiceVat: form.invoiceVat || "none",
           comment: form.comment || null,
         }),
       });
@@ -190,6 +202,40 @@ function OrgSettingsForm({
               value={form.correspondentAccount}
               onChange={(e) => set("correspondentAccount", e.target.value)}
             />
+          </div>
+          <div className="admin-field" style={{ gridColumn: "1 / -1" }}>
+            <label className="admin-label">Полное наименование (в счёт — получатель)</label>
+            <input className="admin-input" value={form.legalName} onChange={(e) => set("legalName", e.target.value)} />
+          </div>
+          <div className="admin-field">
+            <label className="admin-label">КПП (в счёт)</label>
+            <input className="admin-input" value={form.kpp} onChange={(e) => set("kpp", e.target.value)} />
+          </div>
+          <div className="admin-field" style={{ gridColumn: "span 2" }}>
+            <label className="admin-label">Юридический адрес (в счёт)</label>
+            <input className="admin-input" value={form.address} onChange={(e) => set("address", e.target.value)} />
+          </div>
+          <div className="admin-field" style={{ gridColumn: "span 2" }}>
+            <label className="admin-label">Ответственный (расшифровка подписи в счёте)</label>
+            <input
+              className="admin-input"
+              value={form.invoiceResp}
+              onChange={(e) => set("invoiceResp", e.target.value)}
+              placeholder="Фамилия И. О."
+            />
+          </div>
+          <div className="admin-field">
+            <label className="admin-label">НДС в счетах</label>
+            <select
+              className="admin-select"
+              value={form.invoiceVat}
+              onChange={(e) => set("invoiceVat", e.target.value)}
+            >
+              <option value="none">без НДС</option>
+              <option value="20">НДС 20%</option>
+              <option value="10">НДС 10%</option>
+              <option value="0">НДС 0%</option>
+            </select>
           </div>
           <div className="admin-field" style={{ gridColumn: "span 2" }}>
             <label className="admin-label">Комментарий</label>
