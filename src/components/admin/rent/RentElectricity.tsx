@@ -62,7 +62,18 @@ import {
   type RentTenant,
 } from "@/lib/rent-shared";
 import { QuickPayModal } from "./RentInvoices";
-import { RentInvoiceDocumentModal } from "./RentInvoiceDocument";
+import {
+  RentInvoiceDocumentModal,
+  RentInvoiceDocumentView,
+  generateInvoicePdfBlob,
+  downloadBlob,
+} from "./RentInvoiceDocument";
+import {
+  buildRentInvoiceDocument,
+  collectRentInvoiceDocWarnings,
+  rentInvoiceDocFilename,
+  type RentInvoiceDocumentData,
+} from "@/lib/rent-invoice-document";
 import { useEscapeClose } from "@/hooks/use-escape-close";
 
 const STATE_BADGE: Record<RentInvoiceState, string> = {
@@ -191,6 +202,15 @@ export function RentElectricity({
   // Окно выбора арендатора для печатного счёта (кнопка в шапке вместо
   // старой печати ведомости): клик по арендатору открывает счёт.
   const [showInvoicePicker, setShowInvoicePicker] = useState(false);
+  // Пакетная выгрузка счетов: отмеченные контрагенты, прогресс и
+  // скрытые бланки (рендерятся только ради HTML для сборки PDF в ZIP).
+  const [pickerSelection, setPickerSelection] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState("");
+  const [bulkDocs, setBulkDocs] = useState<
+    { key: string; doc: RentInvoiceDocumentData }[]
+  >([]);
+  const bulkContainerRef = useRef<HTMLDivElement | null>(null);
 
   const endInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -667,6 +687,197 @@ export function RentElectricity({
     }
   }, [pendingDoc, invoices, tenants]);
 
+  // Строки, по которым можно выставить счёт за ЭЭ: счёт уже есть или
+  // показания заполнены и дают положительную сумму.
+  function eligibleInvoiceRows() {
+    return tableRows.filter(
+      (r) => r.linkedInvoice || (r.calc.valid && r.calc.amount > 0)
+    );
+  }
+
+  function openInvoicePicker() {
+    setPickerSelection(eligibleInvoiceRows().map((r) => r.tenant.id));
+    setShowInvoicePicker(true);
+  }
+
+  // «Выставить счета и скачать архив»: сохраняет показания отмеченных
+  // контрагентов (счета за ЭЭ выставляются автоматически), собирает
+  // печатный PDF по каждому и скачивает всё одним ZIP-архивом.
+  async function issueInvoicesArchive() {
+    const selected = eligibleInvoiceRows().filter((r) =>
+      pickerSelection.includes(r.tenant.id)
+    );
+    if (selected.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      setBulkProgress("Выставляем счета…");
+      const items = selected.map((r) => ({
+        tenantId: r.tenant.id,
+        period: activePeriod,
+        tariff: r.tariffNum,
+        readingStart: r.startNum,
+        readingEnd: r.endNum,
+        syncInvoice: true,
+        updateTenantTariff: true,
+      }));
+      const res = await fetch("/api/admin/rent/electricity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Не удалось выставить счета");
+
+      const savedReadings: RentMeterReading[] = Array.isArray(data.readings)
+        ? data.readings
+        : [];
+      if (savedReadings.length > 0) {
+        setReadings((prev) => {
+          const map = new Map(
+            prev.map((r) => [
+              `${r.tenantId}:${normalizeElectricityPeriod(r.period)}`,
+              r,
+            ])
+          );
+          for (const r of savedReadings) {
+            map.set(
+              `${r.tenantId}:${normalizeElectricityPeriod(r.period)}`,
+              r
+            );
+          }
+          return [...map.values()];
+        });
+      }
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of selected) {
+          if (next[r.tenant.id]) {
+            next[r.tenant.id] = { ...next[r.tenant.id], dirty: false };
+          }
+        }
+        return next;
+      });
+
+      const freshInvoices: RentInvoice[] = Array.isArray(data.invoices)
+        ? data.invoices
+        : [];
+      if (freshInvoices.length > 0) {
+        setInvoices((prev) => {
+          const map = new Map(prev.map((i) => [i.id, i]));
+          for (const inv of freshInvoices) map.set(inv.id, inv);
+          return [...map.values()];
+        });
+      }
+
+      // Актуальный список показаний для бланков: прежние + только что сохранённые.
+      const readingsMap = new Map(
+        readings.map((r) => [
+          `${r.tenantId}:${normalizeElectricityPeriod(r.period)}`,
+          r,
+        ])
+      );
+      for (const r of savedReadings) {
+        readingsMap.set(
+          `${r.tenantId}:${normalizeElectricityPeriod(r.period)}`,
+          r
+        );
+      }
+      const allReadingsForDocs = [...readingsMap.values()];
+
+      const targets: { row: (typeof selected)[number]; inv: RentInvoice }[] = [];
+      for (const row of selected) {
+        const inv =
+          freshInvoices.find(
+            (i) =>
+              i.tenantId === row.tenant.id &&
+              i.periodStart === activePeriod &&
+              isElectricityInvoice(i) &&
+              i.status !== "cancelled"
+          ) || row.linkedInvoice;
+        if (inv) targets.push({ row, inv });
+      }
+      if (targets.length === 0) {
+        throw new Error(
+          "Счета не выставились: проверьте, что по отмеченным контрагентам расход больше 0 кВт⋅ч."
+        );
+      }
+
+      const docs = targets.map((t) => ({
+        key: t.row.tenant.id,
+        doc: buildRentInvoiceDocument({
+          invoice: t.inv,
+          tenant: t.row.tenant,
+          supplierOrg: orgs.find((o) => o.id === t.inv.accountOrgId) || null,
+          readings: allReadingsForDocs,
+        }),
+      }));
+      setBulkDocs(docs);
+      // Даём React отрендерить скрытые бланки, чтобы забрать их HTML.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const JSZip = (await import("jszip")).default;
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+      const failed: string[] = [];
+      let successCount = 0;
+
+      for (let idx = 0; idx < targets.length; idx++) {
+        const t = targets[idx];
+        setBulkProgress(
+          `Собираем PDF ${idx + 1}/${targets.length}: ${t.row.tenant.name}…`
+        );
+        try {
+          const host = bulkContainerRef.current?.querySelector(
+            `[data-bulk-doc="${t.row.tenant.id}"] .ridoc`
+          ) as HTMLElement | null;
+          const inner = host?.innerHTML;
+          if (!inner) throw new Error("бланк не отрисовался");
+          const blob = await generateInvoicePdfBlob(inner);
+          let fname = rentInvoiceDocFilename(docs[idx].doc);
+          if (usedNames.has(fname)) {
+            const base = fname.replace(/\.pdf$/i, "");
+            let n = 2;
+            while (usedNames.has(`${base}_${n}.pdf`)) n++;
+            fname = `${base}_${n}.pdf`;
+          }
+          usedNames.add(fname);
+          zip.file(fname, blob);
+          successCount++;
+        } catch (e: any) {
+          console.error(e);
+          failed.push(t.row.tenant.name);
+        }
+      }
+      setBulkDocs([]);
+
+      if (successCount === 0) {
+        throw new Error(
+          "Не удалось собрать PDF ни по одному контрагенту. Попробуйте одиночную кнопку «Счёт» в строке таблицы."
+        );
+      }
+
+      const zipBlob = await zip.generateAsync({ type: "blob" });
+      const monthPart =
+        rentMonthLabel(activeMonth).replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "") ||
+        activeMonth;
+      downloadBlob(zipBlob, `Счета_ЭЭ_${monthPart}.zip`);
+
+      setShowInvoicePicker(false);
+      setNotice(
+        `Выставлены счета за ЭЭ и скачан архив: ${successCount} PDF за ${rentMonthLabel(activeMonth)}.${failed.length > 0 ? ` Не собрались: ${failed.join(", ")}.` : ""}`
+      );
+      router.refresh();
+    } catch (e: any) {
+      setError(e.message || "Ошибка выставления счетов");
+    } finally {
+      setBulkDocs([]);
+      setBulkBusy(false);
+      setBulkProgress("");
+    }
+  }
+
   // Пакетное сохранение всех строк за выбранный месяц
   async function saveAllForMonth() {
     for (const row of tableRows) {
@@ -969,10 +1180,10 @@ export function RentElectricity({
           <button
             type="button"
             className="admin-btn admin-btn--primary"
-            onClick={() => setShowInvoicePicker(true)}
-            title="Печатный счёт на оплату за ЭЭ клиенту (PDF) — с подстановкой контрагента и стоимости. Выберите арендатора в открывшемся окне"
+            onClick={openInvoicePicker}
+            title="Отметьте контрагентов (всех или часть) — счета за ЭЭ выставятся по показаниям и скачается ZIP-архив с PDF-счётами по каждому"
           >
-            <FileText size={14} /> Счёт PDF клиенту
+            <FileText size={14} /> Счета PDF клиенту
           </button>
 
           {!readOnly && (
@@ -1028,10 +1239,10 @@ export function RentElectricity({
               Начальное показание подставляется автоматически из конечного за
               прошлый месяц. Введите конечное показание — расход и сумма
               рассчитаются мгновенно, а при сохранении запишутся в счета за ЭЭ.
-              Печатный счёт клиенту — кнопка «Счёт PDF клиенту» сверху
-              (выбор арендатора за выбранный месяц) или кнопка «Счёт»
-              в строке таблицы. Если показания ещё не сохранены, счёт
-              сначала выставится автоматически, потом откроется бланк.
+              Счета клиентам — кнопка «Счета PDF клиенту» сверху: отметьте
+              контрагентов (всех или часть), нажмите «Выставить счета и
+              скачать архив» — счета выставятся по показаниям и скачается
+              ZIP с PDF по каждому. Одиночный счёт — кнопка «Счёт» в строке.
             </div>
           </div>
           <span className="admin-muted" style={{ fontSize: 13 }}>
@@ -1789,24 +2000,48 @@ export function RentElectricity({
         />
       )}
 
+      {/* Скрытые бланки для пакетной сборки PDF: рендер только ради HTML */}
+      {bulkDocs.length > 0 && (
+        <div
+          ref={bulkContainerRef}
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            left: -10000,
+            top: 0,
+            width: 840,
+            pointerEvents: "none",
+          }}
+        >
+          {bulkDocs.map((bd) => (
+            <div key={bd.key} data-bulk-doc={bd.key}>
+              <RentInvoiceDocumentView doc={bd.doc} />
+            </div>
+          ))}
+        </div>
+      )}
+
       {showInvoicePicker && (
         <ModalPortal>
           <div
             className="admin-modal-overlay"
             data-admin="true"
-            onClick={() => setShowInvoicePicker(false)}
+            onClick={() => {
+              if (!bulkBusy) setShowInvoicePicker(false);
+            }}
           >
             <div
               className="admin-modal"
-              style={{ maxWidth: 620 }}
+              style={{ maxWidth: 680 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="admin-modal__head">
                 <h3 className="admin-modal__title">
-                  Счёт PDF клиенту — {rentMonthLabel(activeMonth)}
+                  Счета PDF клиентам — {rentMonthLabel(activeMonth)}
                 </h3>
                 <button
                   className="admin-modal__close"
+                  disabled={bulkBusy}
                   onClick={() => setShowInvoicePicker(false)}
                   aria-label="Закрыть"
                 >
@@ -1814,52 +2049,146 @@ export function RentElectricity({
                 </button>
               </div>
               <div className="admin-modal__desc">
-                Выберите арендатора: откроется печатный счёт на оплату за ЭЭ
-                с его реквизитами и суммой по показаниям, откуда можно
-                скачать PDF клиенту. Если показания ещё не сохранены,
-                счёт будет выставлен автоматически перед открытием.
+                Отметьте контрагентов (всех или часть). Кнопка внизу
+                выставит счета за ЭЭ по показаниям за выбранный месяц и
+                скачает ZIP-архив: по одному PDF-счёту на каждого — с его
+                реквизитами (ИНН, КПП, адрес из карточки) и суммой.
+                Реквизиты заполняются в карточке арендатора («Арендаторы»)
+                и в «Организации и реквизиты».
               </div>
-              <div className="admin-stack" style={{ padding: "0 20px 20px", gap: 8 }}>
-                {tableRows.filter(
-                  (r) => r.linkedInvoice || (r.calc.valid && r.calc.amount > 0)
-                ).length === 0 && (
+              <div className="admin-stack" style={{ padding: "0 20px", gap: 6 }}>
+                {eligibleInvoiceRows().length === 0 ? (
                   <div className="admin-muted" style={{ fontSize: 13 }}>
                     Нет арендаторов с заполненными показаниями за этот месяц.
                     Введите конечное показание в таблице — здесь появится
                     список для выставления счетов.
                   </div>
-                )}
-                {tableRows
-                  .filter(
-                    (r) => r.linkedInvoice || (r.calc.valid && r.calc.amount > 0)
-                  )
-                  .map((row) => (
-                    <button
-                      key={row.tenant.id}
-                      type="button"
-                      className="admin-btn admin-btn--outline"
+                ) : (
+                  <>
+                    <div
                       style={{
-                        justifyContent: "space-between",
-                        width: "100%",
-                        textAlign: "left",
-                      }}
-                      onClick={() => {
-                        setShowInvoicePicker(false);
-                        void openInvoiceForRow(row);
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        marginBottom: 4,
                       }}
                     >
-                      <span>
-                        <FileText size={13} style={{ marginRight: 6 }} />
-                        {row.tenant.name}
-                        {row.tenant.office ? ` · ${row.tenant.office}` : ""}
-                      </span>
                       <span className="admin-muted" style={{ fontSize: 12 }}>
-                        {row.linkedInvoice
-                          ? `счёт ЭЭ-${row.linkedInvoice.number} · ${rentFmt(row.linkedInvoice.amount)} ₽`
-                          : `расход ${rentFmtDec(row.calc.consumption, 1)} кВт⋅ч · ${rentFmt(row.calc.amount)} ₽ (счёт выставится при открытии)`}
+                        Отмечено: {pickerSelection.length} из{" "}
+                        {eligibleInvoiceRows().length}
                       </span>
-                    </button>
-                  ))}
+                      <span style={{ flex: 1 }} />
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn--ghost admin-btn--sm"
+                        disabled={bulkBusy}
+                        onClick={() =>
+                          setPickerSelection(
+                            eligibleInvoiceRows().map((r) => r.tenant.id)
+                          )
+                        }
+                      >
+                        Выбрать всех
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn--ghost admin-btn--sm"
+                        disabled={bulkBusy}
+                        onClick={() => setPickerSelection([])}
+                      >
+                        Снять выбор
+                      </button>
+                    </div>
+                    {eligibleInvoiceRows().map((row) => {
+                      const warnings = collectRentInvoiceDocWarnings({
+                        tenant: row.tenant,
+                        supplierOrg:
+                          orgs.find((o) => o.id === row.tenant.orgId) || null,
+                      });
+                      const checked = pickerSelection.includes(row.tenant.id);
+                      return (
+                        <label
+                          key={row.tenant.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 10,
+                            padding: "8px 10px",
+                            border: "1px solid var(--adm-border, #ddd)",
+                            borderRadius: 6,
+                            cursor: bulkBusy ? "wait" : "pointer",
+                            background: checked
+                              ? "var(--adm-paper-warm, #faf6ee)"
+                              : undefined,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={bulkBusy}
+                            onChange={(e) => {
+                              setPickerSelection((prev) =>
+                                e.target.checked
+                                  ? [...prev, row.tenant.id]
+                                  : prev.filter((id) => id !== row.tenant.id)
+                              );
+                            }}
+                          />
+                          <span style={{ flex: 1, fontSize: 13 }}>
+                            <b>{row.tenant.name}</b>
+                            {row.tenant.office ? ` · ${row.tenant.office}` : ""}
+                            {warnings.length > 0 && (
+                              <span
+                                className="admin-badge admin-badge--amber"
+                                style={{ marginLeft: 8 }}
+                                title={warnings.join("; ")}
+                              >
+                                нет реквизитов
+                              </span>
+                            )}
+                          </span>
+                          <span className="admin-muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                            {row.linkedInvoice
+                              ? `счёт ЭЭ-${row.linkedInvoice.number} · ${rentFmt(row.linkedInvoice.amount)} ₽`
+                              : `расход ${rentFmtDec(row.calc.consumption, 1)} кВт⋅ч · ${rentFmt(row.calc.amount)} ₽`}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+              <div className="admin-modal__actions">
+                {bulkProgress && (
+                  <span className="admin-muted" style={{ fontSize: 12 }}>
+                    {bulkProgress}
+                  </span>
+                )}
+                <span style={{ flex: 1 }} />
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--ghost"
+                  disabled={bulkBusy}
+                  onClick={() => setShowInvoicePicker(false)}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--primary"
+                  disabled={bulkBusy || pickerSelection.length === 0}
+                  onClick={() => void issueInvoicesArchive()}
+                >
+                  {bulkBusy ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <FileText size={14} />
+                  )}
+                  Выставить счета и скачать архив
+                  {pickerSelection.length > 0
+                    ? ` (${pickerSelection.length})`
+                    : ""}
+                </button>
               </div>
             </div>
           </div>
