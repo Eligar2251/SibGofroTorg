@@ -7,6 +7,8 @@
 //   • строка ЭЭ разворачивается по показаниям (расход × тариф),
 //     при ручной правке суммы — одной строкой на сумму счёта;
 //   • сумма прописью, НДС, имя файла «контрагент + месяц»;
+//   • месяц строки и имени файла — из периода счёта (любой месяц,
+//     включая переход через год);
 //   • подсказки о незаполненных реквизитах карточек.
 // Запуск: npm run test:rent-invoice-doc
 // =========================================================
@@ -175,6 +177,43 @@ test("ЭЭ: стороны из карточек, строка по показа
     "Счет_ЭЭ-287_ООО НООСФЕРА_Ноябрь 2026.pdf"
   );
   assert.deepEqual(collectRentInvoiceDocWarnings({ tenant, supplierOrg }), []);
+});
+
+test("ЭЭ: месяц счёта следует за периодом выставления, а не зашит в ноябрь", () => {
+  const decInvoice = {
+    ...electricityInvoice,
+    periodStart: "2026-12-01",
+    periodEnd: "2026-12-31",
+    comment:
+      "[ЭЭ] Электроэнергия за декабрь 2026: 123,4 кВт⋅ч × 9 ₽ (1 000 → 1 123,4)",
+  };
+  const decReading = { ...reading, period: "2026-12-01" };
+  const decDoc = buildRentInvoiceDocument({
+    invoice: decInvoice,
+    tenant,
+    supplierOrg,
+    readings: [decReading],
+  });
+  assert.match(decDoc.items[0].name, /Электроэнергия за декабрь 2026 г\./);
+  assert.match(rentInvoiceDocFilename(decDoc), /Декабрь 2026\.pdf$/);
+
+  // Переход через год тоже должен работать.
+  const janInvoice = {
+    ...decInvoice,
+    periodStart: "2027-01-01",
+    periodEnd: "2027-01-31",
+    comment:
+      "[ЭЭ] Электроэнергия за январь 2027: 123,4 кВт⋅ч × 9 ₽ (1 000 → 1 123,4)",
+  };
+  const janReading = { ...decReading, period: "2027-01-01" };
+  const janDoc = buildRentInvoiceDocument({
+    invoice: janInvoice,
+    tenant,
+    supplierOrg,
+    readings: [janReading],
+  });
+  assert.match(janDoc.items[0].name, /Электроэнергия за январь 2027 г\./);
+  assert.match(rentInvoiceDocFilename(janDoc), /Январь 2027\.pdf$/);
 });
 
 test("ЭЭ: вручную изменённая сумма не расходится с показаниями — одна строка на сумму счёта", () => {
