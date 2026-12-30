@@ -6,7 +6,8 @@
 //     расхода кВт⋅ч и суммы по индивидуальному тарифу, по стандарту 9 ₽)
 //   - Автоматическая запись итогов в счета за ЭЭ (кто сколько должен)
 //   - Модальное окно полной истории показаний по клику на арендатора
-//   - Выгрузка ведомости на печать / PDF
+//   - Печатный счёт на оплату за ЭЭ клиенту (PDF) из карточек
+//     контрагента и организации: кнопка сверху и в каждой строке
 // =========================================================
 
 "use client";
@@ -26,7 +27,6 @@ import {
   Loader2,
   Pencil,
   Plus,
-  Printer,
   RotateCcw,
   Save,
   Search,
@@ -188,6 +188,9 @@ export function RentElectricity({
     period: string;
     at: number;
   } | null>(null);
+  // Окно выбора арендатора для печатного счёта (кнопка в шапке вместо
+  // старой печати ведомости): клик по арендатору открывает счёт.
+  const [showInvoicePicker, setShowInvoicePicker] = useState(false);
 
   const endInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -769,89 +772,6 @@ export function RentElectricity({
     }
   }
 
-  // Выгрузка ведомости на печать / PDF
-  function handlePrintStatement() {
-    const win = window.open("", "_blank", "width=980,height=720");
-    if (!win) {
-      window.print();
-      return;
-    }
-    const rowsHtml = tableRows
-      .map(
-        (r, idx) => `
-        <tr>
-          <td style="text-align:center">${idx + 1}</td>
-          <td><b>${r.tenant.name}</b>${r.tenant.office ? `<div style="font-size:11px;color:#666">${r.tenant.office}</div>` : ""}</td>
-          <td style="text-align:center">${orgName(r.tenant.orgId)}</td>
-          <td style="text-align:right">${rentFmtDec(r.tariffNum, 2)}</td>
-          <td style="text-align:right">${r.startNum != null ? rentFmtDec(r.startNum, 1) : "—"}</td>
-          <td style="text-align:right">${r.endNum != null ? rentFmtDec(r.endNum, 1) : "—"}</td>
-          <td style="text-align:right;font-weight:600">${r.startNum != null && r.endNum != null && r.calc.valid ? rentFmtDec(r.calc.consumption, 1) : "—"}</td>
-          <td style="text-align:right;font-weight:700">${r.startNum != null && r.endNum != null && r.calc.valid ? `${rentFmt(r.calc.amount)} ₽` : "—"}</td>
-          <td style="text-align:center">${
-            r.linkedInvoice
-              ? r.linkedInvoice.status === "paid"
-                ? "Оплачен"
-                : `Долг ${rentFmt(r.invoiceRemaining)} ₽`
-              : r.calc.amount > 0
-                ? `К оплате ${rentFmt(r.calc.amount)} ₽`
-                : "—"
-          }</td>
-        </tr>`
-      )
-      .join("");
-
-    win.document.write(`<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8" />
-  <title>Ведомость расчёта электроэнергии — ${rentMonthLabel(activeMonth)}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 24px; color: #1a1a18; }
-    h1 { font-size: 20px; margin: 0 0 4px; }
-    .sub { color: #555; font-size: 13px; margin-bottom: 16px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { border: 1px solid #ccc; padding: 7px 9px; }
-    th { background: #f4f2ed; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; }
-    tfoot td { background: #f4f2ed; font-weight: 700; font-size: 14px; }
-    @media print { body { padding: 0; } }
-  </style>
-</head>
-<body>
-  <h1>Ведомость расчёта электроэнергии арендаторов</h1>
-  <div class="sub">Период: <b>${rentMonthLabel(activeMonth)}</b> · Дата формирования: ${rentFmtDate(today)}</div>
-  <table>
-    <thead>
-      <tr>
-        <th style="width:36px">№</th>
-        <th>Арендатор</th>
-        <th>Орг.</th>
-        <th>Тариф, ₽/кВт⋅ч</th>
-        <th>Нач. показание</th>
-        <th>Кон. показание</th>
-        <th>Расход, кВт⋅ч</th>
-        <th>Сумма, руб.</th>
-        <th>Статус счёта за ЭЭ</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rowsHtml}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="6" style="text-align:right">ИТОГО за ${rentMonthLabel(activeMonth)}:</td>
-        <td style="text-align:right">${rentFmtDec(totals.consumption, 1)} кВт⋅ч</td>
-        <td style="text-align:right">${rentFmt(totals.amount)} ₽</td>
-        <td style="text-align:center">${totals.monthUnpaidDebt > 0 ? `Не оплачено: ${rentFmt(totals.monthUnpaidDebt)} ₽` : ""}</td>
-      </tr>
-    </tfoot>
-  </table>
-  <script>window.onload = () => { window.print(); };</script>
-</body>
-</html>`);
-    win.document.close();
-  }
-
   return (
     <div className="admin-stack">
       {/* ── Сводные карточки ── */}
@@ -1048,11 +968,11 @@ export function RentElectricity({
 
           <button
             type="button"
-            className="admin-btn admin-btn--outline"
-            onClick={handlePrintStatement}
-            title="Печать или сохранение ведомости за месяц в PDF"
+            className="admin-btn admin-btn--primary"
+            onClick={() => setShowInvoicePicker(true)}
+            title="Печатный счёт на оплату за ЭЭ клиенту (PDF) — с подстановкой контрагента и стоимости. Выберите арендатора в открывшемся окне"
           >
-            <Printer size={14} /> Ведомость: печать / PDF
+            <FileText size={14} /> Счёт PDF клиенту
           </button>
 
           {!readOnly && (
@@ -1108,10 +1028,10 @@ export function RentElectricity({
               Начальное показание подставляется автоматически из конечного за
               прошлый месяц. Введите конечное показание — расход и сумма
               рассчитаются мгновенно, а при сохранении запишутся в счета за ЭЭ.
-              Печатный счёт арендатору — кнопка «Счёт» в строке таблицы
-              (если показания ещё не сохранены, она сохранит их сама и
-              откроет счёт). Кнопка «Ведомость: печать / PDF» сверху
-              печатает только сводную ведомость за месяц.
+              Печатный счёт клиенту — кнопка «Счёт PDF клиенту» сверху
+              (выбор арендатора за выбранный месяц) или кнопка «Счёт»
+              в строке таблицы. Если показания ещё не сохранены, счёт
+              сначала выставится автоматически, потом откроется бланк.
             </div>
           </div>
           <span className="admin-muted" style={{ fontSize: 13 }}>
@@ -1867,6 +1787,83 @@ export function RentElectricity({
           paidBefore={paidByInvoice.get(paying.inv.id) || 0}
           onClose={() => setPaying(null)}
         />
+      )}
+
+      {showInvoicePicker && (
+        <ModalPortal>
+          <div
+            className="admin-modal-overlay"
+            data-admin="true"
+            onClick={() => setShowInvoicePicker(false)}
+          >
+            <div
+              className="admin-modal"
+              style={{ maxWidth: 620 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="admin-modal__head">
+                <h3 className="admin-modal__title">
+                  Счёт PDF клиенту — {rentMonthLabel(activeMonth)}
+                </h3>
+                <button
+                  className="admin-modal__close"
+                  onClick={() => setShowInvoicePicker(false)}
+                  aria-label="Закрыть"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="admin-modal__desc">
+                Выберите арендатора: откроется печатный счёт на оплату за ЭЭ
+                с его реквизитами и суммой по показаниям, откуда можно
+                скачать PDF клиенту. Если показания ещё не сохранены,
+                счёт будет выставлен автоматически перед открытием.
+              </div>
+              <div className="admin-stack" style={{ padding: "0 20px 20px", gap: 8 }}>
+                {tableRows.filter(
+                  (r) => r.linkedInvoice || (r.calc.valid && r.calc.amount > 0)
+                ).length === 0 && (
+                  <div className="admin-muted" style={{ fontSize: 13 }}>
+                    Нет арендаторов с заполненными показаниями за этот месяц.
+                    Введите конечное показание в таблице — здесь появится
+                    список для выставления счетов.
+                  </div>
+                )}
+                {tableRows
+                  .filter(
+                    (r) => r.linkedInvoice || (r.calc.valid && r.calc.amount > 0)
+                  )
+                  .map((row) => (
+                    <button
+                      key={row.tenant.id}
+                      type="button"
+                      className="admin-btn admin-btn--outline"
+                      style={{
+                        justifyContent: "space-between",
+                        width: "100%",
+                        textAlign: "left",
+                      }}
+                      onClick={() => {
+                        setShowInvoicePicker(false);
+                        void openInvoiceForRow(row);
+                      }}
+                    >
+                      <span>
+                        <FileText size={13} style={{ marginRight: 6 }} />
+                        {row.tenant.name}
+                        {row.tenant.office ? ` · ${row.tenant.office}` : ""}
+                      </span>
+                      <span className="admin-muted" style={{ fontSize: 12 }}>
+                        {row.linkedInvoice
+                          ? `счёт ЭЭ-${row.linkedInvoice.number} · ${rentFmt(row.linkedInvoice.amount)} ₽`
+                          : `расход ${rentFmtDec(row.calc.consumption, 1)} кВт⋅ч · ${rentFmt(row.calc.amount)} ₽ (счёт выставится при открытии)`}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
       )}
 
       {docInvoice && (
