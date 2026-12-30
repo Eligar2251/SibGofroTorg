@@ -180,6 +180,14 @@ export function RentElectricity({
     inv: RentInvoice;
     tenant?: RentTenant;
   } | null>(null);
+  // Кнопка «Счёт» по строке без сохранённого счёта: сначала сохраняем
+  // показания (счёт выставляется автоматически), и как только он
+  // появится в списке — открываем печатный бланк.
+  const [pendingDoc, setPendingDoc] = useState<{
+    tenantId: string;
+    period: string;
+    at: number;
+  } | null>(null);
 
   const endInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -616,6 +624,45 @@ export function RentElectricity({
       setSavingTenantId("");
     }
   }
+
+  // Печатный счёт по строке ведомости: если счёт за ЭЭ уже выставлен —
+  // открываем бланк сразу; если показания ещё не сохранены — сохраняем
+  // строку (счёт выставится сам) и открываем бланк, как только он появится.
+  async function openInvoiceForRow(row: (typeof tableRows)[number]) {
+    if (row.linkedInvoice) {
+      setDocInvoice({ inv: row.linkedInvoice, tenant: row.tenant });
+      return;
+    }
+    if (!row.calc.valid || row.calc.amount <= 0) return;
+    setPendingDoc({
+      tenantId: row.tenant.id,
+      period: activePeriod,
+      at: Date.now(),
+    });
+    await saveSingleRow(row);
+  }
+
+  useEffect(() => {
+    if (!pendingDoc) return;
+    if (Date.now() - pendingDoc.at > 60_000) {
+      setPendingDoc(null);
+      return;
+    }
+    const inv = invoices.find(
+      (i) =>
+        i.tenantId === pendingDoc.tenantId &&
+        i.periodStart === pendingDoc.period &&
+        isElectricityInvoice(i) &&
+        i.status !== "cancelled"
+    );
+    if (inv) {
+      setPendingDoc(null);
+      setDocInvoice({
+        inv,
+        tenant: tenants.find((t) => t.id === inv.tenantId),
+      });
+    }
+  }, [pendingDoc, invoices, tenants]);
 
   // Пакетное сохранение всех строк за выбранный месяц
   async function saveAllForMonth() {
@@ -1061,6 +1108,10 @@ export function RentElectricity({
               Начальное показание подставляется автоматически из конечного за
               прошлый месяц. Введите конечное показание — расход и сумма
               рассчитаются мгновенно, а при сохранении запишутся в счета за ЭЭ.
+              Печатный счёт арендатору — кнопка «Счёт» в строке таблицы
+              (если показания ещё не сохранены, она сохранит их сама и
+              откроет счёт). Кнопка «Ведомость: печать / PDF» сверху
+              печатает только сводную ведомость за месяц.
             </div>
           </div>
           <span className="admin-muted" style={{ fontSize: 13 }}>
@@ -1418,7 +1469,28 @@ export function RentElectricity({
 
                     {/* Действия */}
                     <td>
-                      <div style={{ display: "flex", gap: 4 }}>
+                      <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                        {(linkedInvoice ||
+                          (calc.valid && calc.amount > 0)) && (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn--sm admin-btn--outline"
+                            disabled={
+                              savingTenantId === tenant.id &&
+                              pendingDoc?.tenantId === tenant.id
+                            }
+                            title="Печатный счёт на оплату за ЭЭ (PDF)"
+                            onClick={() => openInvoiceForRow(row)}
+                          >
+                            {savingTenantId === tenant.id &&
+                            pendingDoc?.tenantId === tenant.id ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <FileText size={13} />
+                            )}
+                            Счёт
+                          </button>
+                        )}
                         {!readOnly && (
                           <button
                             type="button"
