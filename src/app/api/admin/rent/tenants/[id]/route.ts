@@ -58,6 +58,9 @@ export async function PATCH(
       phone: body.phone,
       email: body.email,
       inn: body.inn,
+      legalName: body.legalName,
+      kpp: body.kpp,
+      address: body.address,
       comment: body.comment,
       status: body.status,
     });

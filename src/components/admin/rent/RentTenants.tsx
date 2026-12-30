@@ -40,6 +40,7 @@ import {
   type RentTenant,
 } from "@/lib/rent-shared";
 import { TenantCardModal } from "./RentTenantCard";
+import { RentInvoiceDocumentModal } from "./RentInvoiceDocument";
 import { InvoiceFormModal } from "./RentInvoices";
 import { PaymentFormModal } from "./RentBank";
 import {
@@ -79,6 +80,7 @@ export function RentTenants({
   const [editing, setEditing] = useState<RentTenant | null>(null);
   const [creating, setCreating] = useState(false);
   const [cardTenant, setCardTenant] = useState<RentTenant | null>(null);
+  const [docInvoice, setDocInvoice] = useState<RentInvoice | null>(null);
   const [electricityTenant, setElectricityTenant] = useState<RentTenant | null>(null);
   const [invoicePreset, setInvoicePreset] = useState<RentTenant | null>(null);
   const [paymentPreset, setPaymentPreset] = useState<RentTenant | null>(null);
@@ -453,6 +455,10 @@ export function RentTenants({
             setElectricityTenant(cardTenant);
             setCardTenant(null);
           }}
+          onOpenInvoiceDoc={(inv) => {
+            setDocInvoice(inv);
+            setCardTenant(null);
+          }}
           onArchive={() => {
             archiveTenant(cardTenant);
             setCardTenant(null);
@@ -461,6 +467,17 @@ export function RentTenants({
             deleteTenant(cardTenant);
             setCardTenant(null);
           }}
+        />
+      )}
+
+      {docInvoice && (
+        <RentInvoiceDocumentModal
+          invoice={docInvoice}
+          tenant={tenants.find((t) => t.id === docInvoice.tenantId) ?? null}
+          orgs={orgs}
+          tenants={tenants}
+          readings={meterReadings}
+          onClose={() => setDocInvoice(null)}
         />
       )}
 
@@ -538,6 +555,9 @@ export function TenantFormModal({
     phone: tenant?.phone || "",
     email: tenant?.email || "",
     inn: tenant?.inn || "",
+    legalName: tenant?.legalName || "",
+    kpp: tenant?.kpp || "",
+    address: tenant?.address || "",
     comment: tenant?.comment || "",
   }));
   // Закрытие только крестиком и Escape: клик по подложке не закрывает —
@@ -628,6 +648,31 @@ export function TenantFormModal({
             <div className="admin-field">
               <label className="admin-label">ИНН</label>
               <input className="admin-input" value={form.inn} onChange={(e) => set("inn", e.target.value)} />
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">КПП (для счёта)</label>
+              <input className="admin-input" value={form.kpp} onChange={(e) => set("kpp", e.target.value)} />
+            </div>
+            <div className="admin-field" style={{ gridColumn: "1 / -1" }}>
+              <label className="admin-label">
+                Полное наименование (для счёта){" "}
+                <span className="admin-muted">(пусто = название выше)</span>
+              </label>
+              <input
+                className="admin-input"
+                value={form.legalName}
+                onChange={(e) => set("legalName", e.target.value)}
+                placeholder="Общество с ограниченной ответственностью «Ромашка»"
+              />
+            </div>
+            <div className="admin-field" style={{ gridColumn: "1 / -1" }}>
+              <label className="admin-label">Юридический адрес (для счёта)</label>
+              <input
+                className="admin-input"
+                value={form.address}
+                onChange={(e) => set("address", e.target.value)}
+                placeholder="630000, Новосибирская обл, Новосибирск г, …"
+              />
             </div>
             <div className="admin-field">
               <label className="admin-label">Договор №</label>

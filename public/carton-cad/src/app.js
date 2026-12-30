@@ -175,6 +175,10 @@ function onChange(el) {
   if (k === 'siteFefco') { site.fefco = el.value; return; }
   if (k === 'siteWork') { site.work = el.value; render(); return; }
   if (k === 'siteFormat') { siteApplyFormat(el.value); render(); return; }
+  if (k === 'siteSheetName' || k === 'siteSheetBoard' || k === 'siteSheetW' || k === 'siteSheetL' || k === 'siteSheetPrice') {
+    site.sheetDraft[({ siteSheetName: 'name', siteSheetBoard: 'boardName', siteSheetW: 'w', siteSheetL: 'l', siteSheetPrice: 'price' })[k]] = el.value;
+    return;
+  }
   if (k === 'type') { draft.type = el.value; return; }
   if (k === 'grid') { draft.grid = n; return; }
   if (k === 'snap') { draft.snapOn = el.checked; return; }
@@ -273,7 +277,8 @@ const ACT = {
   siteReload: () => loadSiteData(true),
   siteOpen: id => siteOpenDie(id, false).catch(e => say(e.message)),
   sitePlace: id => siteOpenDie(id, true).catch(e => say(e.message)),
-  siteSave: () => siteSave().catch(e => say('Сохранение на сайт не удалось: ' + e.message))
+  siteSave: () => siteSave().catch(e => say('Сохранение на сайт не удалось: ' + e.message)),
+  siteAddSheet: () => siteAddSheet().catch(e => say('Не удалось добавить лист в базу: ' + e.message))
 };
 function addDesign(d) { draft.sel.clear(); commit({ designs: [...S.designs, d], cur: d.id }); refit(); }
 
@@ -346,7 +351,7 @@ for (const [id, fn] of [['eps', importEps], ['open', openProject]]) $(id).addEve
 // текущий чертёж сохраняется обратно в базу. Данные — теми же API
 // админки (same-origin, кука сессии); вне админки панель покажет ошибку,
 // сам CAD при этом работает как раньше.
-const site = { dies: [], formats: [], products: [], loaded: false, loading: false, error: '', query: '', prodQuery: '', fefco: '', work: '', productIds: new Set(), formatId: '' };
+const site = { dies: [], formats: [], products: [], loaded: false, loading: false, error: '', query: '', prodQuery: '', fefco: '', work: '', productIds: new Set(), formatId: '', sheetDraft: { name: '', boardName: '', w: '', l: '', price: '' }, sheetSaving: false };
 const siteParams = new URLSearchParams(location.search);
 
 async function siteFetch(path, opts = {}) {
@@ -555,6 +560,43 @@ async function siteSave() {
   await loadSiteData(true);
   say(`Сохранено на сайт: ${die.name}, ${fmt(die.w)}×${fmt(die.h)} мм`);
 }
+// Добавление листа картона в базу сайта (форматы калькулятора). Раньше
+// листы заводились только в старом калькуляторе картона, а из CAD их
+// можно было лишь выбрать — вернуть создание сюда же, в панель «Сайт»
+// рядом со списком штанцев. База перечитывается перед записью, чтобы
+// не затереть чужие правки (штанцформы калькулятора сохраняем как есть).
+async function siteAddSheet() {
+  if (site.sheetSaving) return;
+  const d = site.sheetDraft || {};
+  const num = v => parseFloat(String(v ?? '').replace(',', '.'));
+  const w = num(d.w), l = num(d.l), price = num(d.price);
+  if (!(w > 0 && l > 0)) { say('Укажи ширину и длину листа, мм'); return; }
+  const name = String(d.name || '').trim().slice(0, 60) || `${fmt(w)}×${fmt(l)}`;
+  const boardName = String(d.boardName || '').trim().slice(0, 60);
+  site.sheetSaving = true; render();
+  try {
+    const calc = await siteFetch('/api/admin/carton-calc');
+    const db = calc.database || { version: 1, dies: [], formats: [] };
+    const formats = [...(db.formats || [])];
+    if (formats.some(f => f.w === w && f.l === l && (f.boardName || '') === boardName && (f.name || '') === name)) {
+      site.sheetSaving = false; render();
+      say('Такой лист уже есть в базе');
+      return;
+    }
+    const format = { id: 'f-' + uid(), name, boardName, w, l, price: Number.isFinite(price) && price > 0 ? price : 0 };
+    formats.push(format);
+    await siteFetch('/api/admin/carton-calc', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database: { ...db, formats } }) });
+    site.sheetDraft = { name: '', boardName: '', w: '', l: '', price: '' };
+    site.sheetSaving = false;
+    await loadSiteData(true);
+    siteApplyFormat(format.id);
+    render();
+    say(`Лист добавлен в базу: ${name}`);
+  } catch (e) {
+    site.sheetSaving = false; render();
+    say('Не удалось добавить лист в базу: ' + e.message);
+  }
+}
 function siteSectionHtml() {
   let h = `<section><h2>Сайт СибГофроТорг</h2>`;
   if (site.error) return h + `<p class="warn">${esc(site.error)}</p><div class="row">${act('siteReload', 'Повторить')}</div></section>`;
@@ -584,6 +626,13 @@ function siteSectionHtml() {
   h += site.formats.map(x => `<option value="${x.id}" ${x.id === site.formatId ? 'selected' : ''}>${esc(x.name)}${x.boardName ? ' · ' + esc(x.boardName) : ''} — ${fmt(x.w)}×${fmt(x.l)}${x.price ? ', ' + fmt(x.price) + ' ₽' : ', цена не задана'}</option>`).join('') || '<option value="">Листов в базе нет</option>';
   h += `</select></label>`;
   if (f && f.price > 0 && f.w > 0 && f.l > 0) h += `<p>${fmt(f.price / ((f.w * f.l) / 1e6))} ₽/м²</p>`;
+  const sd = site.sheetDraft || { name: '', boardName: '', w: '', l: '', price: '' };
+  h += `<p style="margin-top:12px"><b>Новый лист в базу</b></p>`;
+  h += `<label class="f">Название<input type="text" data-key="siteSheetName" maxlength="60" value="${esc(sd.name)}" placeholder="2050×1200 (пусто — по габариту)"></label>`;
+  h += `<label class="f" style="margin-top:8px">Марка картона<input type="text" data-key="siteSheetBoard" maxlength="60" value="${esc(sd.boardName)}" placeholder="Т32 BC"></label>`;
+  h += `<div class="grid" style="margin-top:8px">${field('Ширина, мм', 'siteSheetW', sd.w, 'min="1"')}${field('Длина, мм', 'siteSheetL', sd.l, 'min="1"')}${field('Цена за лист, ₽', 'siteSheetPrice', sd.price, 'min="0" step="0.01" placeholder="0"')}</div>`;
+  h += `<div class="row" style="margin-top:8px">${act('siteAddSheet', site.sheetSaving ? 'Добавляю…' : '+ Добавить лист в базу', '', site.sheetSaving ? 'disabled' : '')}</div>`;
+  h += `<p>Лист сразу запишется в базу калькулятора и появится в списке выше. Цену можно не указывать — проставишь позже.</p>`;
   h += `</div></details>`;
   h += `<div class="grid" style="margin-top:10px"><label class="f">FEFCO для сохранения<input type="text" data-key="siteFefco" maxlength="24" value="${esc(site.fefco || cur()?.siteFefco || cur()?.P?.style || '')}" placeholder="0427"></label>${field('Работа за коробку, ₽', 'siteWork', site.work)}</div>`;
   if (site.products.length) {

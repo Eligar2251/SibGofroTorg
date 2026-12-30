@@ -65,6 +65,10 @@ export interface RentOrg {
   shortName: string;
   legalName: string | null;
   inn: string | null;
+  /** КПП организации (для печатного счёта на оплату). */
+  kpp: string | null;
+  /** Юридический адрес организации (для печатного счёта). */
+  address: string | null;
   bankAccount: string | null;
   bankName: string | null;
   bik: string | null;
@@ -73,7 +77,26 @@ export interface RentOrg {
   invoiceDay: number;
   /** NULL = деньги идут на собственный счёт; иначе id организации-счёта. */
   paysToOrgId: string | null;
+  /** Ответственный за выставление счёта (расшифровка подписи в счёте). */
+  invoiceResp: string | null;
+  /** Ставка НДС по умолчанию для печатных счетов этой организации. */
+  invoiceVat: RentInvoiceVat;
   comment: string | null;
+}
+
+/** Ставка НДС, указываемая в печатном счёте («none» = без НДС). */
+export type RentInvoiceVat = "none" | "20" | "10" | "0";
+
+export const RENT_INVOICE_VAT_LABELS: Record<RentInvoiceVat, string> = {
+  none: "без НДС",
+  "20": "НДС 20%",
+  "10": "НДС 10%",
+  "0": "НДС 0%",
+};
+
+export function normalizeRentInvoiceVat(v: unknown): RentInvoiceVat {
+  const s = String(v ?? "").trim();
+  return s === "20" || s === "10" || s === "0" ? s : "none";
 }
 
 /** Стандартный тариф за электроэнергию (руб./кВт⋅ч) по умолчанию. */
@@ -100,6 +123,12 @@ export interface RentTenant {
   phone: string | null;
   email: string | null;
   inn: string | null;
+  /** Полное наименование для печатных документов (счёт на оплату). */
+  legalName: string | null;
+  /** КПП контрагента (для печатного счёта). */
+  kpp: string | null;
+  /** Юридический адрес контрагента (для печатного счёта). */
+  address: string | null;
   comment: string | null;
   status: "active" | "archived";
 }

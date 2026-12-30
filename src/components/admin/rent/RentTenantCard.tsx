@@ -14,6 +14,7 @@ import {
   Banknote,
   CreditCard,
   FilePlus2,
+  FileText,
   Pencil,
   Trash2,
   Wallet,
@@ -65,6 +66,7 @@ export function TenantCardModal({
   onNewInvoice,
   onNewPayment,
   onOpenElectricity,
+  onOpenInvoiceDoc,
   onArchive,
   onDelete,
 }: {
@@ -78,6 +80,8 @@ export function TenantCardModal({
   onNewInvoice: () => void;
   onNewPayment: () => void;
   onOpenElectricity?: () => void;
+  /** Открыть печатный счёт на оплату по начислению (карточка закроется). */
+  onOpenInvoiceDoc?: (inv: RentInvoice) => void;
   onArchive: () => void;
   onDelete: () => void;
 }) {
@@ -266,6 +270,16 @@ export function TenantCardModal({
                         </div>
                         <div className="rent-row__side">
                           <strong style={{ fontSize: 13 }}>{rentFmt(inv.amount)} ₽</strong>
+                          {onOpenInvoiceDoc && inv.status !== "cancelled" && (
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn--icon admin-btn--outline"
+                              title="Счёт на оплату (PDF)"
+                              onClick={() => onOpenInvoiceDoc(inv)}
+                            >
+                              <FileText size={13} />
+                            </button>
+                          )}
                           <span className={STATE_BADGE[state]}>
                             {RENT_INVOICE_STATE_LABELS[state]}
                           </span>

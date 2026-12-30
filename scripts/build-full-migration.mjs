@@ -96,6 +96,7 @@ const ORDERED_MIGRATIONS = [
   "migration_rent_accounting.sql",
   "migration_rent_building.sql",
   "migration_rent_electricity.sql",
+  "migration_rent_invoice_details.sql",
 
   // 8. Отдельный учёт макулатуры
   "migration_wastepaper_account.sql",

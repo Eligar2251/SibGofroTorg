@@ -4508,6 +4508,27 @@ END $$;
 
 
 -- =====================================================================
+-- МИГРАЦИЯ: migration_rent_invoice_details.sql
+-- =====================================================================
+-- Реквизиты для печатных счетов за аренду и ЭЭ (см. отдельный файл
+-- supabase/migration_rent_invoice_details.sql).
+
+-- 1. Реквизиты контрагента (арендатора)
+ALTER TABLE rent_tenants
+  ADD COLUMN IF NOT EXISTS legal_name TEXT,
+  ADD COLUMN IF NOT EXISTS kpp TEXT,
+  ADD COLUMN IF NOT EXISTS address TEXT;
+
+-- 2. Реквизиты организации-поставщика для печатного счёта
+ALTER TABLE rent_orgs
+  ADD COLUMN IF NOT EXISTS kpp TEXT,
+  ADD COLUMN IF NOT EXISTS address TEXT,
+  ADD COLUMN IF NOT EXISTS invoice_resp TEXT,
+  ADD COLUMN IF NOT EXISTS invoice_vat TEXT NOT NULL DEFAULT 'none'
+    CHECK (invoice_vat IN ('none', '20', '10', '0'));
+
+
+-- =====================================================================
 -- МИГРАЦИЯ: migration_wastepaper_account.sql
 -- =====================================================================
 -- =========================================================

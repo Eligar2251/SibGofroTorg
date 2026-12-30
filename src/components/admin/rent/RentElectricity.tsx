@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FileText,
   History,
   Loader2,
   Pencil,
@@ -61,6 +62,7 @@ import {
   type RentTenant,
 } from "@/lib/rent-shared";
 import { QuickPayModal } from "./RentInvoices";
+import { RentInvoiceDocumentModal } from "./RentInvoiceDocument";
 import { useEscapeClose } from "@/hooks/use-escape-close";
 
 const STATE_BADGE: Record<RentInvoiceState, string> = {
@@ -171,6 +173,10 @@ export function RentElectricity({
 
   const [historyTenant, setHistoryTenant] = useState<RentTenant | null>(null);
   const [paying, setPaying] = useState<{
+    inv: RentInvoice;
+    tenant?: RentTenant;
+  } | null>(null);
+  const [docInvoice, setDocInvoice] = useState<{
     inv: RentInvoice;
     tenant?: RentTenant;
   } | null>(null);
@@ -1344,6 +1350,19 @@ export function RentElectricity({
                                 ? "Оплачен"
                                 : `Долг ${rentFmt(invoiceRemaining)} ₽`}
                             </span>
+                            {linkedInvoice.status !== "cancelled" && (
+                              <button
+                                type="button"
+                                className="admin-btn admin-btn--icon admin-btn--outline"
+                                style={{ width: 24, height: 24 }}
+                                title="Счёт на оплату за ЭЭ (PDF)"
+                                onClick={() =>
+                                  setDocInvoice({ inv: linkedInvoice, tenant })
+                                }
+                              >
+                                <FileText size={12} />
+                              </button>
+                            )}
                             {!readOnly && linkedInvoice.status === "awaiting" && (
                               <button
                                 type="button"
@@ -1776,6 +1795,17 @@ export function RentElectricity({
           tenant={paying.tenant}
           paidBefore={paidByInvoice.get(paying.inv.id) || 0}
           onClose={() => setPaying(null)}
+        />
+      )}
+
+      {docInvoice && (
+        <RentInvoiceDocumentModal
+          invoice={docInvoice.inv}
+          tenant={docInvoice.tenant ?? null}
+          orgs={orgs}
+          tenants={tenants}
+          readings={readings}
+          onClose={() => setDocInvoice(null)}
         />
       )}
     </div>

@@ -19,12 +19,16 @@ export async function PATCH(
       shortName: body.shortName,
       legalName: body.legalName,
       inn: body.inn,
+      kpp: body.kpp,
+      address: body.address,
       bankAccount: body.bankAccount,
       bankName: body.bankName,
       bik: body.bik,
       correspondentAccount: body.correspondentAccount,
       payDay: body.payDay !== undefined ? Number(body.payDay) : undefined,
       invoiceDay: body.invoiceDay !== undefined ? Number(body.invoiceDay) : undefined,
+      invoiceResp: body.invoiceResp,
+      invoiceVat: body.invoiceVat,
       comment: body.comment,
     });
     await logAdminAction(
