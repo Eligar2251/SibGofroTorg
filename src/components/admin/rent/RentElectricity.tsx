@@ -1005,7 +1005,7 @@ export function RentElectricity({
             onClick={handlePrintStatement}
             title="Печать или сохранение ведомости за месяц в PDF"
           >
-            <Printer size={14} /> Печать / PDF
+            <Printer size={14} /> Ведомость: печать / PDF
           </button>
 
           {!readOnly && (
@@ -1353,14 +1353,13 @@ export function RentElectricity({
                             {linkedInvoice.status !== "cancelled" && (
                               <button
                                 type="button"
-                                className="admin-btn admin-btn--icon admin-btn--outline"
-                                style={{ width: 24, height: 24 }}
-                                title="Счёт на оплату за ЭЭ (PDF)"
+                                className="admin-btn admin-btn--sm admin-btn--outline"
+                                title="Печатный счёт на оплату за ЭЭ (PDF)"
                                 onClick={() =>
                                   setDocInvoice({ inv: linkedInvoice, tenant })
                                 }
                               >
-                                <FileText size={12} />
+                                <FileText size={12} /> Счёт PDF
                               </button>
                             )}
                             {!readOnly && linkedInvoice.status === "awaiting" && (

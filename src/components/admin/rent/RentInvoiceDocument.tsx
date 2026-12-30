@@ -313,53 +313,86 @@ export function RentInvoiceDocumentModal({
     setDraft(buildDoc());
   }
 
-  function handlePrint() {
+  // Отдельное окно с тем же бланком и только его стилями: печать отсюда
+  // даёт ровно лист мини-программы, а заголовок окна — имя файла, которое
+  // браузер подставит при «Сохранить как PDF» (контрагент и месяц).
+  function openPrintWindow(): boolean {
     const node = docRef.current;
-    if (!node) return;
-    setDocError("");
+    if (!node) return false;
     const win = window.open("", "_blank", "width=900,height=800");
-    if (!win) {
-      setDocError(
-        "Браузер заблокировал окно печати. Разрешите всплывающие окна или скачайте PDF."
-      );
-      return;
-    }
+    if (!win) return false;
     const title = filename.replace(/\.pdf$/i, "");
     win.document.write(
       `<!doctype html>\n<html lang="ru">\n<head>\n<meta charset="utf-8" />\n<title>${title.replace(/</g, "&lt;")}</title>\n<style>${RENT_INVOICE_DOC_CSS}\nbody { font-family: Arial, Helvetica, sans-serif; background: #d9d9d9; margin: 0; padding: 20px 0; }\n@media print { body { background: #fff; padding: 0; } }</style>\n</head>\n<body>\n<div class="ridoc">${node.innerHTML}</div>\n<script>window.onload = () => { window.print(); };</script>\n</body>\n</html>`
     );
     win.document.close();
+    return true;
   }
 
-  async function handlePdf() {
-    const node = docRef.current;
-    if (!node || busyPdf) return;
-    setBusyPdf(true);
+  function handlePrint() {
     setDocError("");
+    if (!openPrintWindow()) {
+      setDocError(
+        "Браузер заблокировал окно печати. Разрешите всплывающие окна или скачайте PDF."
+      );
+    }
+  }
 
-    // Клон в скрытом контейнере: html2canvas снимет документ целиком,
-    // независимо от прокрутки окна предпросмотра.
-    const host = document.createElement("div");
-    host.style.cssText =
-      "position:fixed;left:-10000px;top:0;width:800px;background:#ffffff;z-index:-1;";
-    const clone = node.cloneNode(true) as HTMLDivElement;
-    clone.style.boxShadow = "none";
-    host.appendChild(clone);
-    document.body.appendChild(host);
+  // Рендерит бланк для PDF в отдельном iframe, где только его собственные
+  // стили (.ridoc): стили админки (Tailwind с oklch-цветами и т.п.)
+  // html2canvas разбирать не умеет и падал на печати счёта из окна.
+  // Позиция iframe в точке (0,0) с opacity 0 — отрисовка полная, в отличие
+  // от клона за пределами экрана.
+  async function captureInvoiceCanvas(): Promise<HTMLCanvasElement> {
+    const node = docRef.current;
+    if (!node) throw new Error("Документ не найден");
+    const html2canvas = (await import("html2canvas")).default;
 
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.cssText =
+      "position:fixed;left:0;top:0;width:840px;height:1600px;opacity:0;pointer-events:none;border:0;background:#ffffff;z-index:-1;";
+    document.body.appendChild(iframe);
     try {
-      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-        import("html2canvas"),
-        import("jspdf"),
-      ]);
-      const canvas = await html2canvas(clone, {
+      const idoc = iframe.contentDocument;
+      if (!idoc) throw new Error("Не удалось подготовить страницу для PDF");
+      idoc.open();
+      idoc.write(
+        `<!doctype html><html lang="ru"><head><meta charset="utf-8" /><style>${RENT_INVOICE_DOC_CSS}\nhtml,body{margin:0;padding:0;background:#ffffff}body{padding:20px 0}</style></head><body><div class="ridoc" id="doc">${node.innerHTML}</div></body></html>`
+      );
+      idoc.close();
+      // Даём браузеру достроить раскладку iframe перед съёмкой.
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        iframe.addEventListener("load", done, { once: true });
+        setTimeout(done, 400);
+      });
+      const target = idoc.getElementById("doc") as HTMLElement | null;
+      if (!target) throw new Error("Бланк не отрисовался для PDF");
+      target.style.boxShadow = "none";
+      const canvas = await html2canvas(target, {
         scale: 2,
         backgroundColor: "#ffffff",
         useCORS: true,
         logging: false,
         width: 800,
-        windowWidth: 800,
+        windowWidth: 840,
+        windowHeight: target.scrollHeight + 48,
       });
+      if (!canvas.width || !canvas.height) throw new Error("Пустой снимок бланка");
+      return canvas;
+    } finally {
+      iframe.remove();
+    }
+  }
+
+  async function handlePdf() {
+    if (!docRef.current || busyPdf) return;
+    setBusyPdf(true);
+    setDocError("");
+    try {
+      const [{ jsPDF }] = await Promise.all([import("jspdf")]);
+      const canvas = await captureInvoiceCanvas();
 
       const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
       const margin = 8;
@@ -371,7 +404,7 @@ export function RentInvoiceDocumentModal({
       if (imgH <= contentH) {
         pdf.addImage(canvas.toDataURL("image/jpeg", 0.98), "JPEG", margin, margin, imgW, imgH);
       } else {
-        // Длинный документ режется на страницы А4 по строкам-панелям.
+        // Длинный документ режется на страницы А4.
         const pxPerPage = Math.floor(canvas.width * (contentH / contentW));
         let rendered = 0;
         let first = true;
@@ -401,12 +434,20 @@ export function RentInvoiceDocumentModal({
       }
       pdf.save(filename);
     } catch (e: any) {
+      // Прямая генерация не удалась — не оставляем человека ни с чем:
+      // открываем печать того же бланка, в диалоге выбирается
+      // «Сохранить как PDF», имя файла подставится из заголовка окна.
       console.error(e);
-      setDocError(
-        `Не удалось сформировать PDF: ${e?.message || "ошибка"}. Попробуйте «Печать» и выберите сохранение в PDF.`
-      );
+      if (openPrintWindow()) {
+        setDocError(
+          `Не удалось сформировать файл напрямую (${e?.message || "ошибка"}), открыта печать: выберите «Сохранить как PDF» — файл будет назван «${filename}».`
+        );
+      } else {
+        setDocError(
+          `Не удалось сформировать PDF: ${e?.message || "ошибка"}. Разрешите всплывающие окна и нажмите «Печать».`
+        );
+      }
     } finally {
-      host.remove();
       setBusyPdf(false);
     }
   }
