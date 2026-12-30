@@ -362,11 +362,11 @@ export function RentInvoices({
                       <div style={{ display: "flex", gap: 4 }}>
                         {inv.status !== "cancelled" && (
                           <button
-                            className="admin-btn admin-btn--icon admin-btn--outline"
-                            title="Счёт на оплату (PDF)"
+                            className="admin-btn admin-btn--sm admin-btn--outline"
+                            title="Печатный счёт на оплату (PDF)"
                             onClick={() => setDocInvoice({ inv, tenant })}
                           >
-                            <FileText size={14} />
+                            <FileText size={14} /> Счёт PDF
                           </button>
                         )}
                         {!readOnly && (<>

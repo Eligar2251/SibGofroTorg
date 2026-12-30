@@ -273,11 +273,11 @@ export function TenantCardModal({
                           {onOpenInvoiceDoc && inv.status !== "cancelled" && (
                             <button
                               type="button"
-                              className="admin-btn admin-btn--icon admin-btn--outline"
-                              title="Счёт на оплату (PDF)"
+                              className="admin-btn admin-btn--sm admin-btn--outline"
+                              title="Печатный счёт на оплату (PDF)"
                               onClick={() => onOpenInvoiceDoc(inv)}
                             >
-                              <FileText size={13} />
+                              <FileText size={13} /> Счёт PDF
                             </button>
                           )}
                           <span className={STATE_BADGE[state]}>
