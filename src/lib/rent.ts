@@ -1355,9 +1355,11 @@ export async function bulkUpsertRentMeterReadings(
   readings: RentMeterReading[];
   invoicesCreated: number;
   invoicesUpdated: number;
+  /** Счета за ЭЭ, выставленные/обновлённые по этим показаниям. */
+  invoices: RentInvoice[];
 }> {
   if (!Array.isArray(items) || items.length === 0) {
-    return { readings: [], invoicesCreated: 0, invoicesUpdated: 0 };
+    return { readings: [], invoicesCreated: 0, invoicesUpdated: 0, invoices: [] };
   }
 
   const db = getAdminDb();
@@ -1535,7 +1537,24 @@ export async function bulkUpsertRentMeterReadings(
   }
 
   bumpRent();
-  return { readings: savedReadings, invoicesCreated, invoicesUpdated };
+
+  // Возвращаем сами счета (с номерами ЭЭ-…), чтобы вызывающий код мог
+  // сразу собирать по ним печатные PDF без повторной загрузки списка.
+  const syncedInvoiceIds = new Set(
+    savedReadings.map((r) => r.invoiceId).filter(Boolean)
+  );
+  let syncedInvoices: RentInvoice[] = [];
+  if (syncedInvoiceIds.size > 0) {
+    const freshInvoices = await getRentInvoices();
+    syncedInvoices = freshInvoices.filter((i) => syncedInvoiceIds.has(i.id));
+  }
+
+  return {
+    readings: savedReadings,
+    invoicesCreated,
+    invoicesUpdated,
+    invoices: syncedInvoices,
+  };
 }
 
 export async function updateRentMeterReadingById(

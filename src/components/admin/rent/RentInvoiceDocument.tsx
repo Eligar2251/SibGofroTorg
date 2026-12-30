@@ -250,6 +250,137 @@ export function RentInvoiceDocumentView({
   );
 }
 
+/* ---------- Сборка PDF из HTML бланка (для одиночной и пакетной печати) ---------- */
+
+// Отдельный iframe со страницей, повторяющей мини-программу: только
+// стили бланка (.ridoc). Опционально сюда же подключается библиотека
+// html2pdf с CDN — ровно тот же способ, которым в мини-программе
+// документ превращается в PDF. Стили админки (Tailwind с oklch-цветами)
+// в iframe не попадают, поэтому html2canvas внутри не падает.
+function createStandaloneInvoiceIframe(
+  innerHtml: string,
+  withHtml2PdfCdn: boolean
+): HTMLIFrameElement {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.style.cssText =
+    "position:fixed;left:0;top:0;width:840px;height:1600px;opacity:0;pointer-events:none;border:0;background:#ffffff;z-index:-1;";
+  document.body.appendChild(iframe);
+  const idoc = iframe.contentDocument;
+  if (!idoc) {
+    iframe.remove();
+    throw new Error("Не удалось подготовить страницу для PDF");
+  }
+  idoc.open();
+  idoc.write(
+    `<!doctype html><html lang="ru"><head><meta charset="utf-8" /><style>${RENT_INVOICE_DOC_CSS}\nhtml,body{margin:0;padding:0;background:#ffffff}body{padding:20px 0;font-family:Arial,Helvetica,sans-serif}</style></head>` +
+      `<body><div class="ridoc" id="doc">${innerHtml}</div>` +
+      (withHtml2PdfCdn
+        ? `<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"><\/script>`
+        : "") +
+      `</body></html>`
+  );
+  idoc.close();
+  return iframe;
+}
+
+// Снимок бланка в iframe локальным html2canvas.
+async function captureIframeCanvas(
+  iframe: HTMLIFrameElement
+): Promise<HTMLCanvasElement> {
+  const idoc = iframe.contentDocument;
+  const target = idoc?.getElementById("doc") as HTMLElement | null;
+  if (!target) throw new Error("Бланк не отрисовался для PDF");
+  const html2canvas = (await import("html2canvas")).default;
+  target.style.boxShadow = "none";
+  const canvas = await html2canvas(target, {
+    scale: 2,
+    backgroundColor: "#ffffff",
+    useCORS: true,
+    logging: false,
+    width: 800,
+    windowWidth: 840,
+    windowHeight: target.scrollHeight + 48,
+  });
+  if (!canvas.width || !canvas.height) throw new Error("Пустой снимок бланка");
+  return canvas;
+}
+
+// Раскладка снимка по страницам А4 (поля 8 мм) в jsPDF.
+async function canvasToJsPdf(canvas: HTMLCanvasElement) {
+  const { jsPDF } = await import("jspdf");
+  const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+  const margin = 8;
+  const contentW = 210 - margin * 2;
+  const contentH = 297 - margin * 2;
+  const imgW = contentW;
+  const imgH = (canvas.height * imgW) / canvas.width;
+
+  if (imgH <= contentH) {
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.98), "JPEG", margin, margin, imgW, imgH);
+  } else {
+    // Длинный документ режется на страницы А4.
+    const pxPerPage = Math.floor(canvas.width * (contentH / contentW));
+    let rendered = 0;
+    let first = true;
+    while (rendered < canvas.height) {
+      const sliceH = Math.min(pxPerPage, canvas.height - rendered);
+      const pageCanvas = document.createElement("canvas");
+      pageCanvas.width = canvas.width;
+      pageCanvas.height = sliceH;
+      const ctx = pageCanvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, pageCanvas.width, sliceH);
+        ctx.drawImage(canvas, 0, rendered, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+      }
+      if (!first) pdf.addPage();
+      pdf.addImage(
+        pageCanvas.toDataURL("image/jpeg", 0.98),
+        "JPEG",
+        margin,
+        margin,
+        imgW,
+        (sliceH * imgW) / canvas.width
+      );
+      rendered += sliceH;
+      first = false;
+    }
+  }
+  return pdf;
+}
+
+/**
+ * PDF-бланк счёта как Blob по HTML содержимого .ridoc (локальная сборка
+ * html2canvas+jsPDF в изолированном iframe). Используется пакетной
+ * выгрузкой: по одному Blob на контрагента в ZIP-архив.
+ */
+export async function generateInvoicePdfBlob(
+  innerHtml: string
+): Promise<Blob> {
+  const iframe = createStandaloneInvoiceIframe(innerHtml, false);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const canvas = await captureIframeCanvas(iframe);
+    const pdf = await canvasToJsPdf(canvas);
+    return pdf.output("blob") as Blob;
+  } finally {
+    iframe.remove();
+  }
+}
+
+/* Скачивание Blob файлом (одиночный PDF / ZIP-архив). */
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 /* ---------- Окно предпросмотра счёта ---------- */
 
 export function RentInvoiceDocumentModal({
@@ -347,24 +478,7 @@ export function RentInvoiceDocumentModal({
   function createInvoiceIframe(): HTMLIFrameElement {
     const node = docRef.current;
     if (!node) throw new Error("Документ не найден");
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.style.cssText =
-      "position:fixed;left:0;top:0;width:840px;height:1600px;opacity:0;pointer-events:none;border:0;background:#ffffff;z-index:-1;";
-    document.body.appendChild(iframe);
-    const idoc = iframe.contentDocument;
-    if (!idoc) {
-      iframe.remove();
-      throw new Error("Не удалось подготовить страницу для PDF");
-    }
-    idoc.open();
-    idoc.write(
-      `<!doctype html><html lang="ru"><head><meta charset="utf-8" /><style>${RENT_INVOICE_DOC_CSS}\nhtml,body{margin:0;padding:0;background:#ffffff}body{padding:20px 0;font-family:Arial,Helvetica,sans-serif}</style></head>` +
-        `<body><div class="ridoc" id="doc">${node.innerHTML}</div>` +
-        `<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"><\/script></body></html>`
-    );
-    idoc.close();
-    return iframe;
+    return createStandaloneInvoiceIframe(node.innerHTML, true);
   }
 
   // Ждём, пока в iframe поднимется html2pdf из CDN (как в мини-программе).
@@ -384,63 +498,8 @@ export function RentInvoiceDocumentModal({
   // Запасной путь без CDN: снимок бланка в том же iframe локальными
   // html2canvas + jsPDF (они уже в зависимостях приложения).
   async function savePdfFromIframe(iframe: HTMLIFrameElement) {
-    const idoc = iframe.contentDocument;
-    const target = idoc?.getElementById("doc") as HTMLElement | null;
-    if (!target) throw new Error("Бланк не отрисовался для PDF");
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-      import("html2canvas"),
-      import("jspdf"),
-    ]);
-    target.style.boxShadow = "none";
-    const canvas = await html2canvas(target, {
-      scale: 2,
-      backgroundColor: "#ffffff",
-      useCORS: true,
-      logging: false,
-      width: 800,
-      windowWidth: 840,
-      windowHeight: target.scrollHeight + 48,
-    });
-    if (!canvas.width || !canvas.height) throw new Error("Пустой снимок бланка");
-
-    const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
-    const margin = 8;
-    const contentW = 210 - margin * 2;
-    const contentH = 297 - margin * 2;
-    const imgW = contentW;
-    const imgH = (canvas.height * imgW) / canvas.width;
-
-    if (imgH <= contentH) {
-      pdf.addImage(canvas.toDataURL("image/jpeg", 0.98), "JPEG", margin, margin, imgW, imgH);
-    } else {
-      // Длинный документ режется на страницы А4.
-      const pxPerPage = Math.floor(canvas.width * (contentH / contentW));
-      let rendered = 0;
-      let first = true;
-      while (rendered < canvas.height) {
-        const sliceH = Math.min(pxPerPage, canvas.height - rendered);
-        const pageCanvas = document.createElement("canvas");
-        pageCanvas.width = canvas.width;
-        pageCanvas.height = sliceH;
-        const ctx = pageCanvas.getContext("2d");
-        if (ctx) {
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, pageCanvas.width, sliceH);
-          ctx.drawImage(canvas, 0, rendered, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
-        }
-        if (!first) pdf.addPage();
-        pdf.addImage(
-          pageCanvas.toDataURL("image/jpeg", 0.98),
-          "JPEG",
-          margin,
-          margin,
-          imgW,
-          (sliceH * imgW) / canvas.width
-        );
-        rendered += sliceH;
-        first = false;
-      }
-    }
+    const canvas = await captureIframeCanvas(iframe);
+    const pdf = await canvasToJsPdf(canvas);
     pdf.save(filename);
   }
 
