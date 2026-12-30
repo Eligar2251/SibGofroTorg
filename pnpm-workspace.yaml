@@ -2,6 +2,7 @@ verifyDepsBeforeRun: false
 enableGlobalVirtualStore: false
 allowBuilds:
   '@firebase/util': false
+  core-js: true
   protobufjs: false
   sharp: false
 minimumReleaseAgeExclude:
